@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MARQEI</string>
+    <string name="sign_in_title">MARQEI</string>
+    <string name="sign_in_subtitle">Gerencie seus clientes, agendamentos e sincronize em tempo real</string>
+    <string name="sign_in_button">Entrar com Google</string>
+    <string name="sign_out">Sair</string>
+    <string name="nav_agenda">Agenda</string>
+    <string name="nav_clients">Clientes</string>
+    <string name="nav_services">Serviços</string>
+    <string name="nav_financial">Financeiro</string>
+    <string name="nav_settings">Ajustes</string>
+</resources>

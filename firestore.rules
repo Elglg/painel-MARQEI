@@ -1,0 +1,89 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.matches('(?i)^becca2julia@gmail\\.com$')
+      );
+    }
+
+    match /app_config/{configId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    match /subscriptions/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isAdmin() || (
+        isOwner(userId) &&
+        request.resource.data.status == 'trial' &&
+        request.resource.data.planType == 'trial'
+      );
+      allow update: if isAdmin() || (
+        isOwner(userId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paymentReported', 'paymentReportedAt', 'updatedAt', 'userEmail', 'userName'])
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow write: if isOwner(userId) || isAdmin();
+
+      match /clients/{clientId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /appointments/{appointmentId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /transactions/{transactionId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /services/{serviceId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /products/{productId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /settings/{settingsId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /blockedTimes/{blockedId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /blocked_times/{blockedId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /tombstones/{tombstoneId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /deleted_records/{recordId} {
+        allow read, write: if isOwner(userId);
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

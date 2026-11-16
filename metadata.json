@@ -1,0 +1,8 @@
+{
+  "name": "MARQEI",
+  "description": "Aplicativo de gestão de clientes, agendamentos, financeiro, controle de estoque e notificações automáticas antes de atendimentos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

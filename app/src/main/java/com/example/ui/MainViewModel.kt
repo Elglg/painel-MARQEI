@@ -1,0 +1,1312 @@
+package com.example.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.AgendamentoApp
+import com.example.data.model.Appointment
+import com.example.data.model.AppSettings
+import com.example.data.model.BlockedTime
+import com.example.data.model.Client
+import com.example.data.model.PixConfig
+import com.example.data.model.Product
+import com.example.data.model.ServiceItem
+import com.example.data.model.Transaction
+import com.example.data.model.UserSubscription
+import com.example.notifications.NotificationHelper
+import com.example.util.DateUtils
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.UUID
+
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import com.example.data.repository.ClientDeletionImpact
+import com.example.data.repository.DemoRecordsInspection
+import com.example.data.repository.LegacyOwnerlessSummary
+import com.example.data.repository.ResidualRecordsReview
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+
+enum class AppTab {
+    HOME,
+    AGENDA,
+    FINANCEIRO,
+    CLIENTES
+}
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app = application as AgendamentoApp
+    private val repository = app.repository
+    private val syncManager = app.syncManager
+    private val subscriptionRepository = app.subscriptionRepository
+    private val auth: FirebaseAuth? = app.firebaseAuth
+
+    private val _currentUser = MutableStateFlow<FirebaseUser?>(auth?.currentUser)
+    val currentUser: StateFlow<FirebaseUser?> = _currentUser.asStateFlow()
+
+    @Volatile
+    private var lastObservedUid: String? = auth?.currentUser?.uid
+
+    val currentSubscription: StateFlow<UserSubscription?> = subscriptionRepository.currentSubscription
+    val pixConfig: StateFlow<PixConfig> = subscriptionRepository.pixConfig
+    val allSubscriptions: StateFlow<List<UserSubscription>> = subscriptionRepository.allSubscriptions
+
+    val isAdmin: StateFlow<Boolean> = _currentUser.map { user ->
+        user?.email?.lowercase() == "becca2julia@gmail.com"
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val showPixSheet = MutableStateFlow(false)
+    val showAdminPanel = MutableStateFlow(false)
+    val isReportingPayment = MutableStateFlow(false)
+
+    private val _legacyOwnerlessSummary = MutableStateFlow(LegacyOwnerlessSummary())
+    val legacyOwnerlessSummary: StateFlow<LegacyOwnerlessSummary> = _legacyOwnerlessSummary.asStateFlow()
+
+    private val _demoRecordsInspection = MutableStateFlow(DemoRecordsInspection())
+    val demoRecordsInspection: StateFlow<DemoRecordsInspection> = _demoRecordsInspection.asStateFlow()
+
+    private val _residualRecordsReview = MutableStateFlow(ResidualRecordsReview())
+    val residualRecordsReview: StateFlow<ResidualRecordsReview> = _residualRecordsReview.asStateFlow()
+
+    private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+        handleAuthStateUpdate(firebaseAuth.currentUser)
+    }
+
+    init {
+        auth?.addAuthStateListener(authListener)
+        handleAuthStateUpdate(auth?.currentUser)
+        safeLaunch(fallbackMessage = null) {
+            clients.collect { clientList ->
+                if (_currentUser.value != null) {
+                    refreshDataAudit()
+                    if (clientList.isNotEmpty()) {
+                        checkAndNotifyBirthdays(clientList)
+                    }
+                }
+            }
+        }
+        safeLaunch(fallbackMessage = null) {
+            services.collect {
+                if (_currentUser.value != null) {
+                    refreshDataAudit()
+                }
+            }
+        }
+        safeLaunch(fallbackMessage = null) {
+            syncManager.lastSyncTime.collect { ts ->
+                if (ts > 0L && _currentUser.value != null) {
+                    refreshDataAudit()
+                }
+            }
+        }
+        safeLaunch(fallbackMessage = null) {
+            appointments.collect {
+                val activeUid = _currentUser.value?.uid
+                if (!activeUid.isNullOrBlank()) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        NotificationHelper.syncRemindersForUser(getApplication(), app.database.appDao(), activeUid)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun safeLaunch(
+        fallbackMessage: String? = "Não foi possível concluir a operação. Tente novamente.",
+        block: suspend CoroutineScope.() -> Unit
+    ): Job {
+        return viewModelScope.launch {
+            try {
+                block()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                android.util.Log.e("MainViewModel", "Erro em operação assíncrona", t)
+                if (!fallbackMessage.isNullOrBlank()) {
+                    _toastEvents.tryEmit(fallbackMessage)
+                }
+            }
+        }
+    }
+
+    private fun handleAuthStateUpdate(user: FirebaseUser?) {
+        val previousUid = lastObservedUid
+        val newUid = user?.uid
+        val uidChanged = previousUid != newUid
+        lastObservedUid = newUid
+
+        if (uidChanged) {
+            if (!previousUid.isNullOrBlank()) {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO + NonCancellable) {
+                    NotificationHelper.cancelAllRemindersForUser(getApplication(), app.database.appDao(), previousUid)
+                }
+            }
+            resetSessionUiState()
+        }
+
+        _currentUser.value = user
+        if (user != null) {
+            repository.setActiveUser(user.uid)
+            syncManager.startSync(user.uid)
+            subscriptionRepository.startListeningToUserSubscription(user.uid, user.email, user.displayName)
+            if (user.email?.lowercase() == "becca2julia@gmail.com") {
+                subscriptionRepository.startListeningToAllSubscriptions()
+            } else {
+                subscriptionRepository.stopListeningToAllSubscriptions()
+            }
+            refreshDataAudit()
+            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                repository.recalculateAllClientsDerivedFields()
+                NotificationHelper.syncRemindersForUser(getApplication(), app.database.appDao(), user.uid)
+            }
+        } else {
+            syncManager.stopSync()
+            repository.setActiveUser(null)
+            subscriptionRepository.stopListeningToUserSubscription()
+            subscriptionRepository.stopListeningToAllSubscriptions()
+            _legacyOwnerlessSummary.value = LegacyOwnerlessSummary()
+            _demoRecordsInspection.value = DemoRecordsInspection()
+            _residualRecordsReview.value = ResidualRecordsReview()
+        }
+    }
+
+    private fun resetSessionUiState() {
+        _currentTab.value = AppTab.HOME
+        _homePeriod.value = "month"
+        _agendaDate.value = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+        _clientSearchQuery.value = ""
+        _clientFilter.value = "all"
+        _finFilter.value = "todos"
+
+        showQuickActions.value = false
+        editingAppointment.value = null
+        selectedAppointmentTime.value = null
+        showAppointmentDialog.value = false
+        selectedAppointmentDetail.value = null
+
+        editingClient.value = null
+        showClientDialog.value = false
+        selectedClientDetail.value = null
+
+        editingTransaction.value = null
+        showTransactionDialog.value = false
+
+        editingService.value = null
+        showServiceDialog.value = false
+        showServicesListSheet.value = false
+
+        showBlockDialog.value = false
+
+        showInventorySheet.value = false
+        editingProduct.value = null
+        showProductDialog.value = false
+
+        showNotificationSettingsDialog.value = false
+        _reminderTestFeedback.value = null
+        showEditBusinessNameDialog.value = false
+        showBackupDialog.value = false
+        showServiceStatsSheet.value = false
+        showPixSheet.value = false
+        showAdminPanel.value = false
+        isReportingPayment.value = false
+    }
+
+    fun signOut() {
+        val previousUid = _currentUser.value?.uid ?: lastObservedUid
+        syncManager.stopSync()
+        repository.setActiveUser(null)
+        subscriptionRepository.stopListeningToUserSubscription()
+        subscriptionRepository.stopListeningToAllSubscriptions()
+        lastObservedUid = null
+        resetSessionUiState()
+        _currentUser.value = null
+
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                if (!previousUid.isNullOrBlank()) {
+                    withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        NotificationHelper.cancelAllRemindersForUser(getApplication(), app.database.appDao(), previousUid)
+                    }
+                }
+                try {
+                    CredentialManager.create(getApplication()).clearCredentialState(ClearCredentialStateRequest())
+                } catch (_: Throwable) {
+                    // ignore if no saved credential state exists
+                }
+                try {
+                    auth?.signOut()
+                } catch (_: Throwable) {
+                    // ignore
+                }
+            }
+        }
+    }
+
+    fun onAuthChanged() {
+        handleAuthStateUpdate(auth?.currentUser)
+    }
+
+    fun refreshDataAudit() {
+        val uid = _currentUser.value?.uid ?: return
+        safeLaunch(fallbackMessage = null) {
+            _legacyOwnerlessSummary.value = repository.inspectLegacyOwnerlessData()
+            if (_currentUser.value?.uid == uid) {
+                _demoRecordsInspection.value = repository.inspectExistingDemoRecords()
+                _residualRecordsReview.value = repository.inspectResidualRecordsReview()
+            }
+        }
+    }
+
+    fun claimLegacyOwnerlessData() {
+        safeLaunch {
+            val ok = repository.claimLegacyOwnerlessDataToActiveUser()
+            refreshDataAudit()
+            if (ok) {
+                showToast("Registros antigos importados para esta conta!")
+            }
+        }
+    }
+
+    fun discardLegacyOwnerlessData() {
+        safeLaunch {
+            repository.discardLegacyOwnerlessData()
+            refreshDataAudit()
+            showToast("Registros locais antigos descartados deste aparelho.")
+        }
+    }
+
+    fun removeInspectedDemoRecords() {
+        safeLaunch {
+            val removed = repository.removeInspectedDemoRecords()
+            refreshDataAudit()
+            showToast("Registros antigos separados e removidos ($removed).")
+        }
+    }
+
+    fun removeSelectedResidualRecords(clientIds: Set<String>, serviceIds: Set<String>) {
+        safeLaunch {
+            val removed = repository.removeSelectedResidualRecords(clientIds, serviceIds)
+            refreshDataAudit()
+            if (removed > 0) {
+                showToast("$removed registro(s) removido(s) da conta e da nuvem.")
+            }
+        }
+    }
+
+    fun reportPixPayment() {
+        val user = _currentUser.value ?: return
+        safeLaunch {
+            isReportingPayment.value = true
+            try {
+                val ok = subscriptionRepository.reportPixPayment(user.uid)
+                if (ok) {
+                    showToast("Pagamento informado! Envie o comprovante no WhatsApp para liberação imediata.")
+                } else {
+                    showToast("Não foi possível registrar o aviso. Envie o comprovante no WhatsApp.")
+                }
+            } finally {
+                isReportingPayment.value = false
+            }
+        }
+    }
+
+    fun refreshSubscription() {
+        val user = _currentUser.value ?: return
+        subscriptionRepository.startListeningToUserSubscription(user.uid, user.email, user.displayName)
+    }
+
+    fun adminUpdateSubscription(userId: String, status: String, validUntil: Long, planType: String, notes: String) {
+        safeLaunch {
+            val ok = subscriptionRepository.updateSubscriptionStatus(userId, status, validUntil, planType, notes)
+            if (ok) {
+                showToast("Status da assinatura atualizado com sucesso!")
+            } else {
+                showToast("Erro ao atualizar status da assinatura.")
+            }
+        }
+    }
+
+    fun adminExtendTrial(userId: String, extraDays: Int) {
+        safeLaunch {
+            val ok = subscriptionRepository.extendTrial(userId, extraDays)
+            if (ok) {
+                showToast("Teste prorrogado por +$extraDays dias!")
+            } else {
+                showToast("Erro ao prorrogar teste.")
+            }
+        }
+    }
+
+    fun adminSavePixConfig(config: PixConfig) {
+        safeLaunch {
+            val ok = subscriptionRepository.savePixConfig(config)
+            if (ok) {
+                showToast("Configurações do Pix salvas com sucesso!")
+            } else {
+                showToast("Erro ao salvar configurações do Pix.")
+            }
+        }
+    }
+
+    val isSyncing: StateFlow<Boolean> = syncManager.isSyncing
+    val syncError: StateFlow<String?> = syncManager.syncError
+    val lastSyncTime: StateFlow<Long> = syncManager.lastSyncTime
+
+    fun onAppResumed() {
+        syncManager.refreshSync()
+    }
+
+    fun forceSync() {
+        syncManager.refreshSync()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        auth?.removeAuthStateListener(authListener)
+    }
+
+    // Data streams from repository
+    val clients: StateFlow<List<Client>> = repository.clients.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        emptyList()
+    )
+
+    val activeClients: StateFlow<List<Client>> = repository.activeClients.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        emptyList()
+    )
+
+    val archivedClients: StateFlow<List<Client>> = repository.archivedClients.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        emptyList()
+    )
+
+    val appointments: StateFlow<List<Appointment>> = repository.appointments.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        emptyList()
+    )
+
+    val transactions: StateFlow<List<Transaction>> = repository.transactions.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        emptyList()
+    )
+
+    val services: StateFlow<List<ServiceItem>> = repository.services.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        emptyList()
+    )
+
+    val blockedTimes: StateFlow<List<BlockedTime>> = repository.blockedTimes.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        emptyList()
+    )
+
+    val products: StateFlow<List<Product>> = repository.products.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        emptyList()
+    )
+
+    val settings: StateFlow<AppSettings> = repository.settings
+        .map { it ?: AppSettings() }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            AppSettings()
+        )
+
+    // UI State
+    private val _currentTab = MutableStateFlow(AppTab.HOME)
+    val currentTab: StateFlow<AppTab> = _currentTab.asStateFlow()
+
+    private val _homePeriod = MutableStateFlow("month") // "month", "week", "all"
+    val homePeriod: StateFlow<String> = _homePeriod.asStateFlow()
+
+    private val _agendaDate = MutableStateFlow(LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE))
+    val agendaDate: StateFlow<String> = _agendaDate.asStateFlow()
+
+    private val _clientSearchQuery = MutableStateFlow("")
+    val clientSearchQuery: StateFlow<String> = _clientSearchQuery.asStateFlow()
+
+    private val _clientFilter = MutableStateFlow("all") // "all", "top", "novo", "recorrente"
+    val clientFilter: StateFlow<String> = _clientFilter.asStateFlow()
+
+    private val _finFilter = MutableStateFlow("todos") // "todos", "entrada", "saida"
+    val finFilter: StateFlow<String> = _finFilter.asStateFlow()
+
+    // Modals / Dialogs visibility & selection
+    val showQuickActions = MutableStateFlow(false)
+    val editingAppointment = MutableStateFlow<Appointment?>(null)
+    val selectedAppointmentTime = MutableStateFlow<String?>(null)
+    val showAppointmentDialog = MutableStateFlow(false)
+    val selectedAppointmentDetail = MutableStateFlow<Appointment?>(null)
+
+    val editingClient = MutableStateFlow<Client?>(null)
+    val showClientDialog = MutableStateFlow(false)
+    val selectedClientDetail = MutableStateFlow<Client?>(null)
+
+    val editingTransaction = MutableStateFlow<Transaction?>(null)
+    val showTransactionDialog = MutableStateFlow(false)
+
+    val editingService = MutableStateFlow<ServiceItem?>(null)
+    val showServiceDialog = MutableStateFlow(false)
+    val showServicesListSheet = MutableStateFlow(false)
+
+    val showBlockDialog = MutableStateFlow(false)
+
+    val showInventorySheet = MutableStateFlow(false)
+    val editingProduct = MutableStateFlow<Product?>(null)
+    val showProductDialog = MutableStateFlow(false)
+
+    val showNotificationSettingsDialog = MutableStateFlow(false)
+    private val _reminderTestFeedback = MutableStateFlow<String?>(null)
+    val reminderTestFeedback: StateFlow<String?> = _reminderTestFeedback.asStateFlow()
+
+    fun clearReminderTestFeedback() {
+        _reminderTestFeedback.value = null
+    }
+
+    val showEditBusinessNameDialog = MutableStateFlow(false)
+    val showBackupDialog = MutableStateFlow(false)
+    val showServiceStatsSheet = MutableStateFlow(false)
+
+    // Toast/Snackbar notifications
+    private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val toastEvents: SharedFlow<String> = _toastEvents.asSharedFlow()
+
+    fun showToast(message: String) {
+        if (!_toastEvents.tryEmit(message)) {
+            viewModelScope.launch {
+                _toastEvents.emit(message)
+            }
+        }
+    }
+
+    fun selectTab(tab: AppTab) {
+        _currentTab.value = tab
+    }
+
+    fun setHomePeriod(period: String) {
+        _homePeriod.value = period
+    }
+
+    fun setAgendaDate(date: String) {
+        _agendaDate.value = date
+    }
+
+    fun shiftAgendaDate(days: Long) {
+        try {
+            val current = LocalDate.parse(_agendaDate.value, DateTimeFormatter.ISO_LOCAL_DATE)
+            val updated = current.plusDays(days)
+            _agendaDate.value = updated.format(DateTimeFormatter.ISO_LOCAL_DATE)
+        } catch (e: Exception) {
+            _agendaDate.value = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+        }
+    }
+
+    fun setClientSearchQuery(q: String) {
+        _clientSearchQuery.value = q
+    }
+
+    fun setClientFilter(filter: String) {
+        _clientFilter.value = filter
+    }
+
+    fun setFinFilter(filter: String) {
+        _finFilter.value = filter
+    }
+
+    private suspend fun checkAndNotifyBirthdays(clientList: List<Client>) {
+        val uid = _currentUser.value?.uid ?: return
+        val currentSettings = repository.getSettingsSync()
+        if (!currentSettings.notificationsEnabled || !currentSettings.notifyClientBirthday) return
+        val today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+        val prefs = getApplication<Application>().getSharedPreferences("birthday_prefs_$uid", android.content.Context.MODE_PRIVATE)
+        for (client in clientList) {
+            if (client.archived) continue
+            if (DateUtils.isBirthdayToday(client.birthday)) {
+                val prefKey = "bday_sent_${client.id}_$today"
+                if (!prefs.getBoolean(prefKey, false)) {
+                    NotificationHelper.showBirthdayNotification(getApplication(), client, targetUserUid = uid)
+                    prefs.edit().putBoolean(prefKey, true).apply()
+                }
+            }
+        }
+    }
+
+    // Client operations
+    fun saveClient(
+        id: String?,
+        name: String,
+        phone: String,
+        type: String,
+        notes: String,
+        customSince: String?,
+        customLastVisit: String?,
+        birthday: String?
+    ) {
+        if (name.isBlank()) {
+            showToast("Digite o nome do cliente")
+            return
+        }
+        safeLaunch {
+            val existing = if (id != null) clients.value.find { it.id == id } else null
+            val now = System.currentTimeMillis()
+            val client = Client(
+                id = id ?: UUID.randomUUID().toString(),
+                name = name.trim(),
+                phone = phone.trim(),
+                type = type,
+                notes = notes.trim(),
+                customSince = customSince?.ifBlank { null },
+                customLastVisit = customLastVisit?.ifBlank { null },
+                birthday = birthday?.ifBlank { null },
+                createdAt = existing?.createdAt ?: now,
+                archived = existing?.archived ?: false,
+                archivedAt = existing?.archivedAt,
+                updatedAt = now
+            )
+            repository.insertClient(client)
+            showClientDialog.value = false
+            editingClient.value = null
+            showToast("Cliente salvo!")
+
+            val currentSettings = repository.getSettingsSync()
+            val uid = _currentUser.value?.uid
+            if (uid != null && !client.archived && DateUtils.isBirthdayToday(client.birthday) && currentSettings.notificationsEnabled && currentSettings.notifyClientBirthday) {
+                val today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+                val prefs = getApplication<Application>().getSharedPreferences("birthday_prefs_$uid", android.content.Context.MODE_PRIVATE)
+                val prefKey = "bday_sent_${client.id}_$today"
+                if (!prefs.getBoolean(prefKey, false)) {
+                    NotificationHelper.showBirthdayNotification(getApplication(), client, targetUserUid = uid)
+                    prefs.edit().putBoolean(prefKey, true).apply()
+                }
+            }
+        }
+    }
+
+    fun archiveClient(id: String) {
+        safeLaunch {
+            val archived = repository.archiveClient(id)
+            showClientDialog.value = false
+            editingClient.value = null
+            selectedClientDetail.value = null
+            if (archived) {
+                showToast("Cliente arquivado! Agendamentos e histórico preservados.")
+            }
+        }
+    }
+
+    fun restoreClient(id: String) {
+        safeLaunch {
+            val restored = repository.restoreClient(id)
+            showClientDialog.value = false
+            editingClient.value = null
+            selectedClientDetail.value = null
+            if (restored) {
+                showToast("Cliente restaurado para a lista ativa!")
+            }
+        }
+    }
+
+    suspend fun getClientDeletionImpact(clientId: String): ClientDeletionImpact {
+        return repository.getClientDeletionImpact(clientId)
+    }
+
+    fun deleteClient(id: String) {
+        safeLaunch {
+            repository.deleteClient(id)
+            showClientDialog.value = false
+            editingClient.value = null
+            selectedClientDetail.value = null
+            showToast("Cliente excluído definitivamente")
+        }
+    }
+
+    fun openNewClientWithContact(name: String, phone: String) {
+        editingClient.value = Client(name = name, phone = phone)
+        showClientDialog.value = true
+        showToast("Contato importado da agenda!")
+    }
+
+
+    // Appointment conflict checks
+    private fun parseMinutes(timeStr: String): Int {
+        val parts = timeStr.trim().split(":").mapNotNull { it.trim().toIntOrNull() }
+        if (parts.isEmpty()) return 0
+        val h = parts[0].coerceIn(0, 23)
+        val m = (parts.getOrNull(1) ?: 0).coerceIn(0, 59)
+        return h * 60 + m
+    }
+
+    private fun rangesOverlap(startA: Int, endA: Int, startB: Int, endB: Int): Boolean {
+        return startA < endB && startB < endA
+    }
+
+    fun checkConflict(date: String, time: String, duration: Int, ignoreId: String? = null): String? {
+        val start = parseMinutes(time)
+        val end = start + duration
+
+        // Check blocked times
+        val blockedList = blockedTimes.value.filter { it.date == date }
+        for (b in blockedList) {
+            val bStart = parseMinutes(b.start)
+            val bEnd = parseMinutes(b.end)
+            if (rangesOverlap(start, end, bStart, bEnd)) {
+                return "Esse horário conflita com o bloqueio: ${b.reason} (${b.start} - ${b.end})"
+            }
+        }
+
+        // Check other appointments
+        val dayAppts = appointments.value.filter {
+            it.date == date && it.status != "cancelado" && it.id != ignoreId
+        }
+        for (a in dayAppts) {
+            val aStart = parseMinutes(a.time)
+            val aEnd = aStart + a.duration
+            if (rangesOverlap(start, end, aStart, aEnd)) {
+                val client = clients.value.find { it.id == a.clientId }?.name
+                    ?: a.clientNameSnapshot.ifBlank { "Outro cliente" }
+                val endStr = String.format(Locale.US, "%02d:%02d", (aEnd / 60) % 24, aEnd % 60)
+                return "Já existe agendamento de $client às ${a.time} (${a.time} às $endStr)"
+            }
+        }
+        return null
+    }
+
+    // Appointment operations
+    fun saveAppointment(
+        id: String?,
+        clientId: String,
+        service: String,
+        date: String,
+        time: String,
+        duration: Int,
+        value: Double,
+        notes: String,
+        repeat: Boolean = false,
+        repeatFreqDays: Int = 7,
+        repeatCount: Int = 5,
+        servicesJson: String = ""
+    ): Boolean {
+        if (clientId.isBlank()) {
+            showToast("Selecione um cliente")
+            return false
+        }
+        val targetClient = clients.value.find { it.id == clientId }
+        if (id == null && targetClient?.archived == true) {
+            showToast("Cliente arquivado. Restaure o cliente antes de criar um novo agendamento.")
+            return false
+        }
+        if (service.isBlank()) {
+            showToast("Informe o serviço")
+            return false
+        }
+        if (date.isBlank() || time.isBlank()) {
+            showToast("Informe data e horário")
+            return false
+        }
+
+        val parsedDate = try {
+            LocalDate.parse(date, DateTimeFormatter.ISO_LOCAL_DATE)
+        } catch (_: Exception) {
+            showToast("Data inválida")
+            return false
+        }
+
+        val conflict = checkConflict(date, time, duration, id)
+        if (conflict != null) {
+            showToast(conflict)
+            return false
+        }
+
+        val safeDuration = duration.coerceAtLeast(5)
+        val safeValue = if (value.isFinite()) value.coerceAtLeast(0.0) else 0.0
+
+        safeLaunch {
+            val existing = if (id != null) appointments.value.find { it.id == id } else null
+            val resolvedServicesJson = servicesJson.ifBlank {
+                if (existing != null && existing.service == service.trim()) existing.servicesJson else ""
+            }
+            val appt = Appointment(
+                id = id ?: UUID.randomUUID().toString(),
+                clientId = clientId,
+                service = service.trim(),
+                date = date,
+                time = time,
+                duration = safeDuration,
+                value = safeValue,
+                paidValue = existing?.paidValue ?: 0.0,
+                status = if (existing?.status == "cancelado") "agendado" else (existing?.status ?: "agendado"),
+                paymentStatus = existing?.paymentStatus ?: "pendente",
+                notes = notes.trim(),
+                transId = existing?.transId,
+                paidAt = existing?.paidAt,
+                recurringFrom = existing?.recurringFrom,
+                createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+                servicesJson = resolvedServicesJson
+            )
+
+            repository.insertAppointment(appt)
+
+            // Schedule or cancel notification for this appointment
+            val activeUid = _currentUser.value?.uid
+            val currentSettings = repository.getSettingsSync()
+            if (currentSettings.notificationsEnabled && currentSettings.notifyUpcomingReminder) {
+                val client = clients.value.find { it.id == clientId }
+                NotificationHelper.scheduleAppointmentReminder(
+                    context = getApplication(),
+                    appointment = appt,
+                    clientName = client?.name?.takeIf { it.isNotBlank() } ?: appt.clientNameSnapshot.ifBlank { "Cliente" },
+                    clientPhone = client?.phone ?: "",
+                    minutesBefore = currentSettings.reminderMinutesBefore,
+                    userId = activeUid
+                )
+            } else {
+                NotificationHelper.cancelAppointmentReminder(getApplication(), appt.id, activeUid)
+            }
+
+            // Recurrence
+            if (repeat && id == null) {
+                val safeFreqDays = repeatFreqDays.coerceIn(1, 365)
+                val safeRepeatCount = repeatCount.coerceIn(1, 52)
+                val recurringList = mutableListOf<Appointment>()
+                var currentDate = parsedDate
+                for (i in 1..safeRepeatCount) {
+                    currentDate = currentDate.plusDays(safeFreqDays.toLong())
+                    val dStr = currentDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                    if (checkConflict(dStr, time, safeDuration) == null) {
+                        val recAppt = Appointment(
+                            clientId = clientId,
+                            service = service.trim(),
+                            date = dStr,
+                            time = time,
+                            duration = safeDuration,
+                            value = safeValue,
+                            paidValue = 0.0,
+                            status = "agendado",
+                            paymentStatus = "pendente",
+                            notes = notes.trim(),
+                            recurringFrom = appt.id,
+                            servicesJson = resolvedServicesJson
+                        )
+                        recurringList.add(recAppt)
+
+                        if (currentSettings.notificationsEnabled && currentSettings.notifyUpcomingReminder) {
+                            val client = clients.value.find { it.id == clientId }
+                            NotificationHelper.scheduleAppointmentReminder(
+                                context = getApplication(),
+                                appointment = recAppt,
+                                clientName = client?.name?.takeIf { it.isNotBlank() } ?: recAppt.clientNameSnapshot.ifBlank { "Cliente" },
+                                clientPhone = client?.phone ?: "",
+                                minutesBefore = currentSettings.reminderMinutesBefore,
+                                userId = activeUid
+                            )
+                        }
+                    }
+                }
+                if (recurringList.isNotEmpty()) {
+                    repository.insertAppointments(recurringList)
+                }
+            }
+
+            showAppointmentDialog.value = false
+            editingAppointment.value = null
+            selectedAppointmentTime.value = null
+            _agendaDate.value = date
+            showToast(if (repeat) "Agendamento e repetições salvos!" else "Agendamento salvo!")
+        }
+        return true
+    }
+
+    fun deleteAppointment(id: String) {
+        safeLaunch {
+            NotificationHelper.cancelAppointmentReminder(getApplication(), id, _currentUser.value?.uid)
+            repository.deleteAppointment(id)
+            showAppointmentDialog.value = false
+            selectedAppointmentDetail.value = null
+            showToast("Agendamento removido")
+        }
+    }
+
+    fun cancelAppointment(id: String) {
+        safeLaunch {
+            val a = appointments.value.find { it.id == id } ?: return@safeLaunch
+            NotificationHelper.cancelAppointmentReminder(getApplication(), id, _currentUser.value?.uid)
+            repository.updateAppointment(a.copy(status = "cancelado"))
+            selectedAppointmentDetail.value = null
+            showToast("Agendamento cancelado")
+        }
+    }
+
+    fun finishAppointment(id: String) {
+        safeLaunch {
+            val a = appointments.value.find { it.id == id } ?: return@safeLaunch
+            NotificationHelper.cancelAppointmentReminder(getApplication(), id, _currentUser.value?.uid)
+            val updated = a.copy(status = Appointment.STATUS_COMPLETED)
+            repository.updateAppointment(updated)
+            selectedAppointmentDetail.value = updated
+            showToast("Atendimento finalizado!")
+        }
+    }
+
+    fun reopenAppointment(id: String) {
+        safeLaunch {
+            val a = appointments.value.find { it.id == id } ?: return@safeLaunch
+            val updated = a.copy(status = Appointment.STATUS_SCHEDULED)
+            repository.updateAppointment(updated)
+            val activeUid = _currentUser.value?.uid
+            val currentSettings = repository.getSettingsSync()
+            if (currentSettings.notificationsEnabled && currentSettings.notifyUpcomingReminder) {
+                val client = clients.value.find { it.id == updated.clientId }
+                NotificationHelper.scheduleAppointmentReminder(
+                    context = getApplication(),
+                    appointment = updated,
+                    clientName = client?.name?.takeIf { it.isNotBlank() } ?: updated.clientNameSnapshot.ifBlank { "Cliente" },
+                    clientPhone = client?.phone ?: "",
+                    minutesBefore = currentSettings.reminderMinutesBefore,
+                    userId = activeUid
+                )
+            }
+            selectedAppointmentDetail.value = updated
+            showToast("Atendimento reaberto como agendado")
+        }
+    }
+
+    @Volatile
+    private var isProcessingPayment = false
+
+    fun closeAccount(
+        appointmentId: String,
+        paymentMethod: String = "Pix"
+    ) {
+        if (isProcessingPayment) return
+        isProcessingPayment = true
+        safeLaunch {
+            try {
+                val a = appointments.value.find { it.id == appointmentId } ?: return@safeLaunch
+                val sameDayAppts = appointments.value.filter {
+                    it.clientId == a.clientId && it.date == a.date && it.status != "cancelado"
+                }
+                val total = sameDayAppts.sumOf { it.value }
+                val alreadyPaid = sameDayAppts.sumOf { it.paidValue }
+                val due = (total - alreadyPaid).coerceAtLeast(0.0)
+
+                if (due <= 0.009) {
+                    showToast("Esta conta já está totalmente paga")
+                    return@safeLaunch
+                }
+
+                val today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+                val paidNow = System.currentTimeMillis()
+                val trans = Transaction(
+                    type = "entrada",
+                    desc = "Conta fechada — ${a.service}",
+                    value = due,
+                    date = today,
+                    clientId = a.clientId,
+                    paymentMethod = paymentMethod,
+                    appointmentId = a.id,
+                    auto = true
+                )
+                repository.insertTransaction(trans)
+
+                val activeUid = _currentUser.value?.uid
+                sameDayAppts.forEach { item ->
+                    NotificationHelper.cancelAppointmentReminder(getApplication(), item.id, activeUid)
+                    repository.updateAppointment(
+                        item.copy(
+                            paidValue = item.value,
+                            paymentStatus = "pago",
+                            status = "concluido",
+                            transId = trans.id,
+                            paidAt = paidNow
+                        )
+                    )
+                }
+
+                selectedAppointmentDetail.value = a.copy(
+                    paidValue = a.value,
+                    paymentStatus = "pago",
+                    status = "concluido",
+                    transId = trans.id,
+                    paidAt = paidNow
+                )
+                showToast("Conta fechada e lançada no financeiro!")
+            } finally {
+                isProcessingPayment = false
+            }
+        }
+    }
+
+    fun registerPartialPayment(
+        appointmentId: String,
+        amount: Double,
+        paymentMethod: String = "Pix"
+    ) {
+        if (isProcessingPayment) return
+        if (!amount.isFinite() || amount <= 0.0) {
+            showToast("Valor inválido")
+            return
+        }
+        isProcessingPayment = true
+        safeLaunch {
+            try {
+                val a = appointments.value.find { it.id == appointmentId } ?: return@safeLaunch
+                val due = (a.value - a.paidValue).coerceAtLeast(0.0)
+                if (amount > due + 0.01) {
+                    showToast("Valor inválido")
+                    return@safeLaunch
+                }
+
+                val appliedAmount = amount.coerceAtMost(due)
+                val today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+                val trans = Transaction(
+                    type = "entrada",
+                    desc = "Pagamento parcial — ${a.service}",
+                    value = appliedAmount,
+                    date = today,
+                    clientId = a.clientId,
+                    paymentMethod = paymentMethod,
+                    appointmentId = a.id,
+                    auto = true
+                )
+                repository.insertTransaction(trans)
+
+                val newPaidValue = (a.paidValue + appliedAmount).coerceAtMost(a.value)
+                val newPaymentStatus = if (newPaidValue >= a.value - 0.01) "pago" else "parcial"
+                val newStatus = if (newPaymentStatus == "pago") "concluido" else a.status
+
+                if (newStatus == Appointment.STATUS_COMPLETED) {
+                    NotificationHelper.cancelAppointmentReminder(getApplication(), a.id, _currentUser.value?.uid)
+                }
+
+                val updated = a.copy(
+                    paidValue = newPaidValue,
+                    paymentStatus = newPaymentStatus,
+                    status = newStatus,
+                    paidAt = if (newPaymentStatus == "pago") System.currentTimeMillis() else a.paidAt
+                )
+                repository.updateAppointment(updated)
+                selectedAppointmentDetail.value = updated
+                showToast(if (newPaymentStatus == "pago") "Conta quitada!" else "Pagamento parcial registrado!")
+            } finally {
+                isProcessingPayment = false
+            }
+        }
+    }
+
+    fun registerProductUse(productId: String, quantity: Int) {
+        safeLaunch {
+            val p = products.value.find { it.id == productId } ?: return@safeLaunch
+            if (quantity <= 0 || quantity > p.qty) {
+                showToast("Quantidade indisponível no estoque")
+                return@safeLaunch
+            }
+            repository.updateProduct(p.copy(qty = p.qty - quantity))
+            showToast("$quantity unidade(s) de ${p.name} baixadas do estoque!")
+        }
+    }
+
+    // Transactions
+    fun saveTransaction(
+        id: String?,
+        type: String,
+        desc: String,
+        value: Double,
+        date: String,
+        clientId: String?,
+        paymentMethod: String?
+    ) {
+        if (desc.isBlank() || !value.isFinite() || value <= 0.0) {
+            showToast("Preencha descrição e valor válido")
+            return
+        }
+        safeLaunch {
+            val trans = Transaction(
+                id = id ?: UUID.randomUUID().toString(),
+                type = type,
+                desc = desc.trim(),
+                value = value,
+                date = date.ifBlank { LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE) },
+                clientId = clientId?.ifBlank { null },
+                paymentMethod = paymentMethod?.ifBlank { null }
+            )
+            repository.insertTransaction(trans)
+            showTransactionDialog.value = false
+            editingTransaction.value = null
+            showToast("Lançamento salvo!")
+        }
+    }
+
+    fun deleteTransaction(id: String) {
+        safeLaunch {
+            repository.deleteTransaction(id)
+            showTransactionDialog.value = false
+            showToast("Lançamento removido")
+        }
+    }
+
+    // Services
+    fun saveService(id: String?, name: String, price: Double) {
+        if (name.isBlank()) {
+            showToast("Digite o nome do serviço")
+            return
+        }
+        val safePrice = if (price.isFinite()) price.coerceAtLeast(0.0) else 0.0
+        safeLaunch {
+            val existing = if (id != null) services.value.find { it.id == id } else null
+            val item = ServiceItem(
+                id = id ?: UUID.randomUUID().toString(),
+                name = name.trim(),
+                price = safePrice,
+                durationMinutes = existing?.durationMinutes ?: 30
+            )
+            repository.insertService(item)
+            showServiceDialog.value = false
+            editingService.value = null
+            showToast("Serviço salvo!")
+        }
+    }
+
+    fun deleteService(id: String) {
+        safeLaunch {
+            repository.deleteService(id)
+            showServiceDialog.value = false
+            showToast("Serviço removido")
+        }
+    }
+
+    // Blocked Times
+    fun saveBlockedTime(date: String, start: String, end: String, reason: String) {
+        if (date.isBlank() || start.isBlank() || end.isBlank()) {
+            showToast("Preencha data e horários")
+            return
+        }
+        if (parseMinutes(end) <= parseMinutes(start)) {
+            showToast("O horário final deve ser após o inicial")
+            return
+        }
+        safeLaunch {
+            val blocked = BlockedTime(
+                date = date,
+                startTime = start,
+                endTime = end,
+                reason = reason.trim().ifBlank { "Horário bloqueado" }
+            )
+            repository.insertBlockedTime(blocked)
+            showBlockDialog.value = false
+            _agendaDate.value = date
+            showToast("Horário bloqueado!")
+        }
+    }
+
+    fun deleteBlockedTime(id: String) {
+        safeLaunch {
+            repository.deleteBlockedTime(id)
+            showToast("Bloqueio removido")
+        }
+    }
+
+    // Products
+    fun saveProduct(id: String?, name: String, qty: Int, minQty: Int, cost: Double) {
+        if (name.isBlank()) {
+            showToast("Informe o nome do produto")
+            return
+        }
+        val safeCost = if (cost.isFinite()) cost.coerceAtLeast(0.0) else 0.0
+        safeLaunch {
+            val existing = if (id != null) products.value.find { it.id == id } else null
+            val prod = Product(
+                id = id ?: UUID.randomUUID().toString(),
+                name = name.trim(),
+                qty = qty.coerceAtLeast(0),
+                minQty = minQty.coerceAtLeast(0),
+                cost = safeCost,
+                price = existing?.price ?: 0.0
+            )
+            repository.insertProduct(prod)
+            showProductDialog.value = false
+            editingProduct.value = null
+            showToast("Produto salvo!")
+        }
+    }
+
+    fun deleteProduct(id: String) {
+        safeLaunch {
+            repository.deleteProduct(id)
+            showProductDialog.value = false
+            showToast("Produto removido")
+        }
+    }
+
+    // Settings
+    fun updateBusinessName(
+        name: String,
+        subtitle: String,
+        logoBase64: String = settings.value.businessLogoBase64
+    ) {
+        safeLaunch {
+            val updated = settings.value.copy(
+                businessName = name.trim().ifBlank { "Meu Negócio" },
+                businessSubtitle = subtitle.trim().ifBlank { "Você está no seu painel de clientes" },
+                businessLogoBase64 = logoBase64,
+                updatedAt = System.currentTimeMillis()
+            )
+            repository.updateSettings(updated)
+            showEditBusinessNameDialog.value = false
+            showToast("Perfil do negócio atualizado!")
+        }
+    }
+
+    fun updateNotificationSettings(enabled: Boolean, minutesBefore: Int) {
+        safeLaunch {
+            val updated = settings.value.copy(
+                notificationsEnabled = enabled,
+                reminderMinutesBefore = minutesBefore
+            )
+            repository.updateSettings(updated)
+
+            // Reschedule or cancel upcoming alarms accordingly
+            val activeUid = _currentUser.value?.uid
+            if (!activeUid.isNullOrBlank()) {
+                NotificationHelper.syncRemindersForUser(getApplication(), app.database.appDao(), activeUid)
+            }
+            if (enabled) {
+                showToast("Notificações ativadas ($minutesBefore min antes)")
+            } else {
+                showToast("Notificações desativadas")
+            }
+        }
+    }
+
+    fun updateNotificationCategories(
+        enabled: Boolean,
+        minutesBefore: Int,
+        notifyCancelled: Boolean,
+        notifyBirthday: Boolean,
+        notifyArrived: Boolean,
+        notifyNewClient: Boolean,
+        notifyOnlineBooking: Boolean,
+        notifyUpcoming: Boolean
+    ) {
+        safeLaunch {
+            val updated = settings.value.copy(
+                notificationsEnabled = enabled,
+                reminderMinutesBefore = minutesBefore,
+                notifyCancelledAppointments = notifyCancelled,
+                notifyClientBirthday = notifyBirthday,
+                notifyClientArrived = notifyArrived,
+                notifyNewClient = notifyNewClient,
+                notifyOnlineBookingRequest = notifyOnlineBooking,
+                notifyUpcomingReminder = notifyUpcoming
+            )
+            repository.updateSettings(updated)
+
+            val activeUid = _currentUser.value?.uid
+            if (!activeUid.isNullOrBlank()) {
+                NotificationHelper.syncRemindersForUser(getApplication(), app.database.appDao(), activeUid)
+            }
+            showToast("Preferências de notificações salvas!")
+        }
+    }
+
+    fun triggerCategoryTest(categoryName: String) {
+        try {
+            val result = NotificationHelper.triggerCategoryTest(
+                context = getApplication(),
+                categoryName = categoryName,
+                appointments = appointments.value,
+                clients = clients.value,
+                minutesBefore = settings.value.reminderMinutesBefore,
+                userId = _currentUser.value?.uid
+            )
+            _reminderTestFeedback.value = result.message
+            showToast(result.message)
+        } catch (_: Throwable) {
+            val msg = "Não foi possível enviar a notificação de teste."
+            _reminderTestFeedback.value = msg
+            showToast(msg)
+        }
+    }
+
+    fun triggerTestNotification() {
+        triggerCategoryTest("Lembrete de agendamento próximo")
+    }
+
+    // Backup & Restore
+    fun exportBackupJson(): String {
+        return try {
+            kotlinx.coroutines.runBlocking {
+                repository.exportFullBackupJson()
+            }
+        } catch (_: Throwable) {
+            "{}"
+        }
+    }
+
+    suspend fun exportBackupJsonAsync(): String {
+        return try {
+            repository.exportFullBackupJson()
+        } catch (_: Throwable) {
+            "{}"
+        }
+    }
+
+    fun restoreBackupJson(jsonString: String, replaceAll: Boolean = true, onComplete: ((Boolean, String) -> Unit)? = null) {
+        safeLaunch(fallbackMessage = null) {
+            val result = try {
+                repository.restoreFullBackupJson(jsonString, replaceAll)
+            } catch (t: Throwable) {
+                onComplete?.invoke(false, "Erro ao restaurar backup.")
+                showToast("Erro ao restaurar backup.")
+                return@safeLaunch
+            }
+            if (result.success) {
+                val detail = "${result.clientsCount} clientes, ${result.appointmentsCount} agendamentos, ${result.transactionsCount} lançamentos, ${result.servicesCount} serviços."
+                showToast("Backup restaurado: $detail")
+                onComplete?.invoke(true, detail)
+            } else {
+                showToast(result.message)
+                onComplete?.invoke(false, result.message)
+            }
+        }
+    }
+
+    fun wipeAllData() {
+        safeLaunch {
+            repository.wipeAllData(_currentUser.value?.uid)
+            refreshDataAudit()
+            showBackupDialog.value = false
+            showToast("Todos os dados desta conta foram apagados com sucesso!")
+        }
+    }
+}

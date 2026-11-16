@@ -1,0 +1,188 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User profile information",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "description": "User email address" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "photoUrl": { "type": "string", "description": "Profile picture URL" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Account creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
+      },
+      "required": ["email", "displayName"]
+    },
+    "Client": {
+      "title": "Client",
+      "description": "Registered client details",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Client full name" },
+        "phone": { "type": "string", "description": "Client phone or WhatsApp" },
+        "type": { "type": "string", "enum": ["novo", "recorrente"], "description": "Client loyalty type" },
+        "notes": { "type": "string", "description": "Notes or preferences" },
+        "customSince": { "type": "string", "description": "Client start date in YYYY-MM-DD" },
+        "customLastVisit": { "type": "string", "description": "Last visit date in YYYY-MM-DD" },
+        "birthday": { "type": "string", "description": "Client birthday in YYYY-MM-DD" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+      },
+      "required": ["name"]
+    },
+    "Appointment": {
+      "title": "Appointment",
+      "description": "Scheduled appointment details",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "description": "Associated client ID" },
+        "service": { "type": "string", "description": "Service name or joined services" },
+        "date": { "type": "string", "description": "Date in YYYY-MM-DD" },
+        "time": { "type": "string", "description": "Time in HH:mm" },
+        "duration": { "type": "integer", "description": "Duration in minutes" },
+        "value": { "type": "number", "description": "Total value in BRL" },
+        "paidValue": { "type": "number", "description": "Amount already paid in BRL" },
+        "status": { "type": "string", "enum": ["agendado", "concluido", "cancelado"], "description": "Appointment status" },
+        "paymentStatus": { "type": "string", "enum": ["pendente", "parcial", "pago"], "description": "Payment status" },
+        "notes": { "type": "string", "description": "Appointment notes" },
+        "transId": { "type": "string", "description": "Associated transaction ID" },
+        "paidAt": { "type": "integer", "description": "Payment timestamp epoch ms" },
+        "recurringFrom": { "type": "string", "description": "Parent recurring appointment ID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+      },
+      "required": ["clientId", "service", "date", "time", "status", "paymentStatus"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Financial income or expense transaction",
+      "type": "object",
+      "properties": {
+        "desc": { "type": "string", "description": "Description of transaction" },
+        "value": { "type": "number", "description": "Value in BRL" },
+        "type": { "type": "string", "enum": ["entrada", "saida"], "description": "Transaction type" },
+        "date": { "type": "string", "description": "Date in YYYY-MM-DD" },
+        "clientId": { "type": "string", "description": "Associated client ID" },
+        "apptId": { "type": "string", "description": "Associated appointment ID" },
+        "paymentMethod": { "type": "string", "description": "Payment method" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+      },
+      "required": ["desc", "value", "type", "date"]
+    },
+    "ServiceItem": {
+      "title": "ServiceItem",
+      "description": "Catalog service item",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Service name" },
+        "price": { "type": "number", "description": "Default price in BRL" }
+      },
+      "required": ["name", "price"]
+    },
+    "ProductItem": {
+      "title": "ProductItem",
+      "description": "Inventory product item",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Product name" },
+        "qty": { "type": "integer", "description": "Quantity in stock" },
+        "minQty": { "type": "integer", "description": "Minimum alert quantity" },
+        "cost": { "type": "number", "description": "Cost price in BRL" },
+        "price": { "type": "number", "description": "Selling price in BRL" },
+        "unit": { "type": "string", "description": "Unit of measurement" }
+      },
+      "required": ["name", "qty"]
+    },
+    "BusinessSettings": {
+      "title": "BusinessSettings",
+      "description": "Business settings and notification preferences",
+      "type": "object",
+      "properties": {
+        "businessName": { "type": "string", "description": "Business name" },
+        "notificationsEnabled": { "type": "boolean", "description": "Master notification toggle" },
+        "notify30Min": { "type": "boolean", "description": "30 minutes before appointment alert" },
+        "notifyClientArrived": { "type": "boolean", "description": "Client arrived alert" },
+        "notifyClientNew": { "type": "boolean", "description": "New client registered alert" },
+        "notifyCancelled": { "type": "boolean", "description": "Cancelled appointment alert" },
+        "notifyOnlineRequest": { "type": "boolean", "description": "Online booking request alert" },
+        "notifyClientBirthday": { "type": "boolean", "description": "Client birthday alert" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
+      },
+      "required": ["businessName"]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Global Pix payment and app monetization configuration",
+      "type": "object",
+      "properties": {
+        "pixKey": { "type": "string", "description": "Pix Key for payments" },
+        "pixKeyType": { "type": "string", "description": "Type of Pix key (Email, CPF, etc.)" },
+        "beneficiaryName": { "type": "string", "description": "Name of the bank account holder" },
+        "beneficiaryCity": { "type": "string", "description": "City of beneficiary" },
+        "monthlyPrice": { "type": "number", "description": "Monthly price in BRL" },
+        "yearlyPrice": { "type": "number", "description": "Yearly price in BRL" },
+        "supportWhatsApp": { "type": "string", "description": "WhatsApp number for payment receipts" },
+        "trialDays": { "type": "integer", "description": "Trial duration in days" },
+        "instructions": { "type": "string", "description": "Instructions for the user" },
+        "updatedAt": { "type": "integer", "description": "Last update epoch millis" }
+      },
+      "required": ["pixKey"]
+    },
+    "UserSubscription": {
+      "title": "UserSubscription",
+      "description": "User subscription and access status",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "User ID" },
+        "userEmail": { "type": "string", "description": "User email address" },
+        "userName": { "type": "string", "description": "User display name" },
+        "status": { "type": "string", "enum": ["trial", "active", "expired", "suspended"], "description": "Current access status" },
+        "trialStartDate": { "type": "integer", "description": "Trial start timestamp ms" },
+        "trialEndDate": { "type": "integer", "description": "Trial end timestamp ms" },
+        "validUntil": { "type": "integer", "description": "Active subscription valid until ms" },
+        "planType": { "type": "string", "enum": ["trial", "mensal", "anual", "vitalicio"], "description": "Plan type" },
+        "paymentReported": { "type": "boolean", "description": "Whether user reported making a Pix payment" },
+        "paymentReportedAt": { "type": "integer", "description": "Timestamp when user reported payment" },
+        "notes": { "type": "string", "description": "Admin notes" },
+        "updatedAt": { "type": "integer", "description": "Last update epoch ms" }
+      },
+      "required": ["userId", "status"]
+    }
+  },
+  "firestore": {
+    "/app_config/{configId}": {
+      "schema": "AppConfig",
+      "description": "Global Pix payment and plan configuration"
+    },
+    "/subscriptions/{userId}": {
+      "schema": "UserSubscription",
+      "description": "User subscription and access status document"
+    },
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "User profile document"
+    },
+    "/users/{userId}/clients/{clientId}": {
+      "schema": "Client",
+      "description": "Client records for the user"
+    },
+    "/users/{userId}/appointments/{appointmentId}": {
+      "schema": "Appointment",
+      "description": "Appointment records for the user"
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": "Transaction",
+      "description": "Financial records for the user"
+    },
+    "/users/{userId}/services/{serviceId}": {
+      "schema": "ServiceItem",
+      "description": "Catalog of services for the user"
+    },
+    "/users/{userId}/products/{productId}": {
+      "schema": "ProductItem",
+      "description": "Inventory product records for the user"
+    },
+    "/users/{userId}/settings/{settingsId}": {
+      "schema": "BusinessSettings",
+      "description": "Settings for the user"
+    }
+  }
+}

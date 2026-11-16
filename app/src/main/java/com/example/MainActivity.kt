@@ -1,0 +1,743 @@
+package com.example
+
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
+import com.example.ui.AppTab
+import com.example.ui.MainViewModel
+import com.example.ui.components.BottomNavBar
+import com.example.ui.components.QuickActionsSheet
+import com.example.ui.components.TopBar
+import com.example.ui.dialogs.AdminPanelDialog
+import com.example.ui.dialogs.AppointmentDetailSheet
+import com.example.ui.dialogs.AppointmentDialog
+import com.example.ui.dialogs.BackupDialog
+import com.example.ui.dialogs.BlockDialog
+import com.example.ui.dialogs.ClientDetailSheet
+import com.example.ui.dialogs.ClientDialog
+import com.example.ui.dialogs.EditBusinessNameDialog
+import com.example.ui.dialogs.InventorySheet
+import com.example.ui.dialogs.NotificationSettingsDialog
+import com.example.ui.dialogs.PixSubscriptionSheet
+import com.example.ui.dialogs.ProductDialog
+import com.example.ui.dialogs.ServiceDialog
+import com.example.ui.dialogs.ServicesManagerSheet
+import com.example.ui.dialogs.ServiceStatsSheet
+import com.example.ui.dialogs.TransactionDialog
+import com.example.ui.screens.AgendaScreen
+import com.example.ui.screens.BlockedAccessScreen
+import com.example.ui.screens.ClientesScreen
+import com.example.ui.screens.FinanceiroScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.SignInScreen
+import com.example.ui.theme.MyApplicationTheme
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: MainViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.WHITE,
+                android.graphics.Color.WHITE
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                android.graphics.Color.WHITE,
+                android.graphics.Color.WHITE
+            )
+        )
+
+        // Check if opened from notification
+        handleNotificationIntent()
+
+        setContent {
+            MyApplicationTheme {
+                val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+                val currentSubscription by viewModel.currentSubscription.collectAsStateWithLifecycle()
+                val pixConfig by viewModel.pixConfig.collectAsStateWithLifecycle()
+                val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+                val isReportingPayment by viewModel.isReportingPayment.collectAsStateWithLifecycle()
+                val showAdminPanel by viewModel.showAdminPanel.collectAsStateWithLifecycle()
+                val allSubscriptions by viewModel.allSubscriptions.collectAsStateWithLifecycle()
+
+                val activeUser = currentUser
+                if (activeUser == null) {
+                    SignInScreen(
+                        onSignInSuccess = {
+                            viewModel.onAuthChanged()
+                        }
+                    )
+                } else {
+                    key(activeUser.uid) {
+                        val isAccessAllowed = currentSubscription?.isAccessAllowed(isAdmin) ?: true
+
+                        if (!isAccessAllowed) {
+                            BlockedAccessScreen(
+                                subscription = currentSubscription,
+                                pixConfig = pixConfig,
+                                userEmail = activeUser.email,
+                                isReportingPayment = isReportingPayment,
+                                onReportPayment = { viewModel.reportPixPayment() },
+                                onRefreshAccess = { viewModel.refreshSubscription() },
+                                onSignOut = { viewModel.signOut() },
+                                onOpenAdminPanel = if (isAdmin) { { viewModel.showAdminPanel.value = true } } else null
+                            )
+                        } else {
+                            MainAppContent(viewModel = viewModel)
+                        }
+
+                        if (showAdminPanel && isAdmin) {
+                            AdminPanelDialog(
+                                allSubscriptions = allSubscriptions,
+                                pixConfig = pixConfig,
+                                currentAdminEmail = activeUser.email,
+                                onUpdateSubscription = { uid, status, validUntil, planType, notes ->
+                                    viewModel.adminUpdateSubscription(uid, status, validUntil, planType, notes)
+                                },
+                                onExtendTrial = { uid, days ->
+                                    viewModel.adminExtendTrial(uid, days)
+                                },
+                                onSavePixConfig = { cfg ->
+                                    viewModel.adminSavePixConfig(cfg)
+                                },
+                                onDismiss = { viewModel.showAdminPanel.value = false }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    private fun handleNotificationIntent(intentToProcess: android.content.Intent = intent) {
+        try {
+            val targetUserUid = intentToProcess.getStringExtra("target_user_uid")
+            val signedInUid = viewModel.currentUser.value?.uid
+            if (!targetUserUid.isNullOrBlank() && signedInUid != targetUserUid) {
+                return
+            }
+
+            val targetApptId = intentToProcess.getStringExtra("target_appointment_id")
+            if (!targetApptId.isNullOrBlank()) {
+                lifecycleScope.launch {
+                    try {
+                        repeat(6) {
+                            if (signedInUid != viewModel.currentUser.value?.uid) return@launch
+                            val appt = viewModel.appointments.value.find { it.id == targetApptId }
+                            if (appt != null) {
+                                viewModel.selectedAppointmentDetail.value = appt
+                                viewModel.selectTab(AppTab.AGENDA)
+                                viewModel.setAgendaDate(appt.date)
+                                return@launch
+                            }
+                            kotlinx.coroutines.delay(300)
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+
+            val targetClientId = intentToProcess.getStringExtra("target_client_id")
+            if (!targetClientId.isNullOrBlank()) {
+                lifecycleScope.launch {
+                    try {
+                        repeat(6) {
+                            if (signedInUid != viewModel.currentUser.value?.uid) return@launch
+                            val client = viewModel.clients.value.find { it.id == targetClientId }
+                            if (client != null) {
+                                viewModel.selectedClientDetail.value = client
+                                viewModel.selectTab(AppTab.CLIENTES)
+                                return@launch
+                            }
+                            kotlinx.coroutines.delay(300)
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+}
+
+@Composable
+fun MainAppContent(viewModel: MainViewModel) {
+    val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+    val clients by viewModel.clients.collectAsStateWithLifecycle()
+    val activeClients by viewModel.activeClients.collectAsStateWithLifecycle()
+    val archivedClients by viewModel.archivedClients.collectAsStateWithLifecycle()
+    val appointments by viewModel.appointments.collectAsStateWithLifecycle()
+    val transactions by viewModel.transactions.collectAsStateWithLifecycle()
+    val services by viewModel.services.collectAsStateWithLifecycle()
+    val blockedTimes by viewModel.blockedTimes.collectAsStateWithLifecycle()
+    val products by viewModel.products.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
+    val syncError by viewModel.syncError.collectAsStateWithLifecycle()
+
+    val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
+    val homePeriod by viewModel.homePeriod.collectAsStateWithLifecycle()
+    val agendaDate by viewModel.agendaDate.collectAsStateWithLifecycle()
+    val clientSearchQuery by viewModel.clientSearchQuery.collectAsStateWithLifecycle()
+    val clientFilter by viewModel.clientFilter.collectAsStateWithLifecycle()
+    val finFilter by viewModel.finFilter.collectAsStateWithLifecycle()
+
+    // Dialog & Sheet states
+    val showQuickActions by viewModel.showQuickActions.collectAsStateWithLifecycle()
+    val showAppointmentDialog by viewModel.showAppointmentDialog.collectAsStateWithLifecycle()
+    val editingAppointment by viewModel.editingAppointment.collectAsStateWithLifecycle()
+    val selectedAppointmentTime by viewModel.selectedAppointmentTime.collectAsStateWithLifecycle()
+    val selectedAppointmentDetail by viewModel.selectedAppointmentDetail.collectAsStateWithLifecycle()
+
+    val showClientDialog by viewModel.showClientDialog.collectAsStateWithLifecycle()
+    val editingClient by viewModel.editingClient.collectAsStateWithLifecycle()
+    val selectedClientDetail by viewModel.selectedClientDetail.collectAsStateWithLifecycle()
+
+    val showTransactionDialog by viewModel.showTransactionDialog.collectAsStateWithLifecycle()
+    val editingTransaction by viewModel.editingTransaction.collectAsStateWithLifecycle()
+
+    val showServiceDialog by viewModel.showServiceDialog.collectAsStateWithLifecycle()
+    val editingService by viewModel.editingService.collectAsStateWithLifecycle()
+    val showServicesListSheet by viewModel.showServicesListSheet.collectAsStateWithLifecycle()
+
+    val showBlockDialog by viewModel.showBlockDialog.collectAsStateWithLifecycle()
+
+    val showInventorySheet by viewModel.showInventorySheet.collectAsStateWithLifecycle()
+    val showProductDialog by viewModel.showProductDialog.collectAsStateWithLifecycle()
+    val editingProduct by viewModel.editingProduct.collectAsStateWithLifecycle()
+
+    val showNotificationSettingsDialog by viewModel.showNotificationSettingsDialog.collectAsStateWithLifecycle()
+    val reminderTestFeedback by viewModel.reminderTestFeedback.collectAsStateWithLifecycle()
+    val showEditBusinessNameDialog by viewModel.showEditBusinessNameDialog.collectAsStateWithLifecycle()
+    val showBackupDialog by viewModel.showBackupDialog.collectAsStateWithLifecycle()
+    val showServiceStatsSheet by viewModel.showServiceStatsSheet.collectAsStateWithLifecycle()
+
+    val currentSubscription by viewModel.currentSubscription.collectAsStateWithLifecycle()
+    val pixConfig by viewModel.pixConfig.collectAsStateWithLifecycle()
+    val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+    val showPixSheet by viewModel.showPixSheet.collectAsStateWithLifecycle()
+    val isReportingPayment by viewModel.isReportingPayment.collectAsStateWithLifecycle()
+    val legacyOwnerlessSummary by viewModel.legacyOwnerlessSummary.collectAsStateWithLifecycle()
+    val demoRecordsInspection by viewModel.demoRecordsInspection.collectAsStateWithLifecycle()
+    val residualRecordsReview by viewModel.residualRecordsReview.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onAppResumed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.toastEvents.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    Scaffold(
+        containerColor = Color(0xFFF6F6F8),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            TopBar(
+                businessName = settings.businessName,
+                businessSubtitle = settings.businessSubtitle,
+                businessLogoBase64 = settings.businessLogoBase64,
+                notificationsEnabled = settings.notificationsEnabled,
+                isSyncing = isSyncing,
+                syncError = syncError,
+                trialDaysRemaining = if (currentSubscription?.isTrialActive() == true) currentSubscription?.remainingTrialDays() else null,
+                isAdmin = isAdmin,
+                onPixClick = { viewModel.showPixSheet.value = true },
+                onAdminClick = { viewModel.showAdminPanel.value = true },
+                onEditBusinessNameClick = { viewModel.showEditBusinessNameDialog.value = true },
+                onNotificationsClick = { viewModel.showNotificationSettingsDialog.value = true },
+                onBackupClick = {
+                    viewModel.refreshDataAudit()
+                    viewModel.showBackupDialog.value = true
+                }
+            )
+        },
+        bottomBar = {
+            BottomNavBar(
+                selectedTab = currentTab,
+                onTabSelected = { viewModel.selectTab(it) },
+                onQuickAddClick = { viewModel.showQuickActions.value = true }
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        modifier = Modifier.fillMaxSize()
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .imePadding(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Crossfade(
+                targetState = currentTab,
+                label = "tab_crossfade",
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .widthIn(max = 840.dp)
+                    .fillMaxWidth()
+            ) { tab ->
+                when (tab) {
+                    AppTab.HOME -> {
+                        HomeScreen(
+                            clients = clients,
+                            appointments = appointments,
+                            transactions = transactions,
+                            selectedPeriod = homePeriod,
+                            onPeriodChange = { viewModel.setHomePeriod(it) },
+                            onGoToFinanceiro = { viewModel.selectTab(AppTab.FINANCEIRO) },
+                            onGoToAgenda = { viewModel.selectTab(AppTab.AGENDA) },
+                            onGoToClientes = { viewModel.selectTab(AppTab.CLIENTES) },
+                            onNewTransactionClick = {
+                                viewModel.editingTransaction.value = null
+                                viewModel.showTransactionDialog.value = true
+                            },
+                            onAppointmentClick = { appt ->
+                                viewModel.selectedAppointmentDetail.value = appt
+                            },
+                            onClientClick = { client ->
+                                viewModel.selectedClientDetail.value = client
+                            },
+                            onManageServices = {
+                                viewModel.showServicesListSheet.value = true
+                            }
+                        )
+                    }
+
+                    AppTab.AGENDA -> {
+                        AgendaScreen(
+                            currentDate = agendaDate,
+                            clients = clients,
+                            appointments = appointments,
+                            blockedTimes = blockedTimes,
+                            onDateChange = { viewModel.setAgendaDate(it) },
+                            onShiftDay = { viewModel.shiftAgendaDate(it) },
+                            onAppointmentClick = { appt ->
+                                viewModel.selectedAppointmentDetail.value = appt
+                            },
+                            onBlockedTimeClick = { block ->
+                                viewModel.deleteBlockedTime(block.id)
+                            },
+                            onAddAppointmentClick = { clickedTime ->
+                                viewModel.editingAppointment.value = null
+                                viewModel.selectedAppointmentTime.value = clickedTime
+                                viewModel.showAppointmentDialog.value = true
+                            }
+                        )
+                    }
+
+                    AppTab.FINANCEIRO -> {
+                        FinanceiroScreen(
+                            transactions = transactions,
+                            clients = clients,
+                            currentFilter = finFilter,
+                            onFilterChange = { viewModel.setFinFilter(it) },
+                            onTransactionClick = { trans ->
+                                viewModel.editingTransaction.value = trans
+                                viewModel.showTransactionDialog.value = true
+                            },
+                            onNewTransactionClick = {
+                                viewModel.editingTransaction.value = null
+                                viewModel.showTransactionDialog.value = true
+                            }
+                        )
+                    }
+
+                    AppTab.CLIENTES -> {
+                        ClientesScreen(
+                            clients = activeClients,
+                            transactions = transactions,
+                            searchQuery = clientSearchQuery,
+                            onSearchChange = { viewModel.setClientSearchQuery(it) },
+                            currentFilter = clientFilter,
+                            onFilterChange = { viewModel.setClientFilter(it) },
+                            onClientClick = { client ->
+                                viewModel.selectedClientDetail.value = client
+                            },
+                            onNewClientClick = {
+                                viewModel.editingClient.value = null
+                                viewModel.showClientDialog.value = true
+                            },
+                            onImportContactClick = { name, phone ->
+                                viewModel.openNewClientWithContact(name, phone)
+                            },
+                            archivedClients = archivedClients,
+                            onRestoreClient = { client ->
+                                viewModel.restoreClient(client.id)
+                            },
+                            appointments = appointments
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Modal Sheets and Dialogs
+    if (showQuickActions) {
+        QuickActionsSheet(
+            onDismiss = { viewModel.showQuickActions.value = false },
+            onNewAppointment = {
+                viewModel.editingAppointment.value = null
+                viewModel.selectedAppointmentTime.value = null
+                viewModel.showAppointmentDialog.value = true
+            },
+            onNewClient = {
+                viewModel.editingClient.value = null
+                viewModel.showClientDialog.value = true
+            },
+            onNewTransaction = {
+                viewModel.editingTransaction.value = null
+                viewModel.showTransactionDialog.value = true
+            },
+            onManageServices = {
+                viewModel.showServicesListSheet.value = true
+            },
+            onBlockTime = {
+                viewModel.showBlockDialog.value = true
+            },
+            onOpenInventory = {
+                viewModel.showInventorySheet.value = true
+            },
+            onImportContact = {
+                viewModel.editingClient.value = null
+                viewModel.showClientDialog.value = true
+            },
+            onOpenNotifications = {
+                viewModel.showNotificationSettingsDialog.value = true
+            },
+            onOpenPix = {
+                viewModel.showPixSheet.value = true
+            },
+            onOpenAdmin = if (isAdmin) { { viewModel.showAdminPanel.value = true } } else null
+        )
+    }
+
+    if (showAppointmentDialog) {
+        AppointmentDialog(
+            appointment = editingAppointment,
+            clients = activeClients,
+            services = services,
+            defaultDate = agendaDate,
+            defaultTime = selectedAppointmentTime ?: "14:00",
+            onDismiss = {
+                viewModel.showAppointmentDialog.value = false
+                viewModel.selectedAppointmentTime.value = null
+            },
+            onSaveWithServices = { id, clientId, service, servicesJson, date, time, duration, value, notes, repeat, repeatFreq, repeatCount ->
+                viewModel.saveAppointment(
+                    id = id,
+                    clientId = clientId,
+                    service = service,
+                    date = date,
+                    time = time,
+                    duration = duration,
+                    value = value,
+                    notes = notes,
+                    repeat = repeat,
+                    repeatFreqDays = repeatFreq,
+                    repeatCount = repeatCount,
+                    servicesJson = servicesJson
+                )
+            },
+            onDelete = { id -> viewModel.deleteAppointment(id) },
+            onQuickAddClient = {
+                viewModel.editingClient.value = null
+                viewModel.showClientDialog.value = true
+            },
+            onManageServices = {
+                viewModel.showServicesListSheet.value = true
+            },
+            onCheckConflict = { d, t, dur, ignId ->
+                viewModel.checkConflict(d, t, dur, ignId)
+            },
+            lookupClients = clients,
+            appointments = appointments
+        )
+    }
+
+    selectedAppointmentDetail?.let { appt ->
+        val liveAppt = appointments.find { it.id == appt.id } ?: appt
+        val client = clients.find { it.id == liveAppt.clientId }
+        AppointmentDetailSheet(
+            appointment = liveAppt,
+            allAppointments = appointments,
+            client = client,
+            products = products,
+            businessName = settings.businessName,
+            onDismiss = { viewModel.selectedAppointmentDetail.value = null },
+            onEditAppointment = { item ->
+                viewModel.selectedAppointmentDetail.value = null
+                viewModel.selectedAppointmentTime.value = null
+                viewModel.editingAppointment.value = item
+                viewModel.showAppointmentDialog.value = true
+            },
+            onCancelAppointment = { id -> viewModel.cancelAppointment(id) },
+            onFinishAppointment = { id -> viewModel.finishAppointment(id) },
+            onCloseAccount = { id, method -> viewModel.closeAccount(id, method) },
+            onRegisterPartialPayment = { id, amt, method -> viewModel.registerPartialPayment(id, amt, method) },
+            onRegisterProductUse = { pId, qty -> viewModel.registerProductUse(pId, qty) },
+            onViewClientProfile = { cl ->
+                viewModel.selectedAppointmentDetail.value = null
+                viewModel.selectedClientDetail.value = cl
+            },
+            onReopenAppointment = { id -> viewModel.reopenAppointment(id) }
+        )
+    }
+
+    if (showClientDialog) {
+        ClientDialog(
+            client = editingClient,
+            onDismiss = { viewModel.showClientDialog.value = false },
+            onSave = { id, name, phone, type, notes, customSince, customLastVisit, birthday ->
+                viewModel.saveClient(id, name, phone, type, notes, customSince, customLastVisit, birthday)
+            },
+            onDelete = { id -> viewModel.deleteClient(id) },
+            onArchive = { id -> viewModel.archiveClient(id) },
+            onRestore = { id -> viewModel.restoreClient(id) },
+            onInspectDeletion = { id -> viewModel.getClientDeletionImpact(id) }
+        )
+    }
+
+    selectedClientDetail?.let { cl ->
+        val liveClient = clients.find { it.id == cl.id } ?: cl
+        ClientDetailSheet(
+            client = liveClient,
+            appointments = appointments,
+            transactions = transactions,
+            onDismiss = { viewModel.selectedClientDetail.value = null },
+            onEditClient = {
+                viewModel.selectedClientDetail.value = null
+                viewModel.editingClient.value = it
+                viewModel.showClientDialog.value = true
+            },
+            onAppointmentClick = { appt ->
+                viewModel.selectedClientDetail.value = null
+                viewModel.selectedAppointmentDetail.value = appt
+            },
+            onArchiveClient = { id -> viewModel.archiveClient(id) },
+            onRestoreClient = { id -> viewModel.restoreClient(id) },
+            onInspectDeletion = { id -> viewModel.getClientDeletionImpact(id) },
+            onPermanentDeleteClient = { id -> viewModel.deleteClient(id) }
+        )
+    }
+
+    if (showTransactionDialog) {
+        TransactionDialog(
+            transaction = editingTransaction,
+            clients = activeClients,
+            onDismiss = { viewModel.showTransactionDialog.value = false },
+            onSave = { id, type, desc, value, date, clientId, method ->
+                viewModel.saveTransaction(id, type, desc, value, date, clientId, method)
+            },
+            onDelete = { id -> viewModel.deleteTransaction(id) },
+            lookupClients = clients,
+            appointments = appointments
+        )
+    }
+
+    if (showServiceDialog) {
+        ServiceDialog(
+            service = editingService,
+            onDismiss = { viewModel.showServiceDialog.value = false },
+            onSave = { id, name, price -> viewModel.saveService(id, name, price) },
+            onDelete = { id -> viewModel.deleteService(id) }
+        )
+    }
+
+    if (showServicesListSheet) {
+        ServicesManagerSheet(
+            services = services,
+            onDismiss = { viewModel.showServicesListSheet.value = false },
+            onAddNewService = {
+                viewModel.editingService.value = null
+                viewModel.showServiceDialog.value = true
+            },
+            onEditService = { item ->
+                viewModel.editingService.value = item
+                viewModel.showServiceDialog.value = true
+            },
+            onDeleteService = { id ->
+                viewModel.deleteService(id)
+            }
+        )
+    }
+
+    if (showBlockDialog) {
+        BlockDialog(
+            initialDate = agendaDate,
+            onDismiss = { viewModel.showBlockDialog.value = false },
+            onSave = { date, start, end, reason -> viewModel.saveBlockedTime(date, start, end, reason) }
+        )
+    }
+
+    if (showInventorySheet) {
+        InventorySheet(
+            products = products,
+            onDismiss = { viewModel.showInventorySheet.value = false },
+            onAddNewProduct = {
+                viewModel.editingProduct.value = null
+                viewModel.showProductDialog.value = true
+            },
+            onEditProduct = { prod ->
+                viewModel.editingProduct.value = prod
+                viewModel.showProductDialog.value = true
+            }
+        )
+    }
+
+    if (showProductDialog) {
+        ProductDialog(
+            product = editingProduct,
+            onDismiss = { viewModel.showProductDialog.value = false },
+            onSave = { id, name, qty, min, cost -> viewModel.saveProduct(id, name, qty, min, cost) },
+            onDelete = { id -> viewModel.deleteProduct(id) }
+        )
+    }
+
+    if (showNotificationSettingsDialog) {
+        NotificationSettingsDialog(
+            settings = settings,
+            onDismiss = {
+                viewModel.clearReminderTestFeedback()
+                viewModel.showNotificationSettingsDialog.value = false
+            },
+            onSaveAllSettings = { enabled, mins, nCancelled, nBirthday, nArrived, nNewClient, nOnline, nUpcoming ->
+                viewModel.updateNotificationCategories(
+                    enabled = enabled,
+                    minutesBefore = mins,
+                    notifyCancelled = nCancelled,
+                    notifyBirthday = nBirthday,
+                    notifyArrived = nArrived,
+                    notifyNewClient = nNewClient,
+                    notifyOnlineBooking = nOnline,
+                    notifyUpcoming = nUpcoming
+                )
+            },
+            onTestCategoryNotification = { categoryName ->
+                viewModel.triggerCategoryTest(categoryName)
+            },
+            testFeedbackMessage = reminderTestFeedback,
+            onClearTestFeedback = { viewModel.clearReminderTestFeedback() }
+        )
+    }
+
+    if (showEditBusinessNameDialog) {
+        EditBusinessNameDialog(
+            currentName = settings.businessName,
+            currentSubtitle = settings.businessSubtitle,
+            currentLogoBase64 = settings.businessLogoBase64,
+            userId = currentUser?.uid,
+            onDismiss = { viewModel.showEditBusinessNameDialog.value = false },
+            onSave = { name, sub, logo -> viewModel.updateBusinessName(name, sub, logo) }
+        )
+    }
+
+    if (showBackupDialog) {
+        BackupDialog(
+            onDismiss = { viewModel.showBackupDialog.value = false },
+            onExportJson = { viewModel.exportBackupJson() },
+            onRestoreJson = { json, replaceAll, onComplete ->
+                viewModel.restoreBackupJson(json, replaceAll, onComplete)
+            },
+            onWipeData = { viewModel.wipeAllData() },
+            onShowToast = { viewModel.showToast(it) },
+            userEmail = currentUser?.email,
+            isSyncing = isSyncing,
+            syncError = syncError,
+            subscription = currentSubscription,
+            isAdmin = isAdmin,
+            legacyOwnerlessSummary = legacyOwnerlessSummary,
+            demoRecordsInspection = demoRecordsInspection,
+            residualRecordsReview = residualRecordsReview,
+            onClaimLegacyOwnerlessData = { viewModel.claimLegacyOwnerlessData() },
+            onDiscardLegacyOwnerlessData = { viewModel.discardLegacyOwnerlessData() },
+            onRemoveInspectedDemoRecords = { viewModel.removeInspectedDemoRecords() },
+            onRemoveSelectedResidualRecords = { clientIds, serviceIds ->
+                viewModel.removeSelectedResidualRecords(clientIds, serviceIds)
+            },
+            onOpenPixSheet = { viewModel.showPixSheet.value = true },
+            onOpenAdminPanel = { viewModel.showAdminPanel.value = true },
+            onSignOut = {
+                viewModel.showBackupDialog.value = false
+                viewModel.signOut()
+            },
+            onForceSync = {
+                viewModel.forceSync()
+                viewModel.showToast("Sincronização com Firebase Firestore iniciada!")
+            },
+            onExportJsonAsync = { viewModel.exportBackupJsonAsync() }
+        )
+    }
+
+    if (showPixSheet) {
+        PixSubscriptionSheet(
+            subscription = currentSubscription,
+            pixConfig = pixConfig,
+            userEmail = currentUser?.email,
+            isReportingPayment = isReportingPayment,
+            onReportPayment = { viewModel.reportPixPayment() },
+            onDismiss = { viewModel.showPixSheet.value = false }
+        )
+    }
+
+    if (showServiceStatsSheet) {
+        ServiceStatsSheet(
+            appointments = appointments,
+            onDismiss = { viewModel.showServiceStatsSheet.value = false }
+        )
+    }
+}

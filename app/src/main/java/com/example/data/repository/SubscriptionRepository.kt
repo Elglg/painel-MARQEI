@@ -1,0 +1,372 @@
+package com.example.data.repository
+
+import android.content.Context
+import android.util.Log
+import com.example.R
+import com.example.data.model.PixConfig
+import com.example.data.model.UserSubscription
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.SetOptions
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+
+class SubscriptionRepository(private val context: Context) {
+
+    private val TAG = "SubscriptionRepo"
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val db: FirebaseFirestore? by lazy {
+        val databaseId = try {
+            context.getString(R.string.firestore_database_id)
+        } catch (_: Throwable) {
+            ""
+        }
+        try {
+            if (databaseId.isNotBlank() && databaseId != "default") {
+                FirebaseFirestore.getInstance(databaseId)
+            } else {
+                FirebaseFirestore.getInstance()
+            }
+        } catch (_: Throwable) {
+            try {
+                FirebaseFirestore.getInstance()
+            } catch (t: Throwable) {
+                Log.w(TAG, "FirebaseFirestore indisponível: ${t.message}")
+                null
+            }
+        }
+    }
+
+    private val _currentSubscription = MutableStateFlow<UserSubscription?>(null)
+    val currentSubscription: StateFlow<UserSubscription?> = _currentSubscription.asStateFlow()
+
+    private val _pixConfig = MutableStateFlow(PixConfig())
+    val pixConfig: StateFlow<PixConfig> = _pixConfig.asStateFlow()
+
+    private val _allSubscriptions = MutableStateFlow<List<UserSubscription>>(emptyList())
+    val allSubscriptions: StateFlow<List<UserSubscription>> = _allSubscriptions.asStateFlow()
+
+    @Volatile
+    private var activeUserId: String? = null
+    private var userSubscriptionListener: ListenerRegistration? = null
+    private var configListener: ListenerRegistration? = null
+    private var allSubscriptionsListener: ListenerRegistration? = null
+
+    private fun startListeningToPixConfig(userId: String) {
+        val firestore = db ?: return
+        try {
+            configListener?.remove()
+            configListener = firestore.collection("app_config")
+                .document("payment")
+                .addSnapshotListener { snapshot, error ->
+                    if (activeUserId != userId) return@addSnapshotListener
+                    if (error != null) {
+                        Log.w(TAG, "Erro ao ouvir config de Pix: ${error.message}")
+                        return@addSnapshotListener
+                    }
+                    if (snapshot != null && snapshot.exists()) {
+                        val key = snapshot.getString("pixKey") ?: "becca2julia@gmail.com"
+                        val keyType = snapshot.getString("pixKeyType") ?: "E-mail"
+                        val name = snapshot.getString("beneficiaryName") ?: "MARQEI"
+                        val city = snapshot.getString("beneficiaryCity") ?: "SAO PAULO"
+                        val monthly = snapshot.getDouble("monthlyPrice") ?: 29.90
+                        val yearly = snapshot.getDouble("yearlyPrice") ?: 197.00
+                        val whatsapp = snapshot.getString("supportWhatsApp") ?: "5511999999999"
+                        val trialDays = (snapshot.getLong("trialDays") ?: 7L).toInt()
+                        val instructions = snapshot.getString("instructions")
+                            ?: "Após fazer a transferência Pix pelo app do seu banco, envie o comprovante no WhatsApp para ativação rápida do seu acesso."
+                        val updated = snapshot.getLong("updatedAt") ?: System.currentTimeMillis()
+
+                        _pixConfig.value = PixConfig(
+                            pixKey = key,
+                            pixKeyType = keyType,
+                            beneficiaryName = name,
+                            beneficiaryCity = city,
+                            monthlyPrice = monthly,
+                            yearlyPrice = yearly,
+                            supportWhatsApp = whatsapp,
+                            trialDays = trialDays,
+                            instructions = instructions,
+                            updatedAt = updated
+                        )
+                    } else {
+                        // Seed default config in background
+                        scope.launch {
+                            try {
+                                val defaults = hashMapOf(
+                                    "pixKey" to "becca2julia@gmail.com",
+                                    "pixKeyType" to "E-mail",
+                                    "beneficiaryName" to "MARQEI",
+                                    "beneficiaryCity" to "SAO PAULO",
+                                    "monthlyPrice" to 29.90,
+                                    "yearlyPrice" to 197.00,
+                                    "supportWhatsApp" to "5511999999999",
+                                    "trialDays" to 7,
+                                    "instructions" to "Após fazer a transferência Pix pelo app do seu banco, envie o comprovante no WhatsApp para ativação rápida do seu acesso.",
+                                    "updatedAt" to System.currentTimeMillis()
+                                )
+                                firestore.collection("app_config").document("payment").set(defaults, SetOptions.merge())
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Não foi possível criar config inicial: ${e.message}")
+                            }
+                        }
+                    }
+                }
+        } catch (e: Throwable) {
+            Log.e(TAG, "Falha ao iniciar listener de config: ${e.message}")
+        }
+    }
+
+    /**
+     * Inicia a escuta da assinatura do usuário ativo.
+     * Se ainda não tiver documento de assinatura, cria a demonstração de 7 dias automaticamente.
+     */
+    fun startListeningToUserSubscription(userId: String, email: String?, displayName: String?) {
+        activeUserId = userId
+        _currentSubscription.value = null
+        userSubscriptionListener?.remove()
+        startListeningToPixConfig(userId)
+
+        val firestore = db ?: return
+        try {
+            userSubscriptionListener = firestore.collection("subscriptions")
+                .document(userId)
+                .addSnapshotListener { snapshot, error ->
+                if (activeUserId != userId) return@addSnapshotListener
+                if (error != null) {
+                    Log.w(TAG, "Erro ao ouvir assinatura do usuário: ${error.message}")
+                    return@addSnapshotListener
+                }
+
+                if (snapshot != null && snapshot.exists()) {
+                    val sub = UserSubscription(
+                        userId = userId,
+                        userEmail = snapshot.getString("userEmail") ?: email.orEmpty(),
+                        userName = snapshot.getString("userName") ?: displayName.orEmpty(),
+                        status = snapshot.getString("status") ?: "trial",
+                        trialStartDate = snapshot.getLong("trialStartDate") ?: System.currentTimeMillis(),
+                        trialEndDate = snapshot.getLong("trialEndDate")
+                            ?: (System.currentTimeMillis() + 7L * 24 * 60 * 60 * 1000),
+                        validUntil = snapshot.getLong("validUntil") ?: 0L,
+                        planType = snapshot.getString("planType") ?: "trial",
+                        paymentReported = snapshot.getBoolean("paymentReported") ?: false,
+                        paymentReportedAt = snapshot.getLong("paymentReportedAt") ?: 0L,
+                        notes = snapshot.getString("notes") ?: "",
+                        updatedAt = snapshot.getLong("updatedAt") ?: System.currentTimeMillis()
+                    )
+                    _currentSubscription.value = sub
+                } else {
+                    // Usuário novo! Criar registro de teste grátis de 7 dias
+                    val now = System.currentTimeMillis()
+                    val sevenDaysMs = 7L * 24 * 60 * 60 * 1000
+                    val initialSub = UserSubscription(
+                        userId = userId,
+                        userEmail = email.orEmpty(),
+                        userName = displayName.orEmpty(),
+                        status = "trial",
+                        trialStartDate = now,
+                        trialEndDate = now + sevenDaysMs,
+                        validUntil = 0L,
+                        planType = "trial",
+                        paymentReported = false,
+                        notes = "Período de teste inicial de 7 dias"
+                    )
+                    _currentSubscription.value = initialSub
+
+                    scope.launch {
+                        try {
+                            val map = hashMapOf(
+                                "userId" to userId,
+                                "userEmail" to email.orEmpty(),
+                                "userName" to displayName.orEmpty(),
+                                "status" to "trial",
+                                "trialStartDate" to now,
+                                "trialEndDate" to now + sevenDaysMs,
+                                "validUntil" to 0L,
+                                "planType" to "trial",
+                                "paymentReported" to false,
+                                "notes" to "Período de teste inicial de 7 dias",
+                                "updatedAt" to now
+                            )
+                            firestore.collection("subscriptions").document(userId).set(map, SetOptions.merge())
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Erro ao criar documento de teste de 7 dias: ${e.message}")
+                        }
+                    }
+                }
+            }
+        } catch (e: Throwable) {
+            Log.e(TAG, "Falha ao ouvir assinatura do usuário: ${e.message}")
+        }
+    }
+
+    fun stopListeningToUserSubscription() {
+        activeUserId = null
+        userSubscriptionListener?.remove()
+        userSubscriptionListener = null
+        configListener?.remove()
+        configListener = null
+        _currentSubscription.value = null
+        _pixConfig.value = PixConfig()
+    }
+
+    /**
+     * O usuário avisa no app que efetuou a transferência Pix.
+     */
+    suspend fun reportPixPayment(userId: String): Boolean {
+        val firestore = db ?: return false
+        return try {
+            val now = System.currentTimeMillis()
+            val updates = mapOf(
+                "paymentReported" to true,
+                "paymentReportedAt" to now,
+                "updatedAt" to now
+            )
+            firestore.collection("subscriptions").document(userId).update(updates).await()
+            true
+        } catch (e: Throwable) {
+            Log.e(TAG, "Erro ao informar pagamento: ${e.message}")
+            false
+        }
+    }
+
+    /**
+     * Para o Administrador: Inicia a escuta de todos os usuários cadastrados e seus status de acesso.
+     */
+    fun startListeningToAllSubscriptions() {
+        allSubscriptionsListener?.remove()
+        val firestore = db ?: return
+        try {
+            allSubscriptionsListener = firestore.collection("subscriptions")
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        Log.w(TAG, "Erro ao ouvir todas as assinaturas: ${error.message}")
+                        return@addSnapshotListener
+                    }
+                    if (snapshot != null) {
+                        val list = snapshot.documents.mapNotNull { doc ->
+                            try {
+                                UserSubscription(
+                                    userId = doc.id,
+                                    userEmail = doc.getString("userEmail") ?: "",
+                                    userName = doc.getString("userName") ?: "",
+                                    status = doc.getString("status") ?: "trial",
+                                    trialStartDate = doc.getLong("trialStartDate") ?: 0L,
+                                    trialEndDate = doc.getLong("trialEndDate") ?: 0L,
+                                    validUntil = doc.getLong("validUntil") ?: 0L,
+                                    planType = doc.getString("planType") ?: "trial",
+                                    paymentReported = doc.getBoolean("paymentReported") ?: false,
+                                    paymentReportedAt = doc.getLong("paymentReportedAt") ?: 0L,
+                                    notes = doc.getString("notes") ?: "",
+                                    updatedAt = doc.getLong("updatedAt") ?: 0L
+                                )
+                            } catch (e: Exception) {
+                                null
+                            }
+                        }.sortedWith(
+                            compareByDescending<UserSubscription> { it.paymentReported }
+                                .thenByDescending { it.updatedAt }
+                        )
+                        _allSubscriptions.value = list
+                    }
+                }
+        } catch (e: Throwable) {
+            Log.e(TAG, "Falha ao ouvir assinaturas: ${e.message}")
+        }
+    }
+
+    fun stopListeningToAllSubscriptions() {
+        allSubscriptionsListener?.remove()
+        allSubscriptionsListener = null
+        _allSubscriptions.value = emptyList()
+    }
+
+    /**
+     * Modifica o status de acesso do usuário (ex: Liberar 30 dias, Vitalício, Bloquear).
+     * IMPORTANTE: Esta operação apenas altera o status de autorização de uso do app.
+     * NENHUM DADO DO USUÁRIO (clientes, agendamentos, etc) É APAGADO!
+     */
+    suspend fun updateSubscriptionStatus(
+        userId: String,
+        status: String,
+        validUntil: Long,
+        planType: String,
+        notes: String
+    ): Boolean {
+        val firestore = db ?: return false
+        return try {
+            val now = System.currentTimeMillis()
+            val updates = mutableMapOf<String, Any>(
+                "status" to status,
+                "validUntil" to validUntil,
+                "planType" to planType,
+                "notes" to notes,
+                "paymentReported" to false, // Limpa o alerta de pendente quando admin atualiza
+                "updatedAt" to now
+            )
+            firestore.collection("subscriptions").document(userId).set(updates, SetOptions.merge()).await()
+            true
+        } catch (e: Throwable) {
+            Log.e(TAG, "Erro ao atualizar status do assinante: ${e.message}")
+            false
+        }
+    }
+
+    /**
+     * Adiciona dias extras de teste para um usuário.
+     */
+    suspend fun extendTrial(userId: String, extraDays: Int): Boolean {
+        val firestore = db ?: return false
+        return try {
+            val doc = firestore.collection("subscriptions").document(userId).get().await()
+            val currentTrialEnd = doc.getLong("trialEndDate") ?: System.currentTimeMillis()
+            val baseTime = maxOf(System.currentTimeMillis(), currentTrialEnd)
+            val newEnd = baseTime + (extraDays.toLong() * 24 * 60 * 60 * 1000)
+
+            val updates = mapOf(
+                "status" to "trial",
+                "trialEndDate" to newEnd,
+                "notes" to "Teste estendido por +$extraDays dias",
+                "updatedAt" to System.currentTimeMillis()
+            )
+            firestore.collection("subscriptions").document(userId).update(updates).await()
+            true
+        } catch (e: Throwable) {
+            Log.e(TAG, "Erro ao estender teste: ${e.message}")
+            false
+        }
+    }
+
+    /**
+     * Salva as configurações de Pix alteradas pelo administrador.
+     */
+    suspend fun savePixConfig(config: PixConfig): Boolean {
+        val firestore = db ?: return false
+        return try {
+            val map = hashMapOf(
+                "pixKey" to config.pixKey,
+                "pixKeyType" to config.pixKeyType,
+                "beneficiaryName" to config.beneficiaryName,
+                "beneficiaryCity" to config.beneficiaryCity,
+                "monthlyPrice" to config.monthlyPrice,
+                "yearlyPrice" to config.yearlyPrice,
+                "supportWhatsApp" to config.supportWhatsApp,
+                "trialDays" to config.trialDays,
+                "instructions" to config.instructions,
+                "updatedAt" to System.currentTimeMillis()
+            )
+            firestore.collection("app_config").document("payment").set(map, SetOptions.merge()).await()
+            true
+        } catch (e: Throwable) {
+            Log.e(TAG, "Erro ao salvar configurações do Pix: ${e.message}")
+            false
+        }
+    }
+}

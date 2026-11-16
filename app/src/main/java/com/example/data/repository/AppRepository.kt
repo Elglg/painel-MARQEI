@@ -1,0 +1,978 @@
+package com.example.data.repository
+
+import com.example.data.local.AppDao
+import com.example.data.model.Appointment
+import com.example.data.model.AppSettings
+import com.example.data.model.BlockedTime
+import com.example.data.model.Client
+import com.example.data.model.FullBackupData
+import com.example.data.model.Product
+import com.example.data.model.ServiceItem
+import com.example.data.model.SyncTombstone
+import com.example.data.model.Transaction
+import com.example.data.sync.FirestoreSyncManager
+import com.example.util.ClientVisitUtils
+import java.text.Normalizer
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.util.UUID
+
+data class RestoreResult(
+    val success: Boolean,
+    val message: String = "",
+    val clientsCount: Int = 0,
+    val appointmentsCount: Int = 0,
+    val transactionsCount: Int = 0,
+    val servicesCount: Int = 0
+)
+
+data class LegacyOwnerlessSummary(
+    val clientsCount: Int = 0,
+    val servicesCount: Int = 0,
+    val appointmentsCount: Int = 0,
+    val blockedTimesCount: Int = 0,
+    val productsCount: Int = 0,
+    val transactionsCount: Int = 0
+) {
+    val totalCount: Int
+        get() = clientsCount + servicesCount + appointmentsCount + blockedTimesCount + productsCount + transactionsCount
+}
+
+data class DemoRecordsInspection(
+    val clients: List<Client> = emptyList(),
+    val appointments: List<Appointment> = emptyList(),
+    val transactions: List<Transaction> = emptyList(),
+    val services: List<ServiceItem> = emptyList(),
+    val products: List<Product> = emptyList()
+) {
+    val totalCount: Int
+        get() = clients.size + appointments.size + transactions.size + services.size + products.size
+}
+
+data class ResidualRecordsReview(
+    val ddd11Clients: List<Client> = emptyList(),
+    val templateServices: List<ServiceItem> = emptyList()
+) {
+    val totalCount: Int
+        get() = ddd11Clients.size + templateServices.size
+}
+
+data class ClientDeletionImpact(
+    val totalAppointments: Int = 0,
+    val activeAppointments: Int = 0,
+    val transactionsCount: Int = 0
+) {
+    val hasLinkedRecords: Boolean
+        get() = totalAppointments > 0 || transactionsCount > 0
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AppRepository(
+    private val dao: AppDao,
+    private val syncManager: FirestoreSyncManager? = null,
+    initialUserId: String? = null
+) {
+    companion object {
+        const val LEGACY_DEMO_PREFIX = "demo_"
+
+        private val LEGACY_TEMPLATE_SERVICE_NAMES = setOf(
+            "escova modelada",
+            "esmaltacao em gel",
+            "manicure",
+            "manicure + pedicure",
+            "manicure completa",
+            "manicure completo",
+            "manutencao de gel",
+            "pedicure",
+            "plastica dos pes",
+            "reconstrucao de uma unha",
+            "corte & escova",
+            "corte feminino",
+            "corte masculino",
+            "hidratacao",
+            "hidratacao capilar",
+            "barba",
+            "sobrancelha",
+            "design de sobrancelhas",
+            "depilacao",
+            "limpeza de pele",
+            "massagem relaxante",
+            "banho de gel"
+        )
+
+        private fun normalizeText(value: String): String {
+            val decomposed = Normalizer.normalize(value.trim().lowercase(), Normalizer.Form.NFD)
+            return decomposed.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+                .replace(Regex("\\s+"), " ")
+        }
+
+        fun extractNormalizedBrazilDigits(phone: String): String {
+            val digits = phone.filter { it.isDigit() }
+            return if (digits.startsWith("55") && digits.length >= 12) {
+                digits.drop(2)
+            } else {
+                digits
+            }
+        }
+
+        fun isDdd11Phone(phone: String): Boolean {
+            val national = extractNormalizedBrazilDigits(phone)
+            return national.length >= 10 && national.startsWith("11")
+        }
+
+        fun isKnownTemplateServiceName(name: String): Boolean {
+            val normalized = normalizeText(name)
+            if (normalized.isBlank()) return false
+            if (normalized in LEGACY_TEMPLATE_SERVICE_NAMES) return true
+            return normalized.startsWith("reconstrucao de uma unha")
+        }
+
+        fun isLegacyDemoClient(client: Client): Boolean {
+            val notesNorm = normalizeText(client.notes)
+            return client.id.startsWith(LEGACY_DEMO_PREFIX) ||
+                notesNorm == "cliente demonstracao" ||
+                notesNorm.contains("demonstracao") ||
+                notesNorm.contains("dados ficticios") ||
+                notesNorm.contains("cliente exemplo")
+        }
+
+        fun isLegacyDemoAppointment(appointment: Appointment): Boolean {
+            val notesNorm = normalizeText(appointment.notes)
+            return appointment.id.startsWith(LEGACY_DEMO_PREFIX) ||
+                notesNorm.contains("demonstracao") ||
+                notesNorm.contains("dados ficticios")
+        }
+
+        fun isLegacyDemoTransaction(transaction: Transaction): Boolean {
+            val descNorm = normalizeText(transaction.desc)
+            return transaction.id.startsWith(LEGACY_DEMO_PREFIX) ||
+                descNorm.contains("demonstracao") ||
+                descNorm.contains("dados ficticios")
+        }
+
+        fun isLegacyDemoService(service: ServiceItem): Boolean {
+            val nameNorm = normalizeText(service.name)
+            return service.id.startsWith(LEGACY_DEMO_PREFIX) ||
+                nameNorm.contains("demonstracao") ||
+                nameNorm.contains("servico exemplo")
+        }
+
+        fun isLegacyDemoProduct(product: Product): Boolean {
+            val nameNorm = normalizeText(product.name)
+            return product.id.startsWith(LEGACY_DEMO_PREFIX) ||
+                nameNorm.contains("demonstracao") ||
+                nameNorm.contains("produto exemplo")
+        }
+    }
+
+    private val _activeUserId = MutableStateFlow(initialUserId?.takeIf { it.isNotBlank() })
+    val activeUserId: StateFlow<String?> = _activeUserId.asStateFlow()
+
+    fun setActiveUser(userId: String?) {
+        _activeUserId.value = userId?.takeIf { it.isNotBlank() }
+    }
+
+    private fun requireActiveUid(): String? = _activeUserId.value?.takeIf { it.isNotBlank() }
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        prettyPrint = true
+        encodeDefaults = true
+    }
+
+    // Clients (strictly scoped by active user UID; emits emptyList() when logged out)
+    val clients: Flow<List<Client>> = _activeUserId.flatMapLatest { uid ->
+        if (uid.isNullOrBlank()) flowOf(emptyList()) else dao.getAllClients(uid)
+    }
+
+    val activeClients: Flow<List<Client>> = clients.map { list -> list.filter { !it.archived } }
+    val archivedClients: Flow<List<Client>> = clients.map { list -> list.filter { it.archived } }
+
+    suspend fun getClientById(id: String): Client? {
+        val uid = requireActiveUid() ?: return null
+        return dao.getClientById(id, uid)
+    }
+
+    suspend fun insertClient(client: Client) {
+        val uid = requireActiveUid() ?: return
+        val existing = dao.getClientById(client.id, uid)
+        val clientAppts = dao.getAppointmentsByClientSync(client.id, uid)
+        val derivedType = ClientVisitUtils.resolveClientClassificationType(client.id, clientAppts)
+        val now = System.currentTimeMillis()
+        val nextUpdatedAt = if (existing != null) maxOf(now, existing.updatedAt + 1L) else maxOf(client.updatedAt, now)
+        val scoped = client.copy(
+            type = derivedType,
+            ownerUid = uid,
+            updatedAt = nextUpdatedAt
+        )
+        dao.deleteTombstone(scoped.id, uid)
+        dao.insertClient(scoped)
+        syncManager?.pushClient(scoped, uid)
+        if (existing != null && existing.name != scoped.name && scoped.name.isNotBlank()) {
+            propagateClientNameSnapshot(uid, scoped.id, scoped.name)
+        }
+    }
+
+    suspend fun saveClient(client: Client) {
+        val uid = requireActiveUid() ?: return
+        val now = System.currentTimeMillis()
+        val resolvedId = client.id.ifBlank { UUID.randomUUID().toString() }
+        val existing = if (client.id.isNotBlank()) dao.getClientById(client.id, uid) else null
+        val clientAppts = dao.getAppointmentsByClientSync(resolvedId, uid)
+        val derivedType = ClientVisitUtils.resolveClientClassificationType(resolvedId, clientAppts)
+        val toSave = if (client.id.isBlank()) {
+            client.copy(
+                id = resolvedId,
+                type = derivedType,
+                createdAt = now,
+                updatedAt = now,
+                ownerUid = uid
+            )
+        } else {
+            client.copy(
+                type = derivedType,
+                ownerUid = uid,
+                updatedAt = if (existing != null) maxOf(now, existing.updatedAt + 1L) else now
+            )
+        }
+        dao.deleteTombstone(toSave.id, uid)
+        dao.insertClient(toSave)
+        syncManager?.pushClient(toSave, uid)
+        if (existing != null && existing.name != toSave.name && toSave.name.isNotBlank()) {
+            propagateClientNameSnapshot(uid, toSave.id, toSave.name)
+        }
+    }
+
+    suspend fun archiveClient(clientId: String): Boolean {
+        val uid = requireActiveUid() ?: return false
+        val existing = dao.getClientById(clientId, uid) ?: return false
+        val now = System.currentTimeMillis()
+        val archivedClient = existing.copy(
+            archived = true,
+            archivedAt = existing.archivedAt ?: now,
+            updatedAt = now,
+            ownerUid = uid
+        )
+        dao.deleteTombstone(clientId, uid)
+        dao.insertClient(archivedClient)
+        syncManager?.pushClient(archivedClient, uid)
+        return true
+    }
+
+    suspend fun restoreClient(clientId: String): Boolean {
+        val uid = requireActiveUid() ?: return false
+        val existing = dao.getClientById(clientId, uid) ?: return false
+        val now = System.currentTimeMillis()
+        val restored = existing.copy(
+            archived = false,
+            archivedAt = null,
+            updatedAt = now,
+            ownerUid = uid
+        )
+        dao.deleteTombstone(clientId, uid)
+        dao.insertClient(restored)
+        syncManager?.pushClient(restored, uid)
+        return true
+    }
+
+    suspend fun getClientDeletionImpact(clientId: String): ClientDeletionImpact {
+        val uid = requireActiveUid() ?: return ClientDeletionImpact()
+        return ClientDeletionImpact(
+            totalAppointments = dao.countAppointmentsByClient(clientId, uid),
+            activeAppointments = dao.countNonCancelledAppointmentsByClient(clientId, uid),
+            transactionsCount = dao.countTransactionsByClient(clientId, uid)
+        )
+    }
+
+    private suspend fun propagateClientNameSnapshot(uid: String, clientId: String, clientName: String) {
+        if (clientId.isBlank() || clientName.isBlank()) return
+        val appts = dao.getAppointmentsByClientSync(clientId, uid)
+        appts.forEach { appt ->
+            if (appt.clientNameSnapshot != clientName) {
+                val updated = appt.copy(clientNameSnapshot = clientName, ownerUid = uid)
+                dao.insertAppointment(updated)
+                syncManager?.pushAppointment(updated, uid)
+            }
+        }
+        val txs = dao.getTransactionsByClientSync(clientId, uid)
+        txs.forEach { tx ->
+            if (tx.clientNameSnapshot != clientName) {
+                val updated = tx.copy(clientNameSnapshot = clientName, ownerUid = uid)
+                dao.insertTransaction(updated)
+                syncManager?.pushTransaction(updated, uid)
+            }
+        }
+    }
+
+    suspend fun deleteClient(clientId: String) {
+        val uid = requireActiveUid() ?: return
+        val existingClient = dao.getClientById(clientId, uid)
+        if (existingClient != null && existingClient.name.isNotBlank()) {
+            propagateClientNameSnapshot(uid, clientId, existingClient.name)
+        }
+        dao.insertTombstone(SyncTombstone(clientId, "client", System.currentTimeMillis(), ownerUid = uid))
+        dao.deleteClientById(clientId, uid)
+        syncManager?.pushDeletion(clientId, "client", uid)
+    }
+
+    // Services
+    val services: Flow<List<ServiceItem>> = _activeUserId.flatMapLatest { uid ->
+        if (uid.isNullOrBlank()) flowOf(emptyList()) else dao.getAllServices(uid)
+    }
+
+    suspend fun getServiceById(id: String): ServiceItem? {
+        val uid = requireActiveUid() ?: return null
+        return dao.getServiceById(id, uid)
+    }
+
+    suspend fun insertService(service: ServiceItem) {
+        val uid = requireActiveUid() ?: return
+        val scoped = service.copy(ownerUid = uid)
+        dao.deleteTombstone(scoped.id, uid)
+        dao.insertService(scoped)
+        syncManager?.pushService(scoped, uid)
+    }
+
+    suspend fun saveService(service: ServiceItem) {
+        val uid = requireActiveUid() ?: return
+        val toSave = if (service.id.isBlank()) {
+            service.copy(id = UUID.randomUUID().toString(), ownerUid = uid)
+        } else {
+            service.copy(ownerUid = uid)
+        }
+        dao.deleteTombstone(toSave.id, uid)
+        dao.insertService(toSave)
+        syncManager?.pushService(toSave, uid)
+    }
+
+    suspend fun deleteService(serviceId: String) {
+        val uid = requireActiveUid() ?: return
+        dao.insertTombstone(SyncTombstone(serviceId, "service", System.currentTimeMillis(), ownerUid = uid))
+        dao.deleteServiceById(serviceId, uid)
+        syncManager?.pushDeletion(serviceId, "service", uid)
+    }
+
+    // Appointments
+    val appointments: Flow<List<Appointment>> = _activeUserId.flatMapLatest { uid ->
+        if (uid.isNullOrBlank()) flowOf(emptyList()) else dao.getAllAppointments(uid)
+    }
+
+    fun getAppointmentsByDate(date: String): Flow<List<Appointment>> = _activeUserId.flatMapLatest { uid ->
+        if (uid.isNullOrBlank()) flowOf(emptyList()) else dao.getAppointmentsByDate(date, uid)
+    }
+
+    suspend fun getAppointmentById(id: String): Appointment? {
+        val uid = requireActiveUid() ?: return null
+        return dao.getAppointmentById(id, uid)
+    }
+
+    suspend fun recalculateClientLastVisit(clientId: String) {
+        val uid = requireActiveUid() ?: return
+        recalculateClientLastVisitForUser(uid, clientId)
+    }
+
+    suspend fun recalculateAllClientsDerivedFields() {
+        val uid = requireActiveUid() ?: return
+        val allClients = dao.getAllClientsSync(uid)
+        val allAppts = dao.getAllAppointmentsSync(uid)
+        val apptsByClient = allAppts.groupBy { it.clientId }
+        for (client in allClients) {
+            val clientAppts = apptsByClient[client.id].orEmpty()
+            val calculatedLastVisit = ClientVisitUtils.calculateLastVisitDate(client.id, clientAppts)
+            val calculatedType = ClientVisitUtils.resolveClientClassificationType(client.id, clientAppts)
+            if (client.customLastVisit != calculatedLastVisit || client.type != calculatedType) {
+                val now = System.currentTimeMillis()
+                val updated = client.copy(
+                    customLastVisit = calculatedLastVisit,
+                    type = calculatedType,
+                    updatedAt = maxOf(now, client.updatedAt + 1L),
+                    ownerUid = uid
+                )
+                dao.insertClient(updated)
+                syncManager?.pushClient(updated, uid)
+            }
+        }
+    }
+
+    private suspend fun recalculateClientLastVisitForUser(uid: String, clientId: String) {
+        if (clientId.isBlank()) return
+        val client = dao.getClientById(clientId, uid) ?: return
+        val clientAppts = dao.getAppointmentsByClientSync(clientId, uid)
+        val calculatedLastVisit = ClientVisitUtils.calculateLastVisitDate(clientId, clientAppts)
+        val calculatedType = ClientVisitUtils.resolveClientClassificationType(clientId, clientAppts)
+        if (client.customLastVisit != calculatedLastVisit || client.type != calculatedType) {
+            val now = System.currentTimeMillis()
+            val updated = client.copy(
+                customLastVisit = calculatedLastVisit,
+                type = calculatedType,
+                updatedAt = maxOf(now, client.updatedAt + 1L),
+                ownerUid = uid
+            )
+            dao.insertClient(updated)
+            syncManager?.pushClient(updated, uid)
+        }
+    }
+
+    private suspend fun resolveClientNameSnapshot(uid: String, clientId: String, currentSnapshot: String): String {
+        if (clientId.isBlank()) return currentSnapshot
+        val resolved = dao.getClientById(clientId, uid)?.name?.trim()
+        return if (!resolved.isNullOrBlank()) resolved else currentSnapshot
+    }
+
+    suspend fun insertAppointment(appointment: Appointment) {
+        val uid = requireActiveUid() ?: return
+        val existing = dao.getAppointmentById(appointment.id, uid)
+        val snapshotName = resolveClientNameSnapshot(uid, appointment.clientId, appointment.clientNameSnapshot)
+        val now = System.currentTimeMillis()
+        val nextUpdatedAt = if (existing != null) maxOf(now, existing.updatedAt + 1L) else maxOf(appointment.updatedAt, now)
+        val scoped = appointment.copy(
+            ownerUid = uid,
+            clientNameSnapshot = snapshotName,
+            updatedAt = nextUpdatedAt
+        )
+        dao.deleteTombstone(scoped.id, uid)
+        dao.insertAppointment(scoped)
+        syncManager?.pushAppointment(scoped, uid)
+        if (existing != null && existing.clientId != scoped.clientId) {
+            recalculateClientLastVisitForUser(uid, existing.clientId)
+        }
+        recalculateClientLastVisitForUser(uid, scoped.clientId)
+    }
+
+    suspend fun insertAppointments(appointments: List<Appointment>) {
+        val uid = requireActiveUid() ?: return
+        val now = System.currentTimeMillis()
+        val scopedList = appointments.map { appt ->
+            val existing = dao.getAppointmentById(appt.id, uid)
+            val snapshotName = resolveClientNameSnapshot(uid, appt.clientId, appt.clientNameSnapshot)
+            val nextUpdatedAt = if (existing != null) maxOf(now, existing.updatedAt + 1L) else maxOf(appt.updatedAt, now)
+            appt.copy(
+                ownerUid = uid,
+                clientNameSnapshot = snapshotName,
+                updatedAt = nextUpdatedAt
+            )
+        }
+        for (a in scopedList) {
+            dao.deleteTombstone(a.id, uid)
+        }
+        dao.insertAppointments(scopedList)
+        for (a in scopedList) {
+            syncManager?.pushAppointment(a, uid)
+        }
+        scopedList.map { it.clientId }.distinct().forEach { clientId ->
+            recalculateClientLastVisitForUser(uid, clientId)
+        }
+    }
+
+    suspend fun saveAppointment(appointment: Appointment) {
+        val uid = requireActiveUid() ?: return
+        val existing = if (appointment.id.isNotBlank()) dao.getAppointmentById(appointment.id, uid) else null
+        val snapshotName = resolveClientNameSnapshot(uid, appointment.clientId, appointment.clientNameSnapshot)
+        val now = System.currentTimeMillis()
+        val toSave = if (appointment.id.isBlank()) {
+            appointment.copy(
+                id = UUID.randomUUID().toString(),
+                createdAt = now,
+                ownerUid = uid,
+                clientNameSnapshot = snapshotName,
+                updatedAt = now
+            )
+        } else {
+            val nextUpdatedAt = if (existing != null) maxOf(now, existing.updatedAt + 1L) else maxOf(appointment.updatedAt, now)
+            appointment.copy(
+                ownerUid = uid,
+                clientNameSnapshot = snapshotName,
+                updatedAt = nextUpdatedAt
+            )
+        }
+        dao.deleteTombstone(toSave.id, uid)
+        dao.insertAppointment(toSave)
+        syncManager?.pushAppointment(toSave, uid)
+        if (existing != null && existing.clientId != toSave.clientId) {
+            recalculateClientLastVisitForUser(uid, existing.clientId)
+        }
+        recalculateClientLastVisitForUser(uid, toSave.clientId)
+    }
+
+    suspend fun updateAppointment(appointment: Appointment) {
+        val uid = requireActiveUid() ?: return
+        val existing = dao.getAppointmentById(appointment.id, uid)
+        val snapshotName = resolveClientNameSnapshot(uid, appointment.clientId, appointment.clientNameSnapshot)
+        val now = System.currentTimeMillis()
+        val nextUpdatedAt = if (existing != null) maxOf(now, existing.updatedAt + 1L) else maxOf(appointment.updatedAt, now)
+        val scoped = appointment.copy(
+            ownerUid = uid,
+            clientNameSnapshot = snapshotName,
+            updatedAt = nextUpdatedAt
+        )
+        dao.deleteTombstone(scoped.id, uid)
+        dao.insertAppointment(scoped)
+        syncManager?.pushAppointment(scoped, uid)
+        if (existing != null && existing.clientId != scoped.clientId) {
+            recalculateClientLastVisitForUser(uid, existing.clientId)
+        }
+        recalculateClientLastVisitForUser(uid, scoped.clientId)
+    }
+
+    suspend fun cancelAppointment(appointmentId: String) {
+        val uid = requireActiveUid() ?: return
+        val appt = dao.getAppointmentById(appointmentId, uid) ?: return
+        val now = System.currentTimeMillis()
+        val cancelled = appt.copy(
+            status = Appointment.STATUS_CANCELLED,
+            ownerUid = uid,
+            updatedAt = maxOf(now, appt.updatedAt + 1L)
+        )
+        dao.insertAppointment(cancelled)
+        syncManager?.pushAppointment(cancelled, uid)
+        recalculateClientLastVisitForUser(uid, appt.clientId)
+    }
+
+    suspend fun deleteAppointment(appointmentId: String) {
+        val uid = requireActiveUid() ?: return
+        val existing = dao.getAppointmentById(appointmentId, uid)
+        dao.insertTombstone(SyncTombstone(appointmentId, "appointment", System.currentTimeMillis(), ownerUid = uid))
+        dao.deleteAppointmentById(appointmentId, uid)
+        syncManager?.pushDeletion(appointmentId, "appointment", uid)
+        if (existing != null) {
+            recalculateClientLastVisitForUser(uid, existing.clientId)
+        }
+    }
+
+    suspend fun getUpcomingAppointmentsSync(date: String): List<Appointment> {
+        val uid = requireActiveUid() ?: return emptyList()
+        return dao.getUpcomingAppointmentsSync(date, uid)
+    }
+
+    // Blocked Times
+    val blockedTimes: Flow<List<BlockedTime>> = _activeUserId.flatMapLatest { uid ->
+        if (uid.isNullOrBlank()) flowOf(emptyList()) else dao.getAllBlockedTimes(uid)
+    }
+
+    fun getBlockedTimesByDate(date: String): Flow<List<BlockedTime>> = _activeUserId.flatMapLatest { uid ->
+        if (uid.isNullOrBlank()) flowOf(emptyList()) else dao.getBlockedTimesByDate(date, uid)
+    }
+
+    suspend fun insertBlockedTime(blockedTime: BlockedTime) {
+        val uid = requireActiveUid() ?: return
+        val scoped = blockedTime.copy(ownerUid = uid)
+        dao.deleteTombstone(scoped.id, uid)
+        dao.insertBlockedTime(scoped)
+        syncManager?.pushBlockedTime(scoped, uid)
+    }
+
+    suspend fun saveBlockedTime(blockedTime: BlockedTime) {
+        val uid = requireActiveUid() ?: return
+        val toSave = if (blockedTime.id.isBlank()) {
+            blockedTime.copy(
+                id = UUID.randomUUID().toString(),
+                createdAt = System.currentTimeMillis(),
+                updatedAt = System.currentTimeMillis(),
+                ownerUid = uid
+            )
+        } else {
+            blockedTime.copy(updatedAt = System.currentTimeMillis(), ownerUid = uid)
+        }
+        dao.deleteTombstone(toSave.id, uid)
+        dao.insertBlockedTime(toSave)
+        syncManager?.pushBlockedTime(toSave, uid)
+    }
+
+    suspend fun deleteBlockedTime(id: String) {
+        val uid = requireActiveUid() ?: return
+        dao.insertTombstone(SyncTombstone(id, "blocked_time", System.currentTimeMillis(), ownerUid = uid))
+        dao.deleteBlockedTimeById(id, uid)
+        syncManager?.pushDeletion(id, "blocked_time", uid)
+    }
+
+    // Products
+    val products: Flow<List<Product>> = _activeUserId.flatMapLatest { uid ->
+        if (uid.isNullOrBlank()) flowOf(emptyList()) else dao.getAllProducts(uid)
+    }
+
+    suspend fun insertProduct(product: Product) {
+        val uid = requireActiveUid() ?: return
+        val scoped = product.copy(ownerUid = uid)
+        dao.deleteTombstone(scoped.id, uid)
+        dao.insertProduct(scoped)
+        syncManager?.pushProduct(scoped, uid)
+    }
+
+    suspend fun updateProduct(product: Product) {
+        val uid = requireActiveUid() ?: return
+        val scoped = product.copy(ownerUid = uid)
+        dao.deleteTombstone(scoped.id, uid)
+        dao.updateProduct(scoped)
+        syncManager?.pushProduct(scoped, uid)
+    }
+
+    suspend fun deleteProduct(id: String) {
+        val uid = requireActiveUid() ?: return
+        dao.insertTombstone(SyncTombstone(id, "product", System.currentTimeMillis(), ownerUid = uid))
+        dao.deleteProductById(id, uid)
+        syncManager?.pushDeletion(id, "product", uid)
+    }
+
+    // Transactions
+    val transactions: Flow<List<Transaction>> = _activeUserId.flatMapLatest { uid ->
+        if (uid.isNullOrBlank()) flowOf(emptyList()) else dao.getAllTransactions(uid)
+    }
+
+    suspend fun insertTransaction(transaction: Transaction) {
+        val uid = requireActiveUid() ?: return
+        val snapshotName = if (!transaction.clientId.isNullOrBlank()) {
+            resolveClientNameSnapshot(uid, transaction.clientId, transaction.clientNameSnapshot)
+        } else {
+            transaction.clientNameSnapshot
+        }
+        val scoped = transaction.copy(ownerUid = uid, clientNameSnapshot = snapshotName)
+        dao.deleteTombstone(scoped.id, uid)
+        dao.insertTransaction(scoped)
+        syncManager?.pushTransaction(scoped, uid)
+    }
+
+    suspend fun deleteTransaction(id: String) {
+        val uid = requireActiveUid() ?: return
+        dao.insertTombstone(SyncTombstone(id, "transaction", System.currentTimeMillis(), ownerUid = uid))
+        dao.deleteTransactionById(id, uid)
+        syncManager?.pushDeletion(id, "transaction", uid)
+    }
+
+    // Settings
+    val settings: Flow<AppSettings> = _activeUserId.flatMapLatest { uid ->
+        if (uid.isNullOrBlank()) {
+            flowOf(AppSettings())
+        } else {
+            dao.getSettings(uid).map { it ?: AppSettings(ownerUid = uid) }
+        }
+    }
+
+    suspend fun getSettingsSync(): AppSettings {
+        val uid = requireActiveUid() ?: return AppSettings()
+        return dao.getSettingsSync(uid) ?: AppSettings(ownerUid = uid).also { dao.insertSettings(it) }
+    }
+
+    suspend fun updateSettings(settings: AppSettings) {
+        val uid = requireActiveUid() ?: return
+        val scoped = settings.copy(ownerUid = uid)
+        dao.insertSettings(scoped)
+        syncManager?.pushSettings(scoped, uid)
+    }
+
+    suspend fun saveSettings(settings: AppSettings) {
+        val uid = requireActiveUid() ?: return
+        val scoped = settings.copy(ownerUid = uid)
+        dao.insertSettings(scoped)
+        syncManager?.pushSettings(scoped, uid)
+    }
+
+    // Conflict Detection (strictly scoped to active UID)
+    suspend fun checkConflict(
+        date: String,
+        startTime: String,
+        durationMinutes: Int,
+        excludeAppointmentId: String? = null
+    ): ConflictResult {
+        val uid = requireActiveUid() ?: return ConflictResult(hasConflict = false)
+        val startMins = timeToMinutes(startTime)
+        val endMins = startMins + durationMinutes
+
+        val appts = dao.getAppointmentsByDateSync(date, uid)
+        for (a in appts) {
+            if (a.id == excludeAppointmentId) continue
+            if (a.status == Appointment.STATUS_CANCELLED) continue
+
+            val aStart = timeToMinutes(a.time)
+            val aEnd = aStart + a.duration
+
+            if (isOverlap(startMins, endMins, aStart, aEnd)) {
+                val client = dao.getClientById(a.clientId, uid)
+                val clientName = client?.name ?: "Cliente"
+                return ConflictResult(
+                    hasConflict = true,
+                    conflictingEntity = "Agendamento de $clientName às ${a.time} (${a.service})"
+                )
+            }
+        }
+
+        val blocked = dao.getBlockedTimesByDateSync(date, uid)
+        for (b in blocked) {
+            val bStart = timeToMinutes(b.startTime)
+            val bEnd = timeToMinutes(b.endTime)
+
+            if (isOverlap(startMins, endMins, bStart, bEnd)) {
+                return ConflictResult(
+                    hasConflict = true,
+                    conflictingEntity = "Horário bloqueado (${b.startTime} - ${b.endTime}): ${b.reason}"
+                )
+            }
+        }
+
+        return ConflictResult(hasConflict = false)
+    }
+
+    data class ConflictResult(
+        val hasConflict: Boolean,
+        val conflictingEntity: String? = null
+    )
+
+    private fun isOverlap(start1: Int, end1: Int, start2: Int, end2: Int): Boolean {
+        return start1 < end2 && end1 > start2
+    }
+
+    fun timeToMinutes(timeStr: String): Int {
+        val parts = timeStr.split(":")
+        val h = parts.getOrNull(0)?.toIntOrNull() ?: 0
+        val m = parts.getOrNull(1)?.toIntOrNull() ?: 0
+        return h * 60 + m
+    }
+
+    fun formatDuration(durationMinutes: Int): String {
+        if (durationMinutes < 60) {
+            return "$durationMinutes min"
+        }
+        val h = durationMinutes / 60
+        val m = durationMinutes % 60
+        return if (m == 0) "${h}h" else "${h}h ${m}min"
+    }
+
+    // Quarantined Legacy Ownerless Data Recovery (never auto-assigned)
+    suspend fun inspectLegacyOwnerlessData(): LegacyOwnerlessSummary {
+        return LegacyOwnerlessSummary(
+            clientsCount = dao.countLegacyOwnerlessClients(),
+            servicesCount = dao.countLegacyOwnerlessServices(),
+            appointmentsCount = dao.countLegacyOwnerlessAppointments(),
+            blockedTimesCount = dao.countLegacyOwnerlessBlockedTimes(),
+            productsCount = dao.countLegacyOwnerlessProducts(),
+            transactionsCount = dao.countLegacyOwnerlessTransactions()
+        )
+    }
+
+    suspend fun claimLegacyOwnerlessDataToActiveUser(): Boolean {
+        val uid = requireActiveUid() ?: return false
+        dao.claimLegacyOwnerlessDataToUser(uid)
+        recalculateAllClientsDerivedFields()
+        syncManager?.refreshSync()
+        return true
+    }
+
+    suspend fun discardLegacyOwnerlessData() {
+        dao.discardLegacyOwnerlessData()
+    }
+
+    // Legacy Demo Records Inspection & Safe Separation (never deletes automatically)
+    suspend fun inspectExistingDemoRecords(): DemoRecordsInspection {
+        val uid = requireActiveUid() ?: return DemoRecordsInspection()
+        val demoClients = dao.getAllClientsSync(uid).filter { isLegacyDemoClient(it) }
+        val demoClientIds = demoClients.map { it.id }.toSet()
+        val allAppts = dao.getAllAppointmentsSync(uid)
+        val demoAppts = allAppts.filter {
+            isLegacyDemoAppointment(it) || it.clientId in demoClientIds
+        }
+        val demoApptIds = demoAppts.map { it.id }.toSet()
+        val demoTrans = dao.getAllTransactionsSync(uid).filter {
+            isLegacyDemoTransaction(it) ||
+                (it.clientId != null && it.clientId in demoClientIds) ||
+                (it.appointmentId != null && it.appointmentId in demoApptIds)
+        }
+        return DemoRecordsInspection(
+            clients = demoClients,
+            appointments = demoAppts,
+            transactions = demoTrans,
+            services = dao.getAllServicesSync(uid).filter { isLegacyDemoService(it) },
+            products = dao.getAllProductsSync(uid).filter { isLegacyDemoProduct(it) }
+        )
+    }
+
+    suspend fun inspectResidualRecordsReview(): ResidualRecordsReview {
+        val uid = requireActiveUid() ?: return ResidualRecordsReview()
+        val allClients = dao.getAllClientsSync(uid)
+        val allServices = dao.getAllServicesSync(uid)
+        return ResidualRecordsReview(
+            ddd11Clients = allClients.filter { !isLegacyDemoClient(it) && isDdd11Phone(it.phone) },
+            templateServices = allServices.filter { !isLegacyDemoService(it) && isKnownTemplateServiceName(it.name) }
+        )
+    }
+
+    suspend fun separateDemoAndRealClients(): Pair<List<Client>, List<Client>> {
+        val uid = requireActiveUid() ?: return emptyList<Client>() to emptyList()
+        val all = dao.getAllClientsSync(uid)
+        val demo = all.filter { isLegacyDemoClient(it) }
+        val real = all.filterNot { isLegacyDemoClient(it) }
+        return real to demo
+    }
+
+    suspend fun removeInspectedDemoRecords(): Int {
+        val uid = requireActiveUid() ?: return 0
+        val inspection = inspectExistingDemoRecords()
+        var removed = 0
+        for (c in inspection.clients) {
+            deleteClient(c.id)
+            removed++
+        }
+        for (a in inspection.appointments) {
+            deleteAppointment(a.id)
+            removed++
+        }
+        for (t in inspection.transactions) {
+            deleteTransaction(t.id)
+            removed++
+        }
+        for (s in inspection.services) {
+            deleteService(s.id)
+            removed++
+        }
+        for (p in inspection.products) {
+            deleteProduct(p.id)
+            removed++
+        }
+        return removed
+    }
+
+    suspend fun removeSelectedResidualRecords(
+        clientIds: Set<String>,
+        serviceIds: Set<String>
+    ): Int {
+        val uid = requireActiveUid() ?: return 0
+        if (clientIds.isEmpty() && serviceIds.isEmpty()) return 0
+        var removed = 0
+        for (clientId in clientIds) {
+            deleteClient(clientId)
+            removed++
+        }
+        for (serviceId in serviceIds) {
+            deleteService(serviceId)
+            removed++
+        }
+        return removed
+    }
+
+    // Backup & Restore (strictly scoped to active UID)
+    suspend fun exportFullBackupJson(): String {
+        val uid = requireActiveUid() ?: return json.encodeToString(FullBackupData())
+        val backup = FullBackupData(
+            exportDate = System.currentTimeMillis(),
+            version = 2,
+            settings = dao.getSettingsSync(uid),
+            clients = dao.getAllClientsSync(uid),
+            services = dao.getAllServicesSync(uid),
+            appointments = dao.getAllAppointmentsSync(uid),
+            blockedTimes = dao.getAllBlockedTimesSync(uid),
+            products = dao.getAllProductsSync(uid),
+            transactions = dao.getAllTransactionsSync(uid)
+        )
+        return json.encodeToString(backup)
+    }
+
+    suspend fun exportBackupJson(): String = exportFullBackupJson()
+
+    suspend fun restoreFullBackupJson(jsonString: String, replaceAll: Boolean): RestoreResult {
+        val uid = requireActiveUid()
+            ?: return RestoreResult(success = false, message = "Faça login para restaurar o backup.")
+        return try {
+            val backup = json.decodeFromString<FullBackupData>(jsonString)
+            if (replaceAll) {
+                dao.deleteAllAppointments(uid)
+                dao.deleteAllClients(uid)
+                dao.deleteAllServices(uid)
+                dao.deleteAllBlockedTimes(uid)
+                dao.deleteAllProducts(uid)
+                dao.deleteAllTransactions(uid)
+                dao.deleteAllTombstones(uid)
+                syncManager?.wipeCloudData(uid)
+            }
+            val scopedClients = backup.clients.map { it.copy(ownerUid = uid) }
+            val restoredClientNames = scopedClients.associate { it.id to it.name.trim() }
+            val scopedServices = backup.services.map { it.copy(ownerUid = uid) }
+            val scopedAppts = backup.appointments.map { appt ->
+                appt.copy(
+                    ownerUid = uid,
+                    clientNameSnapshot = appt.clientNameSnapshot.ifBlank {
+                        restoredClientNames[appt.clientId].orEmpty()
+                    }
+                )
+            }
+            val scopedBlocked = backup.blockedTimes.map { it.copy(ownerUid = uid) }
+            val scopedProducts = backup.products.map { it.copy(ownerUid = uid) }
+            val scopedTransactions = backup.transactions.map { trans ->
+                trans.copy(
+                    ownerUid = uid,
+                    clientNameSnapshot = trans.clientNameSnapshot.ifBlank {
+                        trans.clientId?.let { cid -> restoredClientNames[cid] }.orEmpty()
+                    }
+                )
+            }
+
+            dao.insertClients(scopedClients)
+            dao.insertServices(scopedServices)
+            dao.insertAppointments(scopedAppts)
+            scopedClients.forEach { recalculateClientLastVisitForUser(uid, it.id) }
+            val finalClientsToPush = dao.getAllClientsSync(uid).let { currentClients ->
+                val restoredIds = scopedClients.map { it.id }.toSet()
+                currentClients.filter { it.id in restoredIds }
+            }
+            dao.insertBlockedTimes(scopedBlocked)
+            for (p in scopedProducts) {
+                dao.insertProduct(p)
+            }
+            for (t in scopedTransactions) {
+                dao.insertTransaction(t)
+            }
+            if (backup.settings != null) {
+                val scopedSettings = backup.settings.copy(ownerUid = uid)
+                dao.insertSettings(scopedSettings)
+                syncManager?.pushSettings(scopedSettings, uid)
+            } else if (replaceAll) {
+                dao.getSettingsSync(uid)?.let { currentSettings ->
+                    syncManager?.pushSettings(currentSettings, uid)
+                }
+            }
+
+            finalClientsToPush.forEach { syncManager?.pushClient(it, uid) }
+            scopedServices.forEach { syncManager?.pushService(it, uid) }
+            scopedAppts.forEach { syncManager?.pushAppointment(it, uid) }
+            scopedBlocked.forEach { syncManager?.pushBlockedTime(it, uid) }
+            scopedProducts.forEach { syncManager?.pushProduct(it, uid) }
+            scopedTransactions.forEach { syncManager?.pushTransaction(it, uid) }
+
+            RestoreResult(
+                success = true,
+                message = "Backup restaurado com sucesso!",
+                clientsCount = scopedClients.size,
+                appointmentsCount = scopedAppts.size,
+                transactionsCount = scopedTransactions.size,
+                servicesCount = scopedServices.size
+            )
+        } catch (e: Exception) {
+            RestoreResult(success = false, message = e.message ?: "Erro desconhecido ao restaurar")
+        }
+    }
+
+    suspend fun restoreBackupJson(jsonString: String, overwriteExisting: Boolean = false): RestoreResult {
+        return restoreFullBackupJson(jsonString, overwriteExisting)
+    }
+
+    suspend fun wipeAllData(userId: String? = requireActiveUid()) {
+        val uid = userId?.takeIf { it.isNotBlank() } ?: requireActiveUid() ?: return
+        dao.deleteAllAppointments(uid)
+        dao.deleteAllClients(uid)
+        dao.deleteAllServices(uid)
+        dao.deleteAllBlockedTimes(uid)
+        dao.deleteAllProducts(uid)
+        dao.deleteAllTransactions(uid)
+        dao.deleteAllSettings(uid)
+        dao.deleteAllTombstones(uid)
+        syncManager?.wipeCloudData(uid)
+        if (dao.getSettingsSync(uid) == null) {
+            dao.insertSettings(AppSettings(ownerUid = uid))
+        }
+    }
+}
