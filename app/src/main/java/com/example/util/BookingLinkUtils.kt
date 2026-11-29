@@ -1,0 +1,251 @@
+package com.example.util
+
+import android.net.Uri
+import com.example.data.model.Appointment
+import com.example.data.model.BlockedTime
+import com.example.data.model.OnlineBookingRequest
+import java.text.Normalizer
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.UUID
+
+data class PublicBusySlot(
+    val date: String,
+    val startTime: String,
+    val durationMinutes: Int,
+    val professionalId: String = ""
+)
+
+object BookingLinkUtils {
+
+    const val DEFAULT_HOSTING_BASE_URL = "https://marqeiagendamento.netlify.app"
+
+    private val SLUG_REGEX = Regex("^[a-z0-9][a-z0-9\\-]{2,38}[a-z0-9]$")
+    private val HOUR_MINUTE_REGEX = Regex("^([01][0-9]|2[0-3]):[0-5][0-9]$")
+    private val DATE_FORMATTER = DateTimeFormatter.ISO_LOCAL_DATE
+
+    fun sanitizeSlug(raw: String): String {
+        val decomposed = Normalizer.normalize(raw.trim().lowercase(Locale.ROOT), Normalizer.Form.NFD)
+        val ascii = decomposed.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        val replaced = ascii
+            .replace(Regex("[^a-z0-9]+"), "-")
+            .replace(Regex("-{2,}"), "-")
+            .trim('-')
+        return replaced.take(40).trimEnd('-')
+    }
+
+    fun isValidSlug(slug: String): Boolean {
+        val trimmed = slug.trim()
+        return trimmed.length in 4..40 && SLUG_REGEX.matches(trimmed)
+    }
+
+    fun generateDefaultSlug(businessName: String, ownerUid: String): String {
+        val base = sanitizeSlug(businessName)
+            .ifBlank { "agenda" }
+            .take(28)
+            .trimEnd('-')
+            .ifBlank { "agenda" }
+        val uidSuffix = ownerUid
+            .filter { it.isLetterOrDigit() }
+            .lowercase(Locale.ROOT)
+            .takeLast(6)
+            .ifBlank {
+                UUID.randomUUID().toString().replace("-", "").lowercase(Locale.ROOT).take(6)
+            }
+        val combined = sanitizeSlug("$base-$uidSuffix")
+        return if (isValidSlug(combined)) combined else "agenda-$uidSuffix".take(40).trimEnd('-')
+    }
+
+    fun generateRandomSlug(businessName: String): String {
+        val base = sanitizeSlug(businessName)
+            .ifBlank { "agenda" }
+            .take(28)
+            .trimEnd('-')
+            .ifBlank { "agenda" }
+        val suffix = UUID.randomUUID().toString().replace("-", "").lowercase(Locale.ROOT).take(6)
+        val combined = sanitizeSlug("$base-$suffix")
+        return if (isValidSlug(combined)) combined else "agenda-$suffix"
+    }
+
+    fun parseWorkingDays(
+        raw: String,
+        fallback: List<Int> = listOf(1, 2, 3, 4, 5, 6)
+    ): List<Int> {
+        if (raw.isBlank()) return fallback
+        val parsed = raw.split(",")
+            .mapNotNull { it.trim().toIntOrNull() }
+            .filter { it in 1..7 }
+            .distinct()
+            .sorted()
+        return parsed.ifEmpty { fallback }
+    }
+
+    fun formatWorkingDays(days: Collection<Int>): String {
+        return days.filter { it in 1..7 }
+            .distinct()
+            .sorted()
+            .joinToString(",")
+    }
+
+    fun isValidHourMinute(value: String): Boolean {
+        return HOUR_MINUTE_REGEX.matches(value.trim())
+    }
+
+    fun timeToMinutes(value: String): Int {
+        val parts = value.trim().split(":")
+        val h = parts.getOrNull(0)?.trim()?.toIntOrNull()?.coerceIn(0, 23) ?: 0
+        val m = parts.getOrNull(1)?.trim()?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+        return h * 60 + m
+    }
+
+    fun normalizeBaseUrl(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val withScheme = if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+        return withScheme.trimEnd('/')
+    }
+
+    fun buildBookingUrl(slug: String, customBaseUrl: String = ""): String {
+        val cleanSlug = sanitizeSlug(slug)
+        if (!isValidSlug(cleanSlug)) return ""
+        val base = normalizeBaseUrl(customBaseUrl).ifBlank { DEFAULT_HOSTING_BASE_URL }
+        return if (base.contains("?")) {
+            "$base&p=$cleanSlug"
+        } else {
+            "$base/?p=$cleanSlug"
+        }
+    }
+
+    /**
+     * Generates sanitized future busy intervals (date, startTime, durationMinutes) without any client PII,
+     * appointment notes, phone numbers, or IDs.
+     */
+    fun computeFutureBusySlots(
+        appointments: List<Appointment>,
+        blockedTimes: List<BlockedTime>,
+        startDate: LocalDate = LocalDate.now(),
+        maxDaysAhead: Int = 30
+    ): List<PublicBusySlot> {
+        val clampedMaxDays = maxDaysAhead.coerceIn(1, 90)
+        val endDate = startDate.plusDays(clampedMaxDays.toLong())
+
+        val slots = mutableListOf<PublicBusySlot>()
+
+        appointments
+            .distinctBy { it.id }
+            .forEach { appt ->
+                if (appt.status.equals(Appointment.STATUS_CANCELLED, ignoreCase = true)) return@forEach
+                val parsedDate = parseDateOrNull(appt.date) ?: return@forEach
+                if (parsedDate.isBefore(startDate) || parsedDate.isAfter(endDate)) return@forEach
+                val startTime = normalizeHourMinute(appt.time) ?: return@forEach
+                val duration = appt.duration.coerceIn(5, 720)
+                slots.add(
+                    PublicBusySlot(
+                        date = parsedDate.format(DATE_FORMATTER),
+                        startTime = startTime,
+                        durationMinutes = duration,
+                        professionalId = appt.professionalId?.trim().orEmpty()
+                    )
+                )
+            }
+
+        blockedTimes
+            .distinctBy { it.id }
+            .forEach { block ->
+                val parsedDate = parseDateOrNull(block.date) ?: return@forEach
+                if (parsedDate.isBefore(startDate) || parsedDate.isAfter(endDate)) return@forEach
+                val startTime = normalizeHourMinute(block.startTime) ?: return@forEach
+                val endTime = normalizeHourMinute(block.endTime) ?: return@forEach
+                val startMins = timeToMinutes(startTime)
+                val endMins = timeToMinutes(endTime)
+                if (endMins <= startMins) return@forEach
+                slots.add(
+                    PublicBusySlot(
+                        date = parsedDate.format(DATE_FORMATTER),
+                        startTime = startTime,
+                        durationMinutes = (endMins - startMins).coerceIn(5, 720),
+                        professionalId = ""
+                    )
+                )
+            }
+
+        return slots
+            .sortedWith(compareBy<PublicBusySlot> { it.date }.thenBy { it.startTime })
+            .take(400)
+    }
+
+    fun normalizeBrazilPhoneForWhatsApp(phone: String): String {
+        val digits = phone.filter { it.isDigit() }
+        if (digits.isEmpty()) return ""
+        return if (digits.startsWith("55") && digits.length >= 12) {
+            digits
+        } else {
+            "55$digits"
+        }
+    }
+
+    fun buildApprovalWhatsAppUrl(
+        request: OnlineBookingRequest,
+        businessName: String
+    ): String? {
+        val waDigits = normalizeBrazilPhoneForWhatsApp(request.clientPhone)
+        if (waDigits.length < 10) return null
+        val displayDate = formatIsoDateShort(request.date)
+        val profLine = request.professionalName.trim()
+            .takeIf { it.isNotEmpty() }
+            ?.let { "\n• Profissional: $it" }
+            .orEmpty()
+        val msg = "Olá, ${request.clientName}! 😊 Seu agendamento em $businessName foi *confirmado*!\n\n" +
+            "• Serviço: ${request.serviceName}$profLine\n" +
+            "• Data: $displayDate às ${request.time}\n\n" +
+            "Te esperamos!"
+        return "https://wa.me/$waDigits?text=${Uri.encode(msg)}"
+    }
+
+    fun buildRejectionWhatsAppUrl(
+        request: OnlineBookingRequest,
+        businessName: String,
+        reason: String?
+    ): String? {
+        val waDigits = normalizeBrazilPhoneForWhatsApp(request.clientPhone)
+        if (waDigits.length < 10) return null
+        val displayDate = formatIsoDateShort(request.date)
+        val reasonPart = reason?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { "\nMotivo: $it" }
+            .orEmpty()
+        val msg = "Olá, ${request.clientName}! Sobre sua solicitação em $businessName para ${request.serviceName} ($displayDate às ${request.time}), infelizmente esse horário não está disponível.$reasonPart\n\nPodemos escolher outro horário?"
+        return "https://wa.me/$waDigits?text=${Uri.encode(msg)}"
+    }
+
+    fun formatIsoDateShort(isoDate: String): String {
+        return try {
+            val date = LocalDate.parse(isoDate.trim(), DATE_FORMATTER)
+            date.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+        } catch (_: Throwable) {
+            isoDate
+        }
+    }
+
+    private fun parseDateOrNull(raw: String): LocalDate? {
+        return try {
+            LocalDate.parse(raw.trim(), DATE_FORMATTER)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun normalizeHourMinute(raw: String): String? {
+        val parts = raw.trim().split(":")
+        val h = parts.getOrNull(0)?.trim()?.toIntOrNull() ?: return null
+        val m = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: return null
+        if (h !in 0..23 || m !in 0..59) return null
+        return String.format(Locale.US, "%02d:%02d", h, m)
+    }
+}

@@ -54,8 +54,10 @@ object NotificationHelper {
     const val EXTRA_USER_UID = "extra_user_uid"
     const val EXTRA_REMINDER_TRIGGER_AT = "extra_reminder_trigger_at"
     const val EXTRA_IS_TEST = "extra_is_test"
+    const val EXTRA_OPEN_ONLINE_BOOKING_REQUESTS = "target_online_booking_requests"
 
     private const val PREF_DISPATCH_LEDGER = "marqei_reminder_dispatch_ledger"
+    private const val PREF_ONLINE_REQUEST_LEDGER = "marqei_online_booking_notify_ledger"
     private val DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
     private val TIME_FORMATTER_FLEX: DateTimeFormatter = DateTimeFormatter.ofPattern("H:mm")
     private val TIME_DISPLAY_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
@@ -705,6 +707,67 @@ object NotificationHelper {
             manager.notify(("bday_" + client.id).hashCode(), builder.build())
             playAudibleSound(context)
         } catch (_: Throwable) {
+        }
+    }
+
+    fun showOnlineBookingRequestNotification(
+        context: Context,
+        requestId: String,
+        clientName: String,
+        serviceName: String,
+        date: String,
+        time: String,
+        targetUserUid: String
+    ): Boolean {
+        if (targetUserUid.isBlank() || requestId.isBlank()) return false
+        return try {
+            val prefs = context.applicationContext.getSharedPreferences(PREF_ONLINE_REQUEST_LEDGER, Context.MODE_PRIVATE)
+            val ledgerKey = "$targetUserUid|$requestId"
+            if (prefs.getBoolean(ledgerKey, false)) {
+                return false
+            }
+
+            if (!canPostNotifications(context)) return false
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+            createNotificationChannel(context)
+
+            val openAppIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_OPEN_ONLINE_BOOKING_REQUESTS, true)
+                putExtra("target_user_uid", targetUserUid)
+            }
+            val openPendingIntent = PendingIntent.getActivity(
+                context,
+                ("online_req_" + ledgerKey).hashCode(),
+                openAppIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val dateFormatted = com.example.util.BookingLinkUtils.formatIsoDateShort(date)
+            val title = "📅 Nova solicitação de agendamento"
+            val subtitle = "$clientName pediu $serviceName em $dateFormatted às $time"
+            val bigText = "$clientName enviou uma solicitação pelo seu link de agendamento.\nServiço: $serviceName\nHorário pedido: $dateFormatted às $time\nToque para aprovar ou recusar."
+
+            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification_marqei)
+                .setContentTitle(title)
+                .setContentText(subtitle)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setSound(soundUri)
+                .setVibrate(longArrayOf(0, 350, 200, 350))
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setAutoCancel(true)
+                .setContentIntent(openPendingIntent)
+
+            manager.notify(("online_req_" + ledgerKey).hashCode(), builder.build())
+            prefs.edit().putBoolean(ledgerKey, true).apply()
+            playAudibleSound(context)
+            true
+        } catch (_: Throwable) {
+            false
         }
     }
 

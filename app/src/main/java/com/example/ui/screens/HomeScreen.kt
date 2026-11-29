@@ -82,7 +82,9 @@ fun HomeScreen(
     onNewTransactionClick: () -> Unit,
     onAppointmentClick: (Appointment) -> Unit,
     onClientClick: (Client) -> Unit,
-    onManageServices: () -> Unit
+    onManageServices: () -> Unit,
+    pendingOnlineRequestsCount: Int = 0,
+    onOpenOnlineBookingRequests: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
@@ -199,6 +201,47 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item { Spacer(modifier = Modifier.height(8.dp)) }
+
+        if (pendingOnlineRequestsCount > 0) {
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenOnlineBookingRequests() }
+                        .testTag("home_pending_online_requests_banner"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = OrangeSoft),
+                    border = androidx.compose.foundation.BorderStroke(1.5.dp, OrangePrimary)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "$pendingOnlineRequestsCount solicitação(ões) de agendamento online",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = OrangeDeep
+                            )
+                            Text(
+                                text = "Toque para revisar, aprovar ou recusar.",
+                                fontSize = 11.5.sp,
+                                color = TextSoft
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = "Abrir solicitações online",
+                            tint = OrangeDeep
+                        )
+                    }
+                }
+            }
+        }
 
         // ANIVERSARIANTES DE HOJE
         if (birthdayClientsToday.isNotEmpty()) {

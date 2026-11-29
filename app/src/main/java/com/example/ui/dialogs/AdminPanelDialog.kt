@@ -488,8 +488,29 @@ private fun UserSubscriptionCard(
                     }
                 }
 
-                // Status Badge
-                StatusPill(subscription)
+                // Badges de Plano & Status
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (subscription.isBusinessPlan()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xFFDBEAFE))
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                                .testTag("admin_business_badge_${subscription.userId}")
+                        ) {
+                            Text(
+                                text = "BUSINESS",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF1D4ED8)
+                            )
+                        }
+                    }
+                    StatusPill(subscription)
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -531,14 +552,14 @@ private fun UserSubscriptionCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = when (subscription.status) {
+                    text = "${subscription.formattedPlanName()} · " + when (subscription.status) {
                         "active" -> {
-                            if (subscription.validUntil <= 0L) "Plano: Vitalício"
+                            if (subscription.validUntil <= 0L) "Sem vencimento"
                             else "Válido até: ${sdf.format(Date(subscription.validUntil.coerceAtLeast(0L)))}"
                         }
-                        "trial" -> "Teste até: ${sdf.format(Date(subscription.trialEndDate.coerceAtLeast(0L)))} (${subscription.remainingTrialDays()}d restantes)"
-                        "suspended" -> "Acesso: Suspenso pelo Dono"
-                        else -> "Status: Expirado"
+                        "trial" -> "Teste até: ${sdf.format(Date(subscription.trialEndDate.coerceAtLeast(0L)))} (${subscription.remainingTrialDays()}d)"
+                        "suspended" -> "Suspenso pelo Dono"
+                        else -> "Expirado"
                     },
                     fontSize = 12.sp,
                     color = TextSoft
@@ -628,7 +649,9 @@ private fun UserSubscriptionCard(
             text = {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                 ) {
                     Text(
                         text = "Escolha a alteração de acesso para este assinante (seus dados permanecerão 100% salvos):",
@@ -637,6 +660,85 @@ private fun UserSubscriptionCard(
                     )
 
                     Spacer(modifier = Modifier.height(4.dp))
+
+                    Text(
+                        text = "PLANO BUSINESS (Equipe + Agendamento por Link)",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF1D4ED8)
+                    )
+
+                    Button(
+                        onClick = {
+                            val baseTime = maxOf(now, subscription.validUntil)
+                            val thirtyDays = 30L * 24 * 60 * 60 * 1000
+                            onUpdateSubscription(
+                                subscription.userId,
+                                "active",
+                                baseTime + thirtyDays,
+                                "business_mensal",
+                                "Plano Business Mensal ativado via Pix"
+                            )
+                            showActionDialog = false
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("btn_liberar_business_mensal_${subscription.userId}"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF1D4ED8),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text("💼 Liberar Business Mensal (+30d)", fontWeight = FontWeight.Bold)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val baseTime = maxOf(now, subscription.validUntil)
+                            val oneYear = 365L * 24 * 60 * 60 * 1000
+                            onUpdateSubscription(
+                                subscription.userId,
+                                "active",
+                                baseTime + oneYear,
+                                "business_anual",
+                                "Plano Business Anual ativado via Pix"
+                            )
+                            showActionDialog = false
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("btn_liberar_business_anual_${subscription.userId}"),
+                        border = BorderStroke(1.dp, Color(0xFF1D4ED8))
+                    ) {
+                        Text("🏢 Liberar Business Anual (+365d)", fontWeight = FontWeight.Bold, color = Color(0xFF1D4ED8))
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            onUpdateSubscription(
+                                subscription.userId,
+                                "active",
+                                0L,
+                                "business_vitalicio",
+                                "Plano Business Vitalício concedido pelo Dono"
+                            )
+                            showActionDialog = false
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("btn_liberar_business_vitalicio_${subscription.userId}"),
+                        border = BorderStroke(1.dp, Color(0xFF1D4ED8))
+                    ) {
+                        Text("👑 Conceder Business Vitalício", fontWeight = FontWeight.Bold, color = Color(0xFF1D4ED8))
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "PLANO INDIVIDUAL",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = OrangeDeep
+                    )
 
                     // Liberar 1 Ano
                     OutlinedButton(
@@ -654,7 +756,7 @@ private fun UserSubscriptionCard(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("⭐ Liberar 1 Ano (+365 Dias)", fontWeight = FontWeight.Bold)
+                        Text("⭐ Liberar Individual 1 Ano (+365 Dias)", fontWeight = FontWeight.Bold)
                     }
 
                     // Liberar Vitalício
@@ -671,7 +773,7 @@ private fun UserSubscriptionCard(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("♾️ Conceder Acesso Vitalício (Sem Vencimento)")
+                        Text("♾️ Conceder Individual Vitalício")
                     }
 
                     // Dar +7 Dias de Teste
@@ -783,6 +885,8 @@ private fun AdminPixConfigTab(
     var beneficiaryCity by remember(pixConfig) { mutableStateOf(pixConfig.beneficiaryCity) }
     var monthlyPriceStr by remember(pixConfig) { mutableStateOf(String.format(Locale.US, "%.2f", pixConfig.monthlyPrice)) }
     var yearlyPriceStr by remember(pixConfig) { mutableStateOf(String.format(Locale.US, "%.2f", pixConfig.yearlyPrice)) }
+    var businessMonthlyPriceStr by remember(pixConfig) { mutableStateOf(String.format(Locale.US, "%.2f", pixConfig.businessMonthlyPrice)) }
+    var businessYearlyPriceStr by remember(pixConfig) { mutableStateOf(String.format(Locale.US, "%.2f", pixConfig.businessYearlyPrice)) }
     var supportWhatsApp by remember(pixConfig) { mutableStateOf(pixConfig.supportWhatsApp) }
     var instructions by remember(pixConfig) { mutableStateOf(pixConfig.instructions) }
 
@@ -901,7 +1005,7 @@ private fun AdminPixConfigTab(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Preço Mensal e Anual
+        // Preço Individual Mensal e Anual
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -909,7 +1013,7 @@ private fun AdminPixConfigTab(
             OutlinedTextField(
                 value = monthlyPriceStr,
                 onValueChange = { monthlyPriceStr = it },
-                label = { Text("Mensalidade (R$)") },
+                label = { Text("Individual Mensal (R$)") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 modifier = Modifier.weight(1f),
@@ -919,10 +1023,42 @@ private fun AdminPixConfigTab(
             OutlinedTextField(
                 value = yearlyPriceStr,
                 onValueChange = { yearlyPriceStr = it },
-                label = { Text("Plano Anual (R$)") },
+                label = { Text("Individual Anual (R$)") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(10.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Preço Business Mensal e Anual
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedTextField(
+                value = businessMonthlyPriceStr,
+                onValueChange = { businessMonthlyPriceStr = it },
+                label = { Text("Business Mensal (R$)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("admin_business_monthly_price_input"),
+                shape = RoundedCornerShape(10.dp)
+            )
+
+            OutlinedTextField(
+                value = businessYearlyPriceStr,
+                onValueChange = { businessYearlyPriceStr = it },
+                label = { Text("Business Anual (R$)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("admin_business_yearly_price_input"),
                 shape = RoundedCornerShape(10.dp)
             )
         }
@@ -975,6 +1111,8 @@ private fun AdminPixConfigTab(
             onClick = {
                 val monthly = monthlyPriceStr.parseFiniteDoubleOrDefault(29.90).coerceAtLeast(0.0)
                 val yearly = yearlyPriceStr.parseFiniteDoubleOrDefault(197.00).coerceAtLeast(0.0)
+                val businessMonthly = businessMonthlyPriceStr.parseFiniteDoubleOrDefault(49.90).coerceAtLeast(0.0)
+                val businessYearly = businessYearlyPriceStr.parseFiniteDoubleOrDefault(397.00).coerceAtLeast(0.0)
                 val updated = pixConfig.copy(
                     pixKey = pixKey.trim(),
                     pixKeyType = pixKeyType,
@@ -982,6 +1120,8 @@ private fun AdminPixConfigTab(
                     beneficiaryCity = beneficiaryCity.trim(),
                     monthlyPrice = monthly,
                     yearlyPrice = yearly,
+                    businessMonthlyPrice = businessMonthly,
+                    businessYearlyPrice = businessYearly,
                     supportWhatsApp = supportWhatsApp.trim(),
                     instructions = instructions.trim(),
                     updatedAt = System.currentTimeMillis()

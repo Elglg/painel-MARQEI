@@ -2,15 +2,19 @@ package com.example.data.repository
 
 import com.example.data.local.AppDao
 import com.example.data.model.Appointment
+import com.example.data.model.AppointmentServiceEntry
 import com.example.data.model.AppSettings
 import com.example.data.model.BlockedTime
 import com.example.data.model.Client
 import com.example.data.model.FullBackupData
+import com.example.data.model.OnlineBookingRequest
 import com.example.data.model.Product
+import com.example.data.model.Professional
 import com.example.data.model.ServiceItem
 import com.example.data.model.SyncTombstone
 import com.example.data.model.Transaction
 import com.example.data.sync.FirestoreSyncManager
+import com.example.util.BookingLinkUtils
 import com.example.util.ClientVisitUtils
 import java.text.Normalizer
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -40,10 +44,11 @@ data class LegacyOwnerlessSummary(
     val appointmentsCount: Int = 0,
     val blockedTimesCount: Int = 0,
     val productsCount: Int = 0,
-    val transactionsCount: Int = 0
+    val transactionsCount: Int = 0,
+    val professionalsCount: Int = 0
 ) {
     val totalCount: Int
-        get() = clientsCount + servicesCount + appointmentsCount + blockedTimesCount + productsCount + transactionsCount
+        get() = clientsCount + servicesCount + appointmentsCount + blockedTimesCount + productsCount + transactionsCount + professionalsCount
 }
 
 data class DemoRecordsInspection(
@@ -73,6 +78,14 @@ data class ClientDeletionImpact(
     val hasLinkedRecords: Boolean
         get() = totalAppointments > 0 || transactionsCount > 0
 }
+
+data class ApproveBookingResult(
+    val success: Boolean,
+    val message: String,
+    val appointment: Appointment? = null,
+    val updatedRequest: OnlineBookingRequest? = null,
+    val createdNewClient: Boolean = false
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppRepository(
@@ -674,31 +687,386 @@ class AppRepository(
         syncManager?.pushSettings(scoped, uid)
     }
 
-    // Conflict Detection (strictly scoped to active UID)
+    // Professionals (Plano Business team)
+    val professionals: Flow<List<Professional>> = _activeUserId.flatMapLatest { uid ->
+        if (uid.isNullOrBlank()) flowOf(emptyList()) else dao.getAllProfessionals(uid)
+    }
+
+    suspend fun getProfessionalById(id: String): Professional? {
+        val uid = requireActiveUid() ?: return null
+        return dao.getProfessionalById(id, uid)
+    }
+
+    suspend fun insertProfessional(professional: Professional) {
+        val uid = requireActiveUid() ?: return
+        val existing = dao.getProfessionalById(professional.id, uid)
+        val now = System.currentTimeMillis()
+        val scoped = professional.copy(
+            ownerUid = uid,
+            commissionPercent = professional.commissionPercent.coerceIn(0.0, 100.0),
+            updatedAt = if (existing != null) maxOf(now, existing.updatedAt + 1L) else maxOf(professional.updatedAt, now)
+        )
+        dao.deleteTombstone(scoped.id, uid)
+        dao.insertProfessional(scoped)
+        syncManager?.pushProfessional(scoped, uid)
+        if (existing != null && existing.name != scoped.name && scoped.name.isNotBlank()) {
+            propagateProfessionalNameSnapshot(uid, scoped.id, scoped.name)
+        }
+    }
+
+    suspend fun saveProfessional(professional: Professional) {
+        val uid = requireActiveUid() ?: return
+        val now = System.currentTimeMillis()
+        val resolvedId = professional.id.ifBlank { UUID.randomUUID().toString() }
+        val existing = if (professional.id.isNotBlank()) dao.getProfessionalById(professional.id, uid) else null
+        val toSave = if (professional.id.isBlank()) {
+            professional.copy(
+                id = resolvedId,
+                commissionPercent = professional.commissionPercent.coerceIn(0.0, 100.0),
+                createdAt = now,
+                updatedAt = now,
+                ownerUid = uid
+            )
+        } else {
+            professional.copy(
+                commissionPercent = professional.commissionPercent.coerceIn(0.0, 100.0),
+                updatedAt = if (existing != null) maxOf(now, existing.updatedAt + 1L) else now,
+                ownerUid = uid
+            )
+        }
+        dao.deleteTombstone(toSave.id, uid)
+        dao.insertProfessional(toSave)
+        syncManager?.pushProfessional(toSave, uid)
+        if (existing != null && existing.name != toSave.name && toSave.name.isNotBlank()) {
+            propagateProfessionalNameSnapshot(uid, toSave.id, toSave.name)
+        }
+    }
+
+    private suspend fun propagateProfessionalNameSnapshot(
+        uid: String,
+        professionalId: String,
+        professionalName: String
+    ) {
+        if (professionalId.isBlank() || professionalName.isBlank()) return
+        val linkedAppts = dao.getAppointmentsByProfessionalSync(professionalId, uid)
+        linkedAppts.forEach { appt ->
+            if (appt.professionalNameSnapshot != professionalName) {
+                val updated = appt.copy(
+                    professionalNameSnapshot = professionalName,
+                    ownerUid = uid,
+                    updatedAt = maxOf(System.currentTimeMillis(), appt.updatedAt + 1L)
+                )
+                dao.insertAppointment(updated)
+                syncManager?.pushAppointment(updated, uid)
+            }
+        }
+    }
+
+    suspend fun deleteProfessional(id: String) {
+        val uid = requireActiveUid() ?: return
+        val existing = dao.getProfessionalById(id, uid)
+        if (existing != null) {
+            val linkedAppts = dao.getAppointmentsByProfessionalSync(id, uid)
+            val now = System.currentTimeMillis()
+            linkedAppts.forEach { appt ->
+                val resolvedSnapshot = appt.professionalNameSnapshot.ifBlank { existing.name }
+                val resolvedCommission = appt.commissionPercent ?: existing.commissionPercent
+                if (appt.professionalNameSnapshot != resolvedSnapshot || appt.commissionPercent == null) {
+                    val updated = appt.copy(
+                        professionalNameSnapshot = resolvedSnapshot,
+                        commissionPercent = resolvedCommission,
+                        ownerUid = uid,
+                        updatedAt = maxOf(now, appt.updatedAt + 1L)
+                    )
+                    dao.insertAppointment(updated)
+                    syncManager?.pushAppointment(updated, uid)
+                }
+            }
+        }
+        dao.insertTombstone(SyncTombstone(id, "professional", System.currentTimeMillis(), ownerUid = uid))
+        dao.deleteProfessionalById(id, uid)
+        syncManager?.pushDeletion(id, "professional", uid)
+    }
+
+    // Online Booking by Link
+    val onlineBookingRequests: Flow<List<OnlineBookingRequest>> = _activeUserId.flatMapLatest { uid ->
+        if (uid.isNullOrBlank()) flowOf(emptyList()) else dao.getAllOnlineBookingRequests(uid)
+    }
+
+    val pendingBookingRequests: Flow<List<OnlineBookingRequest>> = onlineBookingRequests.map { list ->
+        list.filter { it.isPending }
+    }
+
+    suspend fun insertOnlineBookingRequest(request: OnlineBookingRequest) {
+        val uid = requireActiveUid() ?: return
+        dao.insertOnlineBookingRequest(request.copy(ownerUid = uid))
+    }
+
+    suspend fun saveOnlineBookingConfig(
+        enabled: Boolean,
+        requestedSlug: String,
+        workingDays: List<Int>,
+        startHour: String,
+        endHour: String,
+        slotStepMinutes: Int,
+        minAdvanceHours: Int,
+        maxDaysAhead: Int,
+        baseUrl: String
+    ): Result<AppSettings> {
+        val uid = requireActiveUid()
+            ?: return Result.failure(IllegalStateException("Faça login para configurar o link de agendamento."))
+
+        val current = getSettingsSync()
+        val oldSlug = current.bookingSlug.trim()
+        val sanitizedRequested = BookingLinkUtils.sanitizeSlug(requestedSlug)
+        val resolvedSlug = when {
+            sanitizedRequested.isNotBlank() && BookingLinkUtils.isValidSlug(sanitizedRequested) -> sanitizedRequested
+            sanitizedRequested.isNotBlank() -> {
+                return Result.failure(
+                    IllegalArgumentException("O identificador do link deve ter entre 4 e 40 caracteres (apenas letras minúsculas, números e hífen).")
+                )
+            }
+            oldSlug.isNotBlank() && BookingLinkUtils.isValidSlug(oldSlug) -> oldSlug
+            else -> BookingLinkUtils.generateDefaultSlug(current.businessName, uid)
+        }
+
+        if (!BookingLinkUtils.isValidHourMinute(startHour) || !BookingLinkUtils.isValidHourMinute(endHour)) {
+            return Result.failure(IllegalArgumentException("Informe os horários no formato HH:mm (ex: 08:00 e 19:00)."))
+        }
+        if (BookingLinkUtils.timeToMinutes(endHour) <= BookingLinkUtils.timeToMinutes(startHour)) {
+            return Result.failure(IllegalArgumentException("O horário de término deve ser após o horário de início."))
+        }
+
+        val normalizedDays = workingDays.filter { it in 1..7 }.distinct().sorted()
+        if (enabled && normalizedDays.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Selecione pelo menos um dia da semana para atendimento online."))
+        }
+
+        val now = System.currentTimeMillis()
+        val updated = current.copy(
+            onlineBookingEnabled = enabled,
+            bookingSlug = resolvedSlug,
+            bookingWorkingDays = BookingLinkUtils.formatWorkingDays(normalizedDays.ifEmpty { listOf(1, 2, 3, 4, 5, 6) }),
+            bookingStartHour = startHour.trim(),
+            bookingEndHour = endHour.trim(),
+            bookingSlotStepMinutes = slotStepMinutes.coerceIn(15, 120),
+            bookingMinAdvanceHours = minAdvanceHours.coerceIn(0, 168),
+            bookingMaxDaysAhead = maxDaysAhead.coerceIn(1, 90),
+            bookingBaseUrl = BookingLinkUtils.normalizeBaseUrl(baseUrl),
+            updatedAt = maxOf(now, current.updatedAt + 1L),
+            ownerUid = uid
+        )
+
+        dao.insertSettings(updated)
+        if (oldSlug.isNotBlank() && oldSlug != resolvedSlug) {
+            syncManager?.pushSettings(updated, uid)
+            syncManager?.rotatePublicBookingSlug(uid, oldSlug, resolvedSlug)
+        } else {
+            syncManager?.pushSettings(updated, uid)
+        }
+        return Result.success(updated)
+    }
+
+    suspend fun rotateBookingSlug(customSlug: String? = null): Result<AppSettings> {
+        val uid = requireActiveUid()
+            ?: return Result.failure(IllegalStateException("Faça login para gerar um novo link."))
+        val current = getSettingsSync()
+        val oldSlug = current.bookingSlug.trim()
+        val candidate = if (!customSlug.isNullOrBlank()) {
+            BookingLinkUtils.sanitizeSlug(customSlug)
+        } else {
+            var next = BookingLinkUtils.generateRandomSlug(current.businessName)
+            if (next == oldSlug) {
+                next = BookingLinkUtils.generateRandomSlug(current.businessName)
+            }
+            next
+        }
+
+        if (!BookingLinkUtils.isValidSlug(candidate)) {
+            return Result.failure(
+                IllegalArgumentException("O identificador do link deve ter entre 4 e 40 caracteres (letras minúsculas, números e hífen).")
+            )
+        }
+
+        val now = System.currentTimeMillis()
+        val updated = current.copy(
+            bookingSlug = candidate,
+            updatedAt = maxOf(now, current.updatedAt + 1L),
+            ownerUid = uid
+        )
+        dao.insertSettings(updated)
+        syncManager?.pushSettings(updated, uid)
+        syncManager?.rotatePublicBookingSlug(uid, oldSlug, candidate)
+        return Result.success(updated)
+    }
+
+    suspend fun approveBookingRequest(requestId: String): ApproveBookingResult {
+        val uid = requireActiveUid()
+            ?: return ApproveBookingResult(false, "Faça login para aprovar solicitações.")
+        val request = dao.getOnlineBookingRequestById(requestId, uid)
+            ?: return ApproveBookingResult(false, "Solicitação não encontrada.")
+        if (!request.isPending) {
+            return ApproveBookingResult(false, "Esta solicitação já foi respondida (${request.status}).")
+        }
+
+        val duration = request.durationMinutes.coerceIn(5, 720)
+        val requestedProfId = request.professionalId?.trim()?.takeIf { it.isNotEmpty() }
+        val conflict = checkConflict(
+            date = request.date,
+            startTime = request.time,
+            durationMinutes = duration,
+            professionalId = requestedProfId
+        )
+        if (conflict.hasConflict) {
+            return ApproveBookingResult(
+                success = false,
+                message = conflict.conflictingEntity ?: "Conflito com outro agendamento ou bloqueio neste horário."
+            )
+        }
+
+        val requestPhoneDigits = extractNormalizedBrazilDigits(request.clientPhone)
+        val existingClients = dao.getAllClientsSync(uid).filter { !it.archived }
+        val matchedClient = existingClients.firstOrNull { existing ->
+            val existingDigits = extractNormalizedBrazilDigits(existing.phone)
+            if (requestPhoneDigits.length >= 8 && existingDigits.length >= 8) {
+                existingDigits == requestPhoneDigits
+            } else {
+                existing.name.equals(request.clientName.trim(), ignoreCase = true) &&
+                    request.clientPhone.trim() == existing.phone.trim()
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        val linkedClient = if (matchedClient != null) {
+            matchedClient
+        } else {
+            val newClient = Client(
+                id = UUID.randomUUID().toString(),
+                name = request.clientName.trim(),
+                phone = request.clientPhone.trim(),
+                type = Client.TYPE_NEW,
+                notes = "Cadastrado via agendamento por link",
+                createdAt = now,
+                ownerUid = uid,
+                updatedAt = now
+            )
+            insertClient(newClient)
+            newClient
+        }
+
+        val matchedService = dao.getAllServicesSync(uid).firstOrNull {
+            (request.serviceId.isNotBlank() && it.id == request.serviceId) ||
+                it.name.equals(request.serviceName.trim(), ignoreCase = true)
+        }
+
+        val resolvedServiceName = matchedService?.name?.takeIf { it.isNotBlank() } ?: request.serviceName.trim()
+        val resolvedPrice = (matchedService?.price ?: request.servicePrice).coerceAtLeast(0.0)
+        val resolvedDuration = (matchedService?.durationMinutes ?: duration).coerceIn(5, 720)
+        val serviceEntry = AppointmentServiceEntry(
+            serviceId = matchedService?.id ?: request.serviceId,
+            name = resolvedServiceName,
+            price = resolvedPrice,
+            durationMinutes = resolvedDuration
+        )
+
+        val matchedProf = if (requestedProfId != null) {
+            dao.getProfessionalById(requestedProfId, uid)?.takeIf { it.active }
+        } else null
+        val resolvedProfId = matchedProf?.id ?: requestedProfId
+        val resolvedProfName = matchedProf?.name?.takeIf { it.isNotBlank() }
+            ?: request.professionalName.trim()
+
+        val appt = Appointment(
+            id = UUID.randomUUID().toString(),
+            clientId = linkedClient.id,
+            service = resolvedServiceName,
+            date = request.date,
+            time = request.time,
+            duration = resolvedDuration,
+            value = resolvedPrice,
+            paidValue = 0.0,
+            status = Appointment.STATUS_SCHEDULED,
+            paymentStatus = "pendente",
+            notes = request.notes.trim(),
+            createdAt = now,
+            ownerUid = uid,
+            servicesJson = Appointment.encodeServices(listOf(serviceEntry)),
+            clientNameSnapshot = linkedClient.name,
+            updatedAt = now,
+            professionalId = resolvedProfId,
+            professionalNameSnapshot = resolvedProfName,
+            commissionPercent = matchedProf?.commissionPercent
+        )
+        insertAppointment(appt)
+
+        val approvedReq = request.copy(
+            status = OnlineBookingRequest.STATUS_APPROVED,
+            appointmentId = appt.id,
+            clientId = linkedClient.id,
+            ownerUid = uid,
+            updatedAt = maxOf(System.currentTimeMillis(), request.updatedAt + 1L)
+        )
+        dao.insertOnlineBookingRequest(approvedReq)
+        syncManager?.pushBookingRequestDecision(approvedReq, uid)
+
+        return ApproveBookingResult(
+            success = true,
+            message = "Agendamento confirmado para ${linkedClient.name} em ${BookingLinkUtils.formatIsoDateShort(request.date)} às ${request.time}!",
+            appointment = appt,
+            updatedRequest = approvedReq,
+            createdNewClient = matchedClient == null
+        )
+    }
+
+    suspend fun rejectBookingRequest(requestId: String, reason: String? = null): Boolean {
+        val uid = requireActiveUid() ?: return false
+        val request = dao.getOnlineBookingRequestById(requestId, uid) ?: return false
+        if (!request.isPending) return false
+
+        val cleanedReason = reason?.trim()?.take(240)?.ifBlank { null }
+        val rejectedReq = request.copy(
+            status = OnlineBookingRequest.STATUS_REJECTED,
+            rejectionReason = cleanedReason,
+            ownerUid = uid,
+            updatedAt = maxOf(System.currentTimeMillis(), request.updatedAt + 1L)
+        )
+        dao.insertOnlineBookingRequest(rejectedReq)
+        syncManager?.pushBookingRequestDecision(rejectedReq, uid)
+        return true
+    }
+
+    // Conflict Detection (strictly scoped to active UID & multi-professional aware)
     suspend fun checkConflict(
         date: String,
         startTime: String,
         durationMinutes: Int,
-        excludeAppointmentId: String? = null
+        excludeAppointmentId: String? = null,
+        professionalId: String? = null
     ): ConflictResult {
         val uid = requireActiveUid() ?: return ConflictResult(hasConflict = false)
         val startMins = timeToMinutes(startTime)
         val endMins = startMins + durationMinutes
+        val targetProfId = professionalId?.trim()?.takeIf { it.isNotEmpty() }
 
         val appts = dao.getAppointmentsByDateSync(date, uid)
         for (a in appts) {
             if (a.id == excludeAppointmentId) continue
             if (a.status == Appointment.STATUS_CANCELLED) continue
 
+            val existingProfId = a.professionalId?.trim()?.takeIf { it.isNotEmpty() }
+            val sameLane = targetProfId == null || existingProfId == null || existingProfId == targetProfId
+            if (!sameLane) continue
+
             val aStart = timeToMinutes(a.time)
             val aEnd = aStart + a.duration
 
             if (isOverlap(startMins, endMins, aStart, aEnd)) {
                 val client = dao.getClientById(a.clientId, uid)
-                val clientName = client?.name ?: "Cliente"
+                val clientName = client?.name ?: a.clientNameSnapshot.ifBlank { "Cliente" }
+                val profSuffix = a.professionalNameSnapshot.takeIf { it.isNotBlank() }?.let { " com $it" }.orEmpty()
                 return ConflictResult(
                     hasConflict = true,
-                    conflictingEntity = "Agendamento de $clientName às ${a.time} (${a.service})"
+                    conflictingEntity = "Agendamento de $clientName$profSuffix às ${a.time} (${a.service})"
                 )
             }
         }
@@ -752,7 +1120,8 @@ class AppRepository(
             appointmentsCount = dao.countLegacyOwnerlessAppointments(),
             blockedTimesCount = dao.countLegacyOwnerlessBlockedTimes(),
             productsCount = dao.countLegacyOwnerlessProducts(),
-            transactionsCount = dao.countLegacyOwnerlessTransactions()
+            transactionsCount = dao.countLegacyOwnerlessTransactions(),
+            professionalsCount = dao.countLegacyOwnerlessProfessionals()
         )
     }
 
@@ -867,7 +1236,9 @@ class AppRepository(
             appointments = dao.getAllAppointmentsSync(uid),
             blockedTimes = dao.getAllBlockedTimesSync(uid),
             products = dao.getAllProductsSync(uid),
-            transactions = dao.getAllTransactionsSync(uid)
+            transactions = dao.getAllTransactionsSync(uid),
+            onlineBookingRequests = dao.getAllOnlineBookingRequestsSync(uid),
+            professionals = dao.getAllProfessionalsSync(uid)
         )
         return json.encodeToString(backup)
     }
@@ -886,17 +1257,24 @@ class AppRepository(
                 dao.deleteAllBlockedTimes(uid)
                 dao.deleteAllProducts(uid)
                 dao.deleteAllTransactions(uid)
+                dao.deleteAllOnlineBookingRequests(uid)
+                dao.deleteAllProfessionals(uid)
                 dao.deleteAllTombstones(uid)
                 syncManager?.wipeCloudData(uid)
             }
             val scopedClients = backup.clients.map { it.copy(ownerUid = uid) }
             val restoredClientNames = scopedClients.associate { it.id to it.name.trim() }
             val scopedServices = backup.services.map { it.copy(ownerUid = uid) }
+            val scopedProfessionals = backup.professionals.map { it.copy(ownerUid = uid) }
+            val restoredProfNames = scopedProfessionals.associate { it.id to it.name.trim() }
             val scopedAppts = backup.appointments.map { appt ->
                 appt.copy(
                     ownerUid = uid,
                     clientNameSnapshot = appt.clientNameSnapshot.ifBlank {
                         restoredClientNames[appt.clientId].orEmpty()
+                    },
+                    professionalNameSnapshot = appt.professionalNameSnapshot.ifBlank {
+                        appt.professionalId?.let { pid -> restoredProfNames[pid] }.orEmpty()
                     }
                 )
             }
@@ -910,9 +1288,13 @@ class AppRepository(
                     }
                 )
             }
+            val scopedRequests = backup.onlineBookingRequests.map { it.copy(ownerUid = uid) }
 
             dao.insertClients(scopedClients)
             dao.insertServices(scopedServices)
+            if (scopedProfessionals.isNotEmpty()) {
+                dao.insertProfessionals(scopedProfessionals)
+            }
             dao.insertAppointments(scopedAppts)
             scopedClients.forEach { recalculateClientLastVisitForUser(uid, it.id) }
             val finalClientsToPush = dao.getAllClientsSync(uid).let { currentClients ->
@@ -926,6 +1308,9 @@ class AppRepository(
             for (t in scopedTransactions) {
                 dao.insertTransaction(t)
             }
+            if (scopedRequests.isNotEmpty()) {
+                dao.insertOnlineBookingRequests(scopedRequests)
+            }
             if (backup.settings != null) {
                 val scopedSettings = backup.settings.copy(ownerUid = uid)
                 dao.insertSettings(scopedSettings)
@@ -938,6 +1323,7 @@ class AppRepository(
 
             finalClientsToPush.forEach { syncManager?.pushClient(it, uid) }
             scopedServices.forEach { syncManager?.pushService(it, uid) }
+            scopedProfessionals.forEach { syncManager?.pushProfessional(it, uid) }
             scopedAppts.forEach { syncManager?.pushAppointment(it, uid) }
             scopedBlocked.forEach { syncManager?.pushBlockedTime(it, uid) }
             scopedProducts.forEach { syncManager?.pushProduct(it, uid) }
@@ -968,6 +1354,8 @@ class AppRepository(
         dao.deleteAllBlockedTimes(uid)
         dao.deleteAllProducts(uid)
         dao.deleteAllTransactions(uid)
+        dao.deleteAllOnlineBookingRequests(uid)
+        dao.deleteAllProfessionals(uid)
         dao.deleteAllSettings(uid)
         dao.deleteAllTombstones(uid)
         syncManager?.wipeCloudData(uid)

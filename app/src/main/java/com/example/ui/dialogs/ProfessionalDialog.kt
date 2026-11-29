@@ -1,0 +1,430 @@
+package com.example.ui.dialogs
+
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.model.Professional
+import com.example.ui.theme.AppBorder
+import com.example.ui.theme.OrangePrimary
+import com.example.ui.theme.RedDanger
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSoft
+import com.example.util.BusinessStatsUtils
+import com.example.util.parseFiniteDoubleOrDefault
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProfessionalDialog(
+    professional: Professional? = null,
+    onDismiss: () -> Unit,
+    onSave: (
+        id: String?,
+        name: String,
+        specialty: String,
+        phone: String,
+        colorHex: String,
+        commissionPercent: Double,
+        active: Boolean,
+        availableOnline: Boolean
+    ) -> Unit,
+    onDelete: ((String) -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var name by remember(professional?.id) { mutableStateOf(professional?.name.orEmpty()) }
+    var specialty by remember(professional?.id) { mutableStateOf(professional?.specialty.orEmpty()) }
+    var phone by remember(professional?.id) { mutableStateOf(professional?.phone.orEmpty()) }
+    var colorHex by remember(professional?.id) {
+        mutableStateOf(
+            professional?.colorHex?.takeIf { it.isNotBlank() }
+                ?: BusinessStatsUtils.PALETTE_HEX.first()
+        )
+    }
+    var commissionText by remember(professional?.id) {
+        mutableStateOf(
+            if (professional != null && professional.commissionPercent > 0.0) {
+                if (professional.commissionPercent % 1.0 == 0.0) {
+                    professional.commissionPercent.toInt().toString()
+                } else {
+                    String.format(Locale.US, "%.1f", professional.commissionPercent)
+                }
+            } else {
+                ""
+            }
+        )
+    }
+    var active by remember(professional?.id) { mutableStateOf(professional?.active ?: true) }
+    var availableOnline by remember(professional?.id) { mutableStateOf(professional?.availableOnline ?: true) }
+    var showConfirmDelete by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color.White,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 32.dp)
+                .testTag("professional_dialog"),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (professional == null) "Novo profissional" else "Editar profissional",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Fechar",
+                        tint = TextSoft
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(60) },
+                label = { Text("Nome do profissional *") },
+                placeholder = { Text("Ex: Ana Paula") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("professional_name_input"),
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = OrangePrimary,
+                    unfocusedBorderColor = AppBorder
+                )
+            )
+
+            OutlinedTextField(
+                value = specialty,
+                onValueChange = { specialty = it.take(60) },
+                label = { Text("Especialidade / Função (opcional)") },
+                placeholder = { Text("Ex: Nail Designer, Cabeleireira") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("professional_specialty_input"),
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = OrangePrimary,
+                    unfocusedBorderColor = AppBorder
+                )
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = commissionText,
+                    onValueChange = { input ->
+                        commissionText = input.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(5)
+                    },
+                    label = { Text("Comissão padrão (%)") },
+                    placeholder = { Text("Ex: 40") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("professional_commission_input"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = OrangePrimary,
+                        unfocusedBorderColor = AppBorder
+                    )
+                )
+
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it.take(24) },
+                    label = { Text("Telefone (opcional)") },
+                    placeholder = { Text("(11) 99999-9999") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("professional_phone_input"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = OrangePrimary,
+                        unfocusedBorderColor = AppBorder
+                    )
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Cor na agenda",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    BusinessStatsUtils.PALETTE_HEX.forEachIndexed { idx, hex ->
+                        val parsed = BusinessStatsUtils.parseColorSafe(hex)
+                        val isSelected = colorHex.equals(hex, ignoreCase = true)
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(parsed)
+                                .border(
+                                    width = if (isSelected) 3.dp else 1.dp,
+                                    color = if (isSelected) TextPrimary else Color.Transparent,
+                                    shape = CircleShape
+                                )
+                                .clickable { colorHex = hex }
+                                .testTag("professional_color_swatch_$idx"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Cor selecionada",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(BorderStroke(1.dp, AppBorder), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = "Profissional ativo",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "Aparece para novos agendamentos na agenda",
+                        fontSize = 12.sp,
+                        color = TextSoft
+                    )
+                }
+                Switch(
+                    checked = active,
+                    onCheckedChange = { active = it },
+                    modifier = Modifier.testTag("professional_active_switch"),
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = OrangePrimary
+                    )
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(BorderStroke(1.dp, AppBorder), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = "Disponível no Link Público",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "Clientes podem escolher este profissional ao agendar pelo link",
+                        fontSize = 12.sp,
+                        color = TextSoft
+                    )
+                }
+                Switch(
+                    checked = availableOnline,
+                    onCheckedChange = { availableOnline = it },
+                    modifier = Modifier.testTag("professional_online_switch"),
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = OrangePrimary
+                    )
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Button(
+                onClick = {
+                    val trimmed = name.trim()
+                    if (trimmed.isEmpty()) {
+                        Toast.makeText(context, "Informe o nome do profissional", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    val pct = commissionText.parseFiniteDoubleOrDefault(0.0).coerceIn(0.0, 100.0)
+                    onSave(
+                        professional?.id,
+                        trimmed,
+                        specialty.trim(),
+                        phone.trim(),
+                        colorHex,
+                        pct,
+                        active,
+                        availableOnline
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp)
+                    .testTag("save_professional_button"),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = OrangePrimary)
+            ) {
+                Text(
+                    text = if (professional == null) "Salvar profissional" else "Atualizar profissional",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = Color.White
+                )
+            }
+
+            if (professional != null && onDelete != null) {
+                TextButton(
+                    onClick = { showConfirmDelete = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("delete_professional_button")
+                ) {
+                    Text(
+                        text = "Remover da equipe",
+                        color = RedDanger,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+
+    if (showConfirmDelete && professional != null && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { showConfirmDelete = false },
+            containerColor = Color.White,
+            title = {
+                Text(
+                    text = "Remover ${professional.name}?",
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "O profissional será removido da equipe ativa, mas o histórico e comissões dos atendimentos já realizados serão preservados.",
+                    fontSize = 13.sp,
+                    color = TextSoft
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showConfirmDelete = false
+                        onDelete(professional.id)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RedDanger),
+                    modifier = Modifier.testTag("confirm_delete_professional_button")
+                ) {
+                    Text("Remover", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmDelete = false }) {
+                    Text("Cancelar", color = TextSoft)
+                }
+            }
+        )
+    }
+}

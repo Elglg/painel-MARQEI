@@ -22,7 +22,7 @@ data class UserSubscription(
     val trialStartDate: Long = System.currentTimeMillis(),
     val trialEndDate: Long = System.currentTimeMillis() + (7L * 24 * 60 * 60 * 1000), // 7 dias
     val validUntil: Long = 0L, // 0 = vitalício quando ativo, ou timestamp em ms
-    val planType: String = "trial", // "trial", "mensal", "anual", "vitalicio"
+    val planType: String = "trial", // "trial", "mensal", "anual", "vitalicio", "business_mensal", "business_anual", "business_vitalicio"
     val paymentReported: Boolean = false,
     val paymentReportedAt: Long = 0L,
     val notes: String = "",
@@ -47,6 +47,32 @@ data class UserSubscription(
             "suspended", "blocked" -> false
             "expired" -> false
             else -> false
+        }
+    }
+
+    fun isBusinessPlan(): Boolean {
+        return planType.trim().lowercase(Locale.ROOT).startsWith("business")
+    }
+
+    /**
+     * Recursos do Plano Business (Agendamento por Link, Solicitações Online, Equipe & Comissões)
+     * ficam restritos a contas Business ativas (ou Admin). Contas individuais e trial padrão não acessam.
+     */
+    fun hasBusinessAccess(isAdmin: Boolean = false): Boolean {
+        if (isAdmin) return true
+        return isActive() && isBusinessPlan()
+    }
+
+    fun formattedPlanName(): String {
+        return when (planType.trim().lowercase(Locale.ROOT)) {
+            "business_mensal" -> "Business Mensal"
+            "business_anual" -> "Business Anual"
+            "business_vitalicio" -> "Business Vitalício"
+            "mensal" -> "Individual Mensal"
+            "anual" -> "Individual Anual"
+            "vitalicio" -> "Individual Vitalício"
+            "trial" -> "Teste Grátis"
+            else -> planType.ifBlank { "Individual" }
         }
     }
 
@@ -100,6 +126,8 @@ data class PixConfig(
     val beneficiaryCity: String = "SAO PAULO",
     val monthlyPrice: Double = 29.90,
     val yearlyPrice: Double = 197.00,
+    val businessMonthlyPrice: Double = 49.90,
+    val businessYearlyPrice: Double = 397.00,
     val supportWhatsApp: String = "5511999999999",
     val trialDays: Int = 7,
     val instructions: String = "Após fazer a transferência Pix pelo app do seu banco, envie o comprovante no WhatsApp para ativação rápida do seu acesso.",

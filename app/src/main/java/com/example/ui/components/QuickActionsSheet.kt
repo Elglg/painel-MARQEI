@@ -23,6 +23,8 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ContactPhone
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PersonAdd
@@ -49,7 +51,10 @@ import com.example.ui.theme.OrangeSoft
 import com.example.ui.theme.TextPrimary
 
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.foundation.layout.width
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -64,7 +69,14 @@ fun QuickActionsSheet(
     onImportContact: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenPix: () -> Unit = {},
-    onOpenAdmin: (() -> Unit)? = null
+    onOpenAdmin: (() -> Unit)? = null,
+    onlineBookingEnabled: Boolean = false,
+    pendingOnlineRequestsCount: Int = 0,
+    onOpenBookingLink: () -> Unit = {},
+    onOpenOnlineBookingRequests: () -> Unit = {},
+    hasBusinessAccess: Boolean = false,
+    onOpenTeam: () -> Unit = {},
+    onRequireBusinessUpgrade: (String) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -208,11 +220,64 @@ fun QuickActionsSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // 2-column grid row 5: Pix & Admin
+            // 2-column grid row 5: Agendamento por Link & Solicitações Online (Plano Business)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                QuickActionCard(
+                    modifier = Modifier.weight(1f),
+                    title = if (hasBusinessAccess && onlineBookingEnabled) {
+                        "Link de Agendamento (Ativo)"
+                    } else {
+                        "Agendamento por Link"
+                    },
+                    icon = Icons.Default.Link,
+                    businessLocked = !hasBusinessAccess,
+                    onClick = {
+                        onDismiss()
+                        if (hasBusinessAccess) onOpenBookingLink()
+                        else onRequireBusinessUpgrade("Agendamento por Link")
+                    },
+                    testTag = "action_booking_link"
+                )
+                QuickActionCard(
+                    modifier = Modifier.weight(1f),
+                    title = if (hasBusinessAccess && pendingOnlineRequestsCount > 0) {
+                        "Solicitações Online ($pendingOnlineRequestsCount)"
+                    } else {
+                        "Solicitações Online"
+                    },
+                    icon = Icons.Default.MarkEmailUnread,
+                    businessLocked = !hasBusinessAccess,
+                    onClick = {
+                        onDismiss()
+                        if (hasBusinessAccess) onOpenOnlineBookingRequests()
+                        else onRequireBusinessUpgrade("Solicitações Online")
+                    },
+                    testTag = "action_online_requests"
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 2-column grid row 6: Equipe & Comissões (Business) & Assinatura Pix
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                QuickActionCard(
+                    modifier = Modifier.weight(1f),
+                    title = "Equipe e Comissões",
+                    icon = Icons.Default.Groups,
+                    businessLocked = !hasBusinessAccess,
+                    onClick = {
+                        onDismiss()
+                        if (hasBusinessAccess) onOpenTeam()
+                        else onRequireBusinessUpgrade("Equipe e Comissões")
+                    },
+                    testTag = "action_team"
+                )
                 QuickActionCard(
                     modifier = Modifier.weight(1f),
                     title = "Assinatura Pix",
@@ -223,7 +288,14 @@ fun QuickActionsSheet(
                     },
                     testTag = "action_pix_subscription"
                 )
-                if (onOpenAdmin != null) {
+            }
+
+            if (onOpenAdmin != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     QuickActionCard(
                         modifier = Modifier.weight(1f),
                         title = "Painel Dono",
@@ -234,7 +306,6 @@ fun QuickActionsSheet(
                         },
                         testTag = "action_admin_panel"
                     )
-                } else {
                     Spacer(modifier = Modifier.weight(1f))
                 }
             }
@@ -248,33 +319,67 @@ private fun QuickActionCard(
     title: String,
     icon: ImageVector,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    businessLocked: Boolean = false
 ) {
     Column(
         modifier = modifier
             .heightIn(min = 104.dp)
             .clip(RoundedCornerShape(16.dp))
-            .border(1.5.dp, OrangeSoft, RoundedCornerShape(16.dp))
+            .border(
+                1.5.dp,
+                if (businessLocked) Color(0xFFBFDBFE) else OrangeSoft,
+                RoundedCornerShape(16.dp)
+            )
             .background(Color.White)
             .clickable { onClick() }
             .padding(14.dp)
             .testTag(testTag),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.End)
-                .size(32.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(OrangeSoft),
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = if (businessLocked) Arrangement.SpaceBetween else Arrangement.End,
+            verticalAlignment = Alignment.Top
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = OrangeDeep,
-                modifier = Modifier.size(17.dp)
-            )
+            if (businessLocked) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFFDBEAFE))
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = "Recurso Plano Business",
+                        tint = Color(0xFF1D4ED8),
+                        modifier = Modifier.size(10.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = "BUSINESS",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF1D4ED8)
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (businessLocked) Color(0xFFEFF6FF) else OrangeSoft),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = if (businessLocked) Color(0xFF1D4ED8) else OrangeDeep,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(6.dp))

@@ -35,7 +35,10 @@ data class Appointment(
     val ownerUid: String = "",
     val servicesJson: String = "",
     val clientNameSnapshot: String = "",
-    val updatedAt: Long = createdAt
+    val updatedAt: Long = createdAt,
+    val professionalId: String? = null,
+    val professionalNameSnapshot: String = "",
+    val commissionPercent: Double? = null
 ) {
     val durationMinutes: Int get() = duration
     val price: Double get() = value

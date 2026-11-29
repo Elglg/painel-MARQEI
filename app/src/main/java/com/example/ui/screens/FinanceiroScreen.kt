@@ -25,12 +25,17 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,17 +45,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.Appointment
 import com.example.data.model.Client
+import com.example.data.model.Professional
 import com.example.data.model.Transaction
 import com.example.ui.theme.AppBorder
 import com.example.ui.theme.GreenSoft
 import com.example.ui.theme.GreenSuccess
+import com.example.ui.theme.OrangeDeep
 import com.example.ui.theme.OrangePrimary
+import com.example.ui.theme.OrangeSoft
 import com.example.ui.theme.RedDanger
 import com.example.ui.theme.RedSoft
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSoft
 import com.example.ui.theme.TextSoft2
+import com.example.util.BusinessStatsUtils
 
 @Composable
 fun FinanceiroScreen(
@@ -59,7 +69,10 @@ fun FinanceiroScreen(
     currentFilter: String,
     onFilterChange: (String) -> Unit,
     onTransactionClick: (Transaction) -> Unit,
-    onNewTransactionClick: () -> Unit
+    onNewTransactionClick: () -> Unit,
+    isBusinessPlan: Boolean = false,
+    appointments: List<Appointment> = emptyList(),
+    professionals: List<Professional> = emptyList()
 ) {
     val filtered = when (currentFilter) {
         "entrada" -> transactions.filter { it.type == "entrada" }
@@ -130,6 +143,198 @@ fun FinanceiroScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Plano Business: Comissões e Equipe (somente atendimentos concluídos)
+            val showCommissionCard = isBusinessPlan && (
+                professionals.isNotEmpty() ||
+                    appointments.any { !it.professionalId.isNullOrBlank() || it.professionalNameSnapshot.isNotBlank() }
+                )
+            if (showCommissionCard) {
+                item {
+                    var commissionPeriod by remember { mutableStateOf("month") }
+                    val summaries = remember(appointments, professionals, commissionPeriod) {
+                        BusinessStatsUtils.summarizeByProfessional(
+                            appointments = appointments,
+                            professionals = professionals,
+                            periodFilter = commissionPeriod
+                        )
+                    }
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("financeiro_business_commissions_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, AppBorder)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFFDBEAFE)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Groups,
+                                            contentDescription = null,
+                                            tint = Color(0xFF1D4ED8),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column {
+                                        Text(
+                                            text = "Comissões e Equipe",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimary
+                                        )
+                                        Text(
+                                            text = "Baseado em atendimentos finalizados",
+                                            fontSize = 11.sp,
+                                            color = TextSoft
+                                        )
+                                    }
+                                }
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(if (commissionPeriod == "month") OrangePrimary else Color(0xFFF3F4F6))
+                                            .clickable { commissionPeriod = "month" }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                            .testTag("commission_period_month")
+                                    ) {
+                                        Text(
+                                            text = "Mês",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (commissionPeriod == "month") Color.White else TextPrimary
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(if (commissionPeriod == "all") OrangePrimary else Color(0xFFF3F4F6))
+                                            .clickable { commissionPeriod = "all" }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                            .testTag("commission_period_all")
+                                    ) {
+                                        Text(
+                                            text = "Tudo",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (commissionPeriod == "all") Color.White else TextPrimary
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (summaries.isEmpty()) {
+                                Text(
+                                    text = "Nenhum atendimento finalizado vinculado à equipe neste período.",
+                                    fontSize = 12.sp,
+                                    color = TextSoft
+                                )
+                            } else {
+                                summaries.forEach { item ->
+                                    val dotColor = BusinessStatsUtils.parseColorSafe(item.colorHex)
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color(0xFFF9FAFB))
+                                            .border(1.dp, AppBorder, RoundedCornerShape(12.dp))
+                                            .padding(12.dp)
+                                            .testTag("commission_summary_row_${item.professionalId}"),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(10.dp)
+                                                        .clip(CircleShape)
+                                                        .background(dotColor)
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = item.professionalName,
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = TextPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Text(
+                                                text = "${item.finalizedCount} atend.",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = TextSoft
+                                            )
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column {
+                                                Text("Bruto", fontSize = 10.5.sp, color = TextSoft)
+                                                Text(
+                                                    formatMoney(item.grossRevenue),
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = TextPrimary
+                                                )
+                                            }
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text("Comissão", fontSize = 10.5.sp, color = TextSoft)
+                                                Text(
+                                                    formatMoney(item.commissionDue),
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = OrangeDeep
+                                                )
+                                            }
+                                            Column(horizontalAlignment = Alignment.End) {
+                                                Text("Líquido Salão", fontSize = 10.5.sp, color = TextSoft)
+                                                Text(
+                                                    formatMoney(item.salonNet),
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = GreenSuccess
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

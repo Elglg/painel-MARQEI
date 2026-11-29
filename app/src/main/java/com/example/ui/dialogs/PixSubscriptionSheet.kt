@@ -84,16 +84,35 @@ fun PixSubscriptionSheet(
     userEmail: String?,
     isReportingPayment: Boolean = false,
     onReportPayment: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    initialPlan: String = "mensal"
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    // Opção de plano: "mensal" ou "anual"
-    var selectedPlan by remember { mutableStateOf("mensal") }
+    var selectedTier by remember(initialPlan) {
+        mutableStateOf(
+            if (initialPlan.trim().lowercase(Locale.ROOT).startsWith("business")) "business" else "individual"
+        )
+    }
+    var selectedBilling by remember(initialPlan) {
+        mutableStateOf(
+            if (initialPlan.trim().lowercase(Locale.ROOT).endsWith("anual")) "anual" else "mensal"
+        )
+    }
 
-    val currentPrice = if (selectedPlan == "mensal") pixConfig.monthlyPrice else pixConfig.yearlyPrice
-    val planLabel = if (selectedPlan == "mensal") "Plano Mensal" else "Plano Anual"
+    val currentPrice = when {
+        selectedTier == "business" && selectedBilling == "anual" -> pixConfig.businessYearlyPrice
+        selectedTier == "business" -> pixConfig.businessMonthlyPrice
+        selectedBilling == "anual" -> pixConfig.yearlyPrice
+        else -> pixConfig.monthlyPrice
+    }
+    val planLabel = when {
+        selectedTier == "business" && selectedBilling == "anual" -> "Plano Business Anual"
+        selectedTier == "business" -> "Plano Business Mensal"
+        selectedBilling == "anual" -> "Plano Individual Anual"
+        else -> "Plano Individual Mensal"
+    }
 
     // Gerar código Pix Copia e Cola oficial para o valor selecionado
     val pixCopiaECola = remember(pixConfig, currentPrice) {
@@ -260,13 +279,13 @@ fun PixSubscriptionSheet(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = "Assinatura Ativa ✅",
+                                text = "Assinatura Ativa · ${subscription.formattedPlanName()}",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
                                 color = GreenSuccess
                             )
                             Text(
-                                text = "Vencimento: ${subscription.formattedExpiration()}. Você pode renovar antecipadamente abaixo.",
+                                text = "Vencimento: ${subscription.formattedExpiration()}. Você pode renovar ou mudar de plano abaixo.",
                                 fontSize = 12.sp,
                                 color = TextPrimary
                             )
@@ -276,7 +295,7 @@ fun PixSubscriptionSheet(
                 Spacer(modifier = Modifier.height(14.dp))
             }
 
-            // Seleção de Planos
+            // Seleção de Modalidade (Individual vs Business) + Mensal/Anual
             Text(
                 text = "Escolha o seu plano:",
                 fontWeight = FontWeight.Bold,
@@ -287,21 +306,92 @@ fun PixSubscriptionSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val isInd = selectedTier == "individual"
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { selectedTier = "individual" }
+                        .testTag("tier_individual_button"),
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isInd) OrangeSoft else Color.White,
+                    border = BorderStroke(if (isInd) 1.5.dp else 1.dp, if (isInd) OrangePrimary else AppBorder)
+                ) {
+                    Text(
+                        text = "Individual",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isInd) OrangeDeep else TextSoft,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
+                }
+
+                val isBus = selectedTier == "business"
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { selectedTier = "business" }
+                        .testTag("tier_business_button"),
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isBus) Color(0xFFDBEAFE) else Color.White,
+                    border = BorderStroke(if (isBus) 1.5.dp else 1.dp, if (isBus) Color(0xFF1D4ED8) else AppBorder)
+                ) {
+                    Text(
+                        text = "Plano Business",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isBus) Color(0xFF1D4ED8) else TextSoft,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
+                }
+            }
+
+            if (selectedTier == "business") {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFFEFF6FF),
+                    border = BorderStroke(1.dp, Color(0xFFBFDBFE)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("business_benefits_callout")
+                ) {
+                    Text(
+                        text = "Inclui Agendamento por Link público, Solicitações Online, Equipe com múltiplos profissionais e cálculo de Comissões.",
+                        fontSize = 12.sp,
+                        color = Color(0xFF1E3A8A),
+                        lineHeight = 16.sp,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            val displayedMonthly = if (selectedTier == "business") pixConfig.businessMonthlyPrice else pixConfig.monthlyPrice
+            val displayedYearly = if (selectedTier == "business") pixConfig.businessYearlyPrice else pixConfig.yearlyPrice
+            val activeHighlightColor = if (selectedTier == "business") Color(0xFF1D4ED8) else OrangePrimary
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // Plano Mensal
                 Card(
                     modifier = Modifier
                         .weight(1f)
-                        .clickable { selectedPlan = "mensal" }
+                        .clickable { selectedBilling = "mensal" }
                         .testTag("plan_monthly_card"),
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (selectedPlan == "mensal") Color.White else Color(0xFFF1F1F5)
+                        containerColor = if (selectedBilling == "mensal") Color.White else Color(0xFFF1F1F5)
                     ),
                     border = BorderStroke(
-                        width = if (selectedPlan == "mensal") 2.dp else 1.dp,
-                        color = if (selectedPlan == "mensal") OrangePrimary else AppBorder
+                        width = if (selectedBilling == "mensal") 2.dp else 1.dp,
+                        color = if (selectedBilling == "mensal") activeHighlightColor else AppBorder
                     )
                 ) {
                     Column(
@@ -309,14 +399,15 @@ fun PixSubscriptionSheet(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "MENSAL",
-                            fontSize = 11.sp,
+                            text = if (selectedTier == "business") "BUSINESS MENSAL" else "MENSAL",
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (selectedPlan == "mensal") OrangePrimary else TextSoft
+                            color = if (selectedBilling == "mensal") activeHighlightColor else TextSoft,
+                            textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = String.format(Locale("pt", "BR"), "R$ %.2f", pixConfig.monthlyPrice),
+                            text = String.format(Locale("pt", "BR"), "R$ %.2f", displayedMonthly),
                             fontSize = 17.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = TextPrimary
@@ -333,15 +424,15 @@ fun PixSubscriptionSheet(
                 Card(
                     modifier = Modifier
                         .weight(1f)
-                        .clickable { selectedPlan = "anual" }
+                        .clickable { selectedBilling = "anual" }
                         .testTag("plan_yearly_card"),
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (selectedPlan == "anual") Color.White else Color(0xFFF1F1F5)
+                        containerColor = if (selectedBilling == "anual") Color.White else Color(0xFFF1F1F5)
                     ),
                     border = BorderStroke(
-                        width = if (selectedPlan == "anual") 2.dp else 1.dp,
-                        color = if (selectedPlan == "anual") OrangePrimary else AppBorder
+                        width = if (selectedBilling == "anual") 2.dp else 1.dp,
+                        color = if (selectedBilling == "anual") activeHighlightColor else AppBorder
                     )
                 ) {
                     Column(
@@ -363,7 +454,7 @@ fun PixSubscriptionSheet(
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = String.format(Locale("pt", "BR"), "R$ %.2f", pixConfig.yearlyPrice),
+                            text = String.format(Locale("pt", "BR"), "R$ %.2f", displayedYearly),
                             fontSize = 17.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = TextPrimary

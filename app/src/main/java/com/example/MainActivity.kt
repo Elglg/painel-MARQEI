@@ -16,9 +16,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -28,13 +33,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
+import com.example.notifications.NotificationHelper
 import com.example.ui.AppTab
 import com.example.ui.MainViewModel
 import com.example.ui.components.BottomNavBar
@@ -45,13 +54,17 @@ import com.example.ui.dialogs.AppointmentDetailSheet
 import com.example.ui.dialogs.AppointmentDialog
 import com.example.ui.dialogs.BackupDialog
 import com.example.ui.dialogs.BlockDialog
+import com.example.ui.dialogs.BookingLinkSheet
 import com.example.ui.dialogs.ClientDetailSheet
 import com.example.ui.dialogs.ClientDialog
 import com.example.ui.dialogs.EditBusinessNameDialog
+import com.example.ui.dialogs.EquipeSheet
 import com.example.ui.dialogs.InventorySheet
 import com.example.ui.dialogs.NotificationSettingsDialog
+import com.example.ui.dialogs.OnlineBookingRequestsSheet
 import com.example.ui.dialogs.PixSubscriptionSheet
 import com.example.ui.dialogs.ProductDialog
+import com.example.ui.dialogs.ProfessionalDialog
 import com.example.ui.dialogs.ServiceDialog
 import com.example.ui.dialogs.ServicesManagerSheet
 import com.example.ui.dialogs.ServiceStatsSheet
@@ -157,6 +170,15 @@ class MainActivity : ComponentActivity() {
                 return
             }
 
+            if (intentToProcess.getBooleanExtra(NotificationHelper.EXTRA_OPEN_ONLINE_BOOKING_REQUESTS, false)) {
+                if (viewModel.hasBusinessAccess.value) {
+                    viewModel.showOnlineBookingRequestsSheet.value = true
+                } else {
+                    viewModel.triggerBusinessUpgrade("Solicitações Online")
+                }
+                return
+            }
+
             val targetApptId = intentToProcess.getStringExtra("target_appointment_id")
             if (!targetApptId.isNullOrBlank()) {
                 lifecycleScope.launch {
@@ -251,11 +273,23 @@ fun MainAppContent(viewModel: MainViewModel) {
     val showEditBusinessNameDialog by viewModel.showEditBusinessNameDialog.collectAsStateWithLifecycle()
     val showBackupDialog by viewModel.showBackupDialog.collectAsStateWithLifecycle()
     val showServiceStatsSheet by viewModel.showServiceStatsSheet.collectAsStateWithLifecycle()
+    val showBookingLinkSheet by viewModel.showBookingLinkSheet.collectAsStateWithLifecycle()
+    val showOnlineBookingRequestsSheet by viewModel.showOnlineBookingRequestsSheet.collectAsStateWithLifecycle()
+    val onlineBookingRequests by viewModel.onlineBookingRequests.collectAsStateWithLifecycle()
+    val pendingBookingRequests by viewModel.pendingBookingRequests.collectAsStateWithLifecycle()
 
     val currentSubscription by viewModel.currentSubscription.collectAsStateWithLifecycle()
     val pixConfig by viewModel.pixConfig.collectAsStateWithLifecycle()
     val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+    val hasBusinessAccess by viewModel.hasBusinessAccess.collectAsStateWithLifecycle()
     val showPixSheet by viewModel.showPixSheet.collectAsStateWithLifecycle()
+    val pixInitialPlan by viewModel.pixInitialPlan.collectAsStateWithLifecycle()
+    val showBusinessUpgradeReason by viewModel.showBusinessUpgradeReason.collectAsStateWithLifecycle()
+    val professionals by viewModel.professionals.collectAsStateWithLifecycle()
+    val showTeamSheet by viewModel.showTeamSheet.collectAsStateWithLifecycle()
+    val showProfessionalDialog by viewModel.showProfessionalDialog.collectAsStateWithLifecycle()
+    val editingProfessional by viewModel.editingProfessional.collectAsStateWithLifecycle()
+    val selectedAgendaProfessionalId by viewModel.selectedAgendaProfessionalId.collectAsStateWithLifecycle()
     val isReportingPayment by viewModel.isReportingPayment.collectAsStateWithLifecycle()
     val legacyOwnerlessSummary by viewModel.legacyOwnerlessSummary.collectAsStateWithLifecycle()
     val demoRecordsInspection by viewModel.demoRecordsInspection.collectAsStateWithLifecycle()
@@ -353,6 +387,14 @@ fun MainAppContent(viewModel: MainViewModel) {
                             },
                             onManageServices = {
                                 viewModel.showServicesListSheet.value = true
+                            },
+                            pendingOnlineRequestsCount = if (hasBusinessAccess) pendingBookingRequests.size else 0,
+                            onOpenOnlineBookingRequests = {
+                                if (hasBusinessAccess) {
+                                    viewModel.showOnlineBookingRequestsSheet.value = true
+                                } else {
+                                    viewModel.triggerBusinessUpgrade("Solicitações Online")
+                                }
                             }
                         )
                     }
@@ -375,6 +417,20 @@ fun MainAppContent(viewModel: MainViewModel) {
                                 viewModel.editingAppointment.value = null
                                 viewModel.selectedAppointmentTime.value = clickedTime
                                 viewModel.showAppointmentDialog.value = true
+                            },
+                            pendingOnlineRequestsCount = if (hasBusinessAccess) pendingBookingRequests.size else 0,
+                            onOpenOnlineBookingRequests = {
+                                if (hasBusinessAccess) {
+                                    viewModel.showOnlineBookingRequestsSheet.value = true
+                                } else {
+                                    viewModel.triggerBusinessUpgrade("Solicitações Online")
+                                }
+                            },
+                            isBusinessPlan = hasBusinessAccess,
+                            professionals = professionals,
+                            selectedProfessionalId = selectedAgendaProfessionalId,
+                            onSelectProfessional = { profId ->
+                                viewModel.setAgendaProfessionalFilter(profId)
                             }
                         )
                     }
@@ -392,7 +448,10 @@ fun MainAppContent(viewModel: MainViewModel) {
                             onNewTransactionClick = {
                                 viewModel.editingTransaction.value = null
                                 viewModel.showTransactionDialog.value = true
-                            }
+                            },
+                            isBusinessPlan = hasBusinessAccess,
+                            appointments = appointments,
+                            professionals = professionals
                         )
                     }
 
@@ -460,9 +519,25 @@ fun MainAppContent(viewModel: MainViewModel) {
                 viewModel.showNotificationSettingsDialog.value = true
             },
             onOpenPix = {
+                viewModel.pixInitialPlan.value = "mensal"
                 viewModel.showPixSheet.value = true
             },
-            onOpenAdmin = if (isAdmin) { { viewModel.showAdminPanel.value = true } } else null
+            onOpenAdmin = if (isAdmin) { { viewModel.showAdminPanel.value = true } } else null,
+            onlineBookingEnabled = settings.onlineBookingEnabled,
+            pendingOnlineRequestsCount = pendingBookingRequests.size,
+            onOpenBookingLink = {
+                viewModel.showBookingLinkSheet.value = true
+            },
+            onOpenOnlineBookingRequests = {
+                viewModel.showOnlineBookingRequestsSheet.value = true
+            },
+            hasBusinessAccess = hasBusinessAccess,
+            onOpenTeam = {
+                viewModel.showTeamSheet.value = true
+            },
+            onRequireBusinessUpgrade = { featureName ->
+                viewModel.triggerBusinessUpgrade(featureName)
+            }
         )
     }
 
@@ -505,7 +580,31 @@ fun MainAppContent(viewModel: MainViewModel) {
                 viewModel.checkConflict(d, t, dur, ignId)
             },
             lookupClients = clients,
-            appointments = appointments
+            appointments = appointments,
+            isBusinessPlan = hasBusinessAccess,
+            professionals = professionals,
+            onCheckConflictWithProfessional = { d, t, dur, ignId, profId ->
+                viewModel.checkConflict(d, t, dur, ignId, profId)
+            },
+            onSaveWithBusinessDetails = { id, clientId, service, servicesJson, date, time, duration, value, notes, repeat, repeatFreq, repeatCount, profId, profName, commPct ->
+                viewModel.saveAppointment(
+                    id = id,
+                    clientId = clientId,
+                    service = service,
+                    date = date,
+                    time = time,
+                    duration = duration,
+                    value = value,
+                    notes = notes,
+                    repeat = repeat,
+                    repeatFreqDays = repeatFreq,
+                    repeatCount = repeatCount,
+                    servicesJson = servicesJson,
+                    professionalId = profId,
+                    professionalNameSnapshot = profName,
+                    commissionPercent = commPct
+                )
+            }
         )
     }
 
@@ -534,7 +633,9 @@ fun MainAppContent(viewModel: MainViewModel) {
                 viewModel.selectedAppointmentDetail.value = null
                 viewModel.selectedClientDetail.value = cl
             },
-            onReopenAppointment = { id -> viewModel.reopenAppointment(id) }
+            onReopenAppointment = { id -> viewModel.reopenAppointment(id) },
+            professionals = professionals,
+            isBusinessPlan = hasBusinessAccess
         )
     }
 
@@ -730,7 +831,8 @@ fun MainAppContent(viewModel: MainViewModel) {
             userEmail = currentUser?.email,
             isReportingPayment = isReportingPayment,
             onReportPayment = { viewModel.reportPixPayment() },
-            onDismiss = { viewModel.showPixSheet.value = false }
+            onDismiss = { viewModel.showPixSheet.value = false },
+            initialPlan = pixInitialPlan
         )
     }
 
@@ -738,6 +840,124 @@ fun MainAppContent(viewModel: MainViewModel) {
         ServiceStatsSheet(
             appointments = appointments,
             onDismiss = { viewModel.showServiceStatsSheet.value = false }
+        )
+    }
+
+    if (showBookingLinkSheet && hasBusinessAccess) {
+        BookingLinkSheet(
+            settings = settings,
+            userUid = currentUser?.uid.orEmpty(),
+            servicesCount = services.size,
+            pendingRequestsCount = pendingBookingRequests.size,
+            onDismiss = { viewModel.showBookingLinkSheet.value = false },
+            onOpenRequests = { viewModel.showOnlineBookingRequestsSheet.value = true },
+            onSaveConfig = { enabled, slug, days, startH, endH, step, advance, maxDays, baseUrl, close ->
+                viewModel.saveOnlineBookingConfig(
+                    enabled = enabled,
+                    slug = slug,
+                    workingDays = days,
+                    startHour = startH,
+                    endHour = endH,
+                    slotStepMinutes = step,
+                    minAdvanceHours = advance,
+                    maxDaysAhead = maxDays,
+                    baseUrl = baseUrl,
+                    closeSheetOnSuccess = close
+                )
+            },
+            onRotateSlug = { viewModel.rotateBookingSlug() }
+        )
+    }
+
+    if (showOnlineBookingRequestsSheet && hasBusinessAccess) {
+        OnlineBookingRequestsSheet(
+            requests = onlineBookingRequests,
+            businessName = settings.businessName,
+            onlineBookingEnabled = settings.onlineBookingEnabled,
+            onDismiss = { viewModel.showOnlineBookingRequestsSheet.value = false },
+            onOpenLinkSettings = { viewModel.showBookingLinkSheet.value = true },
+            onCheckConflict = { date, time, dur, profId ->
+                viewModel.checkConflict(date, time, dur, null, profId)
+            },
+            onApproveRequest = { reqId -> viewModel.approveBookingRequest(reqId) },
+            onRejectRequest = { reqId, reason -> viewModel.rejectBookingRequest(reqId, reason) }
+        )
+    }
+
+    if (showTeamSheet && hasBusinessAccess) {
+        EquipeSheet(
+            professionals = professionals,
+            onDismiss = { viewModel.showTeamSheet.value = false },
+            onAddNewProfessional = {
+                viewModel.editingProfessional.value = null
+                viewModel.showProfessionalDialog.value = true
+            },
+            onEditProfessional = { prof ->
+                viewModel.editingProfessional.value = prof
+                viewModel.showProfessionalDialog.value = true
+            }
+        )
+    }
+
+    if (showProfessionalDialog && hasBusinessAccess) {
+        ProfessionalDialog(
+            professional = editingProfessional,
+            onDismiss = {
+                viewModel.showProfessionalDialog.value = false
+                viewModel.editingProfessional.value = null
+            },
+            onSave = { id, name, specialty, phone, colorHex, commissionPercent, active, availableOnline ->
+                viewModel.saveProfessional(
+                    id = id,
+                    name = name,
+                    specialty = specialty,
+                    phone = phone,
+                    colorHex = colorHex,
+                    commissionPercent = commissionPercent,
+                    active = active,
+                    availableOnline = availableOnline
+                )
+            },
+            onDelete = { id -> viewModel.deleteProfessional(id) }
+        )
+    }
+
+    showBusinessUpgradeReason?.let { featureName ->
+        AlertDialog(
+            onDismissRequest = { viewModel.showBusinessUpgradeReason.value = null },
+            containerColor = Color.White,
+            modifier = Modifier.testTag("business_upgrade_dialog"),
+            title = {
+                Text(
+                    text = "Recurso do Plano Business",
+                    fontWeight = FontWeight.Bold,
+                    color = com.example.ui.theme.TextPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "$featureName faz parte do Plano Business, que inclui Agendamento por Link público, Equipe com múltiplos profissionais e controle de Comissões.\n\nContas no plano Individual mantêm todas as funções atuais normalmente.",
+                    fontSize = 13.5.sp,
+                    color = com.example.ui.theme.TextSoft
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.openBusinessPixSheet() },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4ED8)),
+                    modifier = Modifier.testTag("upgrade_to_business_button")
+                ) {
+                    Text("Conhecer Plano Business", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { viewModel.showBusinessUpgradeReason.value = null },
+                    modifier = Modifier.testTag("dismiss_business_upgrade_button")
+                ) {
+                    Text("Agora não", color = com.example.ui.theme.TextSoft)
+                }
+            }
         )
     }
 }

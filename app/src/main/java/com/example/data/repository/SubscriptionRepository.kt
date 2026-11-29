@@ -78,6 +78,8 @@ class SubscriptionRepository(private val context: Context) {
                         val city = snapshot.getString("beneficiaryCity") ?: "SAO PAULO"
                         val monthly = snapshot.getDouble("monthlyPrice") ?: 29.90
                         val yearly = snapshot.getDouble("yearlyPrice") ?: 197.00
+                        val businessMonthly = snapshot.getDouble("businessMonthlyPrice") ?: 49.90
+                        val businessYearly = snapshot.getDouble("businessYearlyPrice") ?: 397.00
                         val whatsapp = snapshot.getString("supportWhatsApp") ?: "5511999999999"
                         val trialDays = (snapshot.getLong("trialDays") ?: 7L).toInt()
                         val instructions = snapshot.getString("instructions")
@@ -91,6 +93,8 @@ class SubscriptionRepository(private val context: Context) {
                             beneficiaryCity = city,
                             monthlyPrice = monthly,
                             yearlyPrice = yearly,
+                            businessMonthlyPrice = businessMonthly,
+                            businessYearlyPrice = businessYearly,
                             supportWhatsApp = whatsapp,
                             trialDays = trialDays,
                             instructions = instructions,
@@ -107,6 +111,8 @@ class SubscriptionRepository(private val context: Context) {
                                     "beneficiaryCity" to "SAO PAULO",
                                     "monthlyPrice" to 29.90,
                                     "yearlyPrice" to 197.00,
+                                    "businessMonthlyPrice" to 49.90,
+                                    "businessYearlyPrice" to 397.00,
                                     "supportWhatsApp" to "5511999999999",
                                     "trialDays" to 7,
                                     "instructions" to "Após fazer a transferência Pix pelo app do seu banco, envie o comprovante no WhatsApp para ativação rápida do seu acesso.",
@@ -357,6 +363,8 @@ class SubscriptionRepository(private val context: Context) {
                 "beneficiaryCity" to config.beneficiaryCity,
                 "monthlyPrice" to config.monthlyPrice,
                 "yearlyPrice" to config.yearlyPrice,
+                "businessMonthlyPrice" to config.businessMonthlyPrice,
+                "businessYearlyPrice" to config.businessYearlyPrice,
                 "supportWhatsApp" to config.supportWhatsApp,
                 "trialDays" to config.trialDays,
                 "instructions" to config.instructions,

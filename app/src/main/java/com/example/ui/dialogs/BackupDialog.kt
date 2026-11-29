@@ -361,7 +361,7 @@ fun BackupDialog(
 
                     Text(
                         text = if (subscription?.isActive() == true) {
-                            "Sua licença está ativa até ${subscription.formattedExpiration()}."
+                            "${subscription.formattedPlanName()} ativo até ${subscription.formattedExpiration()}."
                         } else if (subscription?.isTrialActive() == true) {
                             "Você está no período de demonstração gratuita de 7 dias (termina em ${subscription.formattedExpiration()})."
                         } else {

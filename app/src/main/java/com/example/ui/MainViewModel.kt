@@ -8,12 +8,15 @@ import com.example.data.model.Appointment
 import com.example.data.model.AppSettings
 import com.example.data.model.BlockedTime
 import com.example.data.model.Client
+import com.example.data.model.OnlineBookingRequest
 import com.example.data.model.PixConfig
 import com.example.data.model.Product
+import com.example.data.model.Professional
 import com.example.data.model.ServiceItem
 import com.example.data.model.Transaction
 import com.example.data.model.UserSubscription
 import com.example.notifications.NotificationHelper
+import com.example.util.BookingLinkUtils
 import com.example.util.DateUtils
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -24,6 +27,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -76,7 +80,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         user?.email?.lowercase() == "becca2julia@gmail.com"
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
+    val hasBusinessAccess: StateFlow<Boolean> = combine(currentSubscription, isAdmin) { sub, admin ->
+        sub?.hasBusinessAccess(admin) ?: admin
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     val showPixSheet = MutableStateFlow(false)
+    val pixInitialPlan = MutableStateFlow("mensal")
+    val showBusinessUpgradeReason = MutableStateFlow<String?>(null)
     val showAdminPanel = MutableStateFlow(false)
     val isReportingPayment = MutableStateFlow(false)
 
@@ -127,6 +137,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         NotificationHelper.syncRemindersForUser(getApplication(), app.database.appDao(), activeUid)
                     }
+                }
+            }
+        }
+        safeLaunch(fallbackMessage = null) {
+            combine(_currentUser, currentSubscription, isAdmin) { user, sub, admin ->
+                Triple(user, sub, admin)
+            }.collect { (user, sub, admin) ->
+                if (user != null && (admin || sub != null)) {
+                    syncManager.setBusinessPlanAccess(
+                        user.uid,
+                        sub?.hasBusinessAccess(admin) ?: admin
+                    )
                 }
             }
         }
@@ -228,8 +250,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         showBackupDialog.value = false
         showServiceStatsSheet.value = false
         showPixSheet.value = false
+        pixInitialPlan.value = "mensal"
+        showBusinessUpgradeReason.value = null
         showAdminPanel.value = false
         isReportingPayment.value = false
+        showBookingLinkSheet.value = false
+        showOnlineBookingRequestsSheet.value = false
+        showTeamSheet.value = false
+        editingProfessional.value = null
+        showProfessionalDialog.value = false
+        _selectedAgendaProfessionalId.value = null
     }
 
     fun signOut() {
@@ -443,6 +473,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             AppSettings()
         )
 
+    val onlineBookingRequests: StateFlow<List<OnlineBookingRequest>> = repository.onlineBookingRequests
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            emptyList()
+        )
+
+    val pendingBookingRequests: StateFlow<List<OnlineBookingRequest>> = repository.pendingBookingRequests
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            emptyList()
+        )
+
+    val professionals: StateFlow<List<Professional>> = repository.professionals
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            emptyList()
+        )
+
     // UI State
     private val _currentTab = MutableStateFlow(AppTab.HOME)
     val currentTab: StateFlow<AppTab> = _currentTab.asStateFlow()
@@ -497,6 +548,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val showEditBusinessNameDialog = MutableStateFlow(false)
     val showBackupDialog = MutableStateFlow(false)
     val showServiceStatsSheet = MutableStateFlow(false)
+    val showBookingLinkSheet = MutableStateFlow(false)
+    val showOnlineBookingRequestsSheet = MutableStateFlow(false)
+    val showTeamSheet = MutableStateFlow(false)
+    val editingProfessional = MutableStateFlow<Professional?>(null)
+    val showProfessionalDialog = MutableStateFlow(false)
+
+    private val _selectedAgendaProfessionalId = MutableStateFlow<String?>(null)
+    val selectedAgendaProfessionalId: StateFlow<String?> = _selectedAgendaProfessionalId.asStateFlow()
+
+    fun setAgendaProfessionalFilter(profId: String?) {
+        _selectedAgendaProfessionalId.value = profId?.takeIf { it.isNotBlank() }
+    }
+
+    fun triggerBusinessUpgrade(featureName: String) {
+        showBusinessUpgradeReason.value = featureName
+    }
+
+    fun openBusinessPixSheet() {
+        showBusinessUpgradeReason.value = null
+        pixInitialPlan.value = "business_mensal"
+        showPixSheet.value = true
+    }
 
     // Toast/Snackbar notifications
     private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -671,11 +744,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return startA < endB && startB < endA
     }
 
-    fun checkConflict(date: String, time: String, duration: Int, ignoreId: String? = null): String? {
+    fun checkConflict(
+        date: String,
+        time: String,
+        duration: Int,
+        ignoreId: String? = null,
+        professionalId: String? = null
+    ): String? {
         val start = parseMinutes(time)
         val end = start + duration
+        val targetProfId = professionalId?.trim()?.takeIf { it.isNotEmpty() }
 
-        // Check blocked times
+        // Check blocked times (studio-wide)
         val blockedList = blockedTimes.value.filter { it.date == date }
         for (b in blockedList) {
             val bStart = parseMinutes(b.start)
@@ -690,13 +770,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.date == date && it.status != "cancelado" && it.id != ignoreId
         }
         for (a in dayAppts) {
+            val existingProfId = a.professionalId?.trim()?.takeIf { it.isNotEmpty() }
+            val sameLane = targetProfId == null || existingProfId == null || existingProfId == targetProfId
+            if (!sameLane) continue
+
             val aStart = parseMinutes(a.time)
             val aEnd = aStart + a.duration
             if (rangesOverlap(start, end, aStart, aEnd)) {
                 val client = clients.value.find { it.id == a.clientId }?.name
                     ?: a.clientNameSnapshot.ifBlank { "Outro cliente" }
+                val profSuffix = a.professionalNameSnapshot.takeIf { it.isNotBlank() }?.let { " com $it" }.orEmpty()
                 val endStr = String.format(Locale.US, "%02d:%02d", (aEnd / 60) % 24, aEnd % 60)
-                return "Já existe agendamento de $client às ${a.time} (${a.time} às $endStr)"
+                return "Já existe agendamento de $client$profSuffix às ${a.time} (${a.time} às $endStr)"
             }
         }
         return null
@@ -715,7 +800,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repeat: Boolean = false,
         repeatFreqDays: Int = 7,
         repeatCount: Int = 5,
-        servicesJson: String = ""
+        servicesJson: String = "",
+        professionalId: String? = null,
+        professionalNameSnapshot: String = "",
+        commissionPercent: Double? = null
     ): Boolean {
         if (clientId.isBlank()) {
             showToast("Selecione um cliente")
@@ -742,7 +830,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return false
         }
 
-        val conflict = checkConflict(date, time, duration, id)
+        val effectiveProfessionalId = professionalId?.trim()?.takeIf { it.isNotEmpty() }
+        val resolvedProfessionalName = if (effectiveProfessionalId != null) {
+            professionalNameSnapshot.trim().ifBlank {
+                professionals.value.find { it.id == effectiveProfessionalId }?.name.orEmpty()
+            }
+        } else ""
+        val sanitizedCommissionPercent = if (effectiveProfessionalId != null || commissionPercent != null) {
+            commissionPercent?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0)
+        } else null
+
+        val conflict = checkConflict(date, time, duration, id, effectiveProfessionalId)
         if (conflict != null) {
             showToast(conflict)
             return false
@@ -772,7 +870,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 paidAt = existing?.paidAt,
                 recurringFrom = existing?.recurringFrom,
                 createdAt = existing?.createdAt ?: System.currentTimeMillis(),
-                servicesJson = resolvedServicesJson
+                servicesJson = resolvedServicesJson,
+                professionalId = effectiveProfessionalId,
+                professionalNameSnapshot = resolvedProfessionalName,
+                commissionPercent = sanitizedCommissionPercent
             )
 
             repository.insertAppointment(appt)
@@ -803,7 +904,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 for (i in 1..safeRepeatCount) {
                     currentDate = currentDate.plusDays(safeFreqDays.toLong())
                     val dStr = currentDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
-                    if (checkConflict(dStr, time, safeDuration) == null) {
+                    if (checkConflict(dStr, time, safeDuration, null, effectiveProfessionalId) == null) {
                         val recAppt = Appointment(
                             clientId = clientId,
                             service = service.trim(),
@@ -816,7 +917,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             paymentStatus = "pendente",
                             notes = notes.trim(),
                             recurringFrom = appt.id,
-                            servicesJson = resolvedServicesJson
+                            servicesJson = resolvedServicesJson,
+                            professionalId = effectiveProfessionalId,
+                            professionalNameSnapshot = resolvedProfessionalName,
+                            commissionPercent = sanitizedCommissionPercent
                         )
                         recurringList.add(recAppt)
 
@@ -1184,6 +1288,185 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.updateSettings(updated)
             showEditBusinessNameDialog.value = false
             showToast("Perfil do negócio atualizado!")
+        }
+    }
+
+    // Online Booking by Link (Plano Business only)
+    fun saveOnlineBookingConfig(
+        enabled: Boolean,
+        slug: String,
+        workingDays: List<Int>,
+        startHour: String,
+        endHour: String,
+        slotStepMinutes: Int,
+        minAdvanceHours: Int,
+        maxDaysAhead: Int,
+        baseUrl: String,
+        closeSheetOnSuccess: Boolean = false
+    ) {
+        if (!hasBusinessAccess.value) {
+            triggerBusinessUpgrade("Agendamento por Link")
+            return
+        }
+        safeLaunch {
+            val result = repository.saveOnlineBookingConfig(
+                enabled = enabled,
+                requestedSlug = slug,
+                workingDays = workingDays,
+                startHour = startHour,
+                endHour = endHour,
+                slotStepMinutes = slotStepMinutes,
+                minAdvanceHours = minAdvanceHours,
+                maxDaysAhead = maxDaysAhead,
+                baseUrl = baseUrl
+            )
+            result.onSuccess { saved ->
+                if (closeSheetOnSuccess) {
+                    showBookingLinkSheet.value = false
+                }
+                showToast(
+                    if (saved.onlineBookingEnabled) {
+                        "Link de agendamento ativado e sincronizado!"
+                    } else {
+                        "Configurações salvas. Link desativado."
+                    }
+                )
+            }.onFailure { err ->
+                showToast(err.message ?: "Não foi possível salvar o link de agendamento.")
+            }
+        }
+    }
+
+    fun rotateBookingSlug(customSlug: String? = null) {
+        if (!hasBusinessAccess.value) {
+            triggerBusinessUpgrade("Agendamento por Link")
+            return
+        }
+        safeLaunch {
+            val result = repository.rotateBookingSlug(customSlug)
+            result.onSuccess {
+                showToast("Novo link exclusivo gerado!")
+            }.onFailure { err ->
+                showToast(err.message ?: "Não foi possível gerar novo link.")
+            }
+        }
+    }
+
+    fun approveBookingRequest(
+        requestId: String,
+        onApproved: ((OnlineBookingRequest) -> Unit)? = null
+    ) {
+        if (!hasBusinessAccess.value) {
+            triggerBusinessUpgrade("Solicitações Online")
+            return
+        }
+        safeLaunch {
+            val result = repository.approveBookingRequest(requestId)
+            if (result.success) {
+                val createdAppt = result.appointment
+                val activeUid = _currentUser.value?.uid
+                if (createdAppt != null && !activeUid.isNullOrBlank()) {
+                    val currentSettings = repository.getSettingsSync()
+                    if (currentSettings.notificationsEnabled && currentSettings.notifyUpcomingReminder) {
+                        val client = clients.value.find { it.id == createdAppt.clientId }
+                        NotificationHelper.scheduleAppointmentReminder(
+                            context = getApplication(),
+                            appointment = createdAppt,
+                            clientName = client?.name?.takeIf { it.isNotBlank() } ?: createdAppt.clientNameSnapshot,
+                            clientPhone = client?.phone ?: "",
+                            minutesBefore = currentSettings.reminderMinutesBefore,
+                            userId = activeUid
+                        )
+                    }
+                }
+                result.updatedRequest?.let { onApproved?.invoke(it) }
+                showToast(result.message)
+            } else {
+                showToast(result.message)
+            }
+        }
+    }
+
+    fun rejectBookingRequest(
+        requestId: String,
+        reason: String? = null,
+        onRejected: ((OnlineBookingRequest) -> Unit)? = null
+    ) {
+        if (!hasBusinessAccess.value) {
+            triggerBusinessUpgrade("Solicitações Online")
+            return
+        }
+        safeLaunch {
+            val reqBefore = onlineBookingRequests.value.find { it.id == requestId }
+            val ok = repository.rejectBookingRequest(requestId, reason)
+            if (ok) {
+                val updated = onlineBookingRequests.value.find { it.id == requestId }
+                    ?: reqBefore?.copy(status = OnlineBookingRequest.STATUS_REJECTED, rejectionReason = reason)
+                if (updated != null) {
+                    onRejected?.invoke(updated)
+                }
+                showToast("Solicitação recusada.")
+            } else {
+                showToast("Não foi possível recusar esta solicitação.")
+            }
+        }
+    }
+
+    // Team / Professionals (Plano Business only)
+    fun saveProfessional(
+        id: String?,
+        name: String,
+        specialty: String,
+        phone: String,
+        colorHex: String,
+        commissionPercent: Double,
+        active: Boolean,
+        availableOnline: Boolean
+    ) {
+        if (!hasBusinessAccess.value) {
+            triggerBusinessUpgrade("Equipe e Comissões")
+            return
+        }
+        if (name.isBlank()) {
+            showToast("Informe o nome do profissional")
+            return
+        }
+        val safeCommission = if (commissionPercent.isFinite()) commissionPercent.coerceIn(0.0, 100.0) else 0.0
+        safeLaunch {
+            val existing = if (id != null) professionals.value.find { it.id == id } else null
+            val now = System.currentTimeMillis()
+            val prof = Professional(
+                id = id ?: UUID.randomUUID().toString(),
+                name = name.trim(),
+                specialty = specialty.trim(),
+                phone = phone.trim(),
+                colorHex = colorHex.ifBlank { "#FF6B00" },
+                commissionPercent = safeCommission,
+                active = active,
+                availableOnline = availableOnline,
+                createdAt = existing?.createdAt ?: now,
+                updatedAt = now
+            )
+            repository.saveProfessional(prof)
+            showProfessionalDialog.value = false
+            editingProfessional.value = null
+            showToast("Profissional salvo na equipe!")
+        }
+    }
+
+    fun deleteProfessional(id: String) {
+        if (!hasBusinessAccess.value) {
+            triggerBusinessUpgrade("Equipe e Comissões")
+            return
+        }
+        safeLaunch {
+            repository.deleteProfessional(id)
+            if (_selectedAgendaProfessionalId.value == id) {
+                _selectedAgendaProfessionalId.value = null
+            }
+            showProfessionalDialog.value = false
+            editingProfessional.value = null
+            showToast("Profissional removido (histórico preservado)")
         }
     }
 

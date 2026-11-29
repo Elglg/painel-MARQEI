@@ -12,5 +12,7 @@ data class FullBackupData(
     val appointments: List<Appointment> = emptyList(),
     val blockedTimes: List<BlockedTime> = emptyList(),
     val products: List<Product> = emptyList(),
-    val transactions: List<Transaction> = emptyList()
+    val transactions: List<Transaction> = emptyList(),
+    val onlineBookingRequests: List<OnlineBookingRequest> = emptyList(),
+    val professionals: List<Professional> = emptyList()
 )

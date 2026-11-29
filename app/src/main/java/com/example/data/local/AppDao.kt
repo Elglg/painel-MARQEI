@@ -9,7 +9,9 @@ import com.example.data.model.Appointment
 import com.example.data.model.AppSettings
 import com.example.data.model.BlockedTime
 import com.example.data.model.Client
+import com.example.data.model.OnlineBookingRequest
 import com.example.data.model.Product
+import com.example.data.model.Professional
 import com.example.data.model.ServiceItem
 import com.example.data.model.SyncTombstone
 import com.example.data.model.Transaction
@@ -192,6 +194,53 @@ interface AppDao {
     @Query("DELETE FROM app_settings WHERE ownerUid = :ownerUid")
     suspend fun deleteAllSettings(ownerUid: String)
 
+    // OnlineBookingRequests
+    @Query("SELECT * FROM online_booking_requests WHERE ownerUid = :ownerUid ORDER BY createdAt DESC")
+    fun getAllOnlineBookingRequests(ownerUid: String): Flow<List<OnlineBookingRequest>>
+
+    @Query("SELECT * FROM online_booking_requests WHERE ownerUid = :ownerUid ORDER BY createdAt DESC")
+    suspend fun getAllOnlineBookingRequestsSync(ownerUid: String): List<OnlineBookingRequest>
+
+    @Query("SELECT * FROM online_booking_requests WHERE id = :id AND ownerUid = :ownerUid LIMIT 1")
+    suspend fun getOnlineBookingRequestById(id: String, ownerUid: String): OnlineBookingRequest?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOnlineBookingRequest(request: OnlineBookingRequest)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOnlineBookingRequests(requests: List<OnlineBookingRequest>)
+
+    @Query("DELETE FROM online_booking_requests WHERE id = :id AND ownerUid = :ownerUid")
+    suspend fun deleteOnlineBookingRequestById(id: String, ownerUid: String)
+
+    @Query("DELETE FROM online_booking_requests WHERE ownerUid = :ownerUid")
+    suspend fun deleteAllOnlineBookingRequests(ownerUid: String)
+
+    // Professionals
+    @Query("SELECT * FROM professionals WHERE ownerUid = :ownerUid ORDER BY active DESC, name COLLATE NOCASE ASC")
+    fun getAllProfessionals(ownerUid: String): Flow<List<Professional>>
+
+    @Query("SELECT * FROM professionals WHERE ownerUid = :ownerUid ORDER BY active DESC, name COLLATE NOCASE ASC")
+    suspend fun getAllProfessionalsSync(ownerUid: String): List<Professional>
+
+    @Query("SELECT * FROM professionals WHERE id = :id AND ownerUid = :ownerUid LIMIT 1")
+    suspend fun getProfessionalById(id: String, ownerUid: String): Professional?
+
+    @Query("SELECT * FROM appointments WHERE professionalId = :professionalId AND ownerUid = :ownerUid")
+    suspend fun getAppointmentsByProfessionalSync(professionalId: String, ownerUid: String): List<Appointment>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertProfessional(professional: Professional)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertProfessionals(professionals: List<Professional>)
+
+    @Query("DELETE FROM professionals WHERE id = :id AND ownerUid = :ownerUid")
+    suspend fun deleteProfessionalById(id: String, ownerUid: String)
+
+    @Query("DELETE FROM professionals WHERE ownerUid = :ownerUid")
+    suspend fun deleteAllProfessionals(ownerUid: String)
+
     // Tombstones
     @Query("SELECT * FROM sync_tombstones WHERE ownerUid = :ownerUid")
     suspend fun getAllTombstones(ownerUid: String): List<SyncTombstone>
@@ -227,6 +276,9 @@ interface AppDao {
     @Query("SELECT COUNT(*) FROM transactions WHERE ownerUid = ''")
     suspend fun countLegacyOwnerlessTransactions(): Int
 
+    @Query("SELECT COUNT(*) FROM professionals WHERE ownerUid = ''")
+    suspend fun countLegacyOwnerlessProfessionals(): Int
+
     @androidx.room.Transaction
     suspend fun claimLegacyOwnerlessDataToUser(targetUid: String) {
         if (targetUid.isBlank()) return
@@ -254,6 +306,10 @@ interface AppDao {
         val existingTransIds = getAllTransactionsSync(targetUid).map { it.id }.toSet()
         legacyTransactions.filter { it.id !in existingTransIds }.forEach { insertTransaction(it.copy(ownerUid = targetUid)) }
 
+        val legacyProfessionals = getAllProfessionalsSync("")
+        val existingProfIds = getAllProfessionalsSync(targetUid).map { it.id }.toSet()
+        insertProfessionals(legacyProfessionals.filter { it.id !in existingProfIds }.map { it.copy(ownerUid = targetUid) })
+
         val legacySettings = getSettingsSync("")
         val currentTargetSettings = getSettingsSync(targetUid)
         if (legacySettings != null && (currentTargetSettings == null || currentTargetSettings.updatedAt == 0L)) {
@@ -272,6 +328,8 @@ interface AppDao {
         deleteAllProducts("")
         deleteAllTransactions("")
         deleteAllSettings("")
+        deleteAllOnlineBookingRequests("")
+        deleteAllProfessionals("")
         deleteAllTombstones("")
     }
 }

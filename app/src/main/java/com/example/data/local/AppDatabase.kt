@@ -10,7 +10,9 @@ import com.example.data.model.Appointment
 import com.example.data.model.AppSettings
 import com.example.data.model.BlockedTime
 import com.example.data.model.Client
+import com.example.data.model.OnlineBookingRequest
 import com.example.data.model.Product
+import com.example.data.model.Professional
 import com.example.data.model.ServiceItem
 import com.example.data.model.SyncTombstone
 import com.example.data.model.Transaction
@@ -24,9 +26,11 @@ import com.example.data.model.Transaction
         AppSettings::class,
         SyncTombstone::class,
         Product::class,
-        Transaction::class
+        Transaction::class,
+        OnlineBookingRequest::class,
+        Professional::class
     ],
-    version = 6,
+    version = 8,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -277,7 +281,83 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `onlineBookingEnabled` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `bookingSlug` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `bookingWorkingDays` TEXT NOT NULL DEFAULT '1,2,3,4,5,6'")
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `bookingStartHour` TEXT NOT NULL DEFAULT '08:00'")
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `bookingEndHour` TEXT NOT NULL DEFAULT '19:00'")
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `bookingSlotStepMinutes` INTEGER NOT NULL DEFAULT 30")
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `bookingMinAdvanceHours` INTEGER NOT NULL DEFAULT 2")
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `bookingMaxDaysAhead` INTEGER NOT NULL DEFAULT 30")
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `bookingBaseUrl` TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `online_booking_requests` (
+                        `id` TEXT NOT NULL,
+                        `slug` TEXT NOT NULL,
+                        `ownerUid` TEXT NOT NULL DEFAULT '',
+                        `clientName` TEXT NOT NULL,
+                        `clientPhone` TEXT NOT NULL,
+                        `serviceId` TEXT NOT NULL,
+                        `serviceName` TEXT NOT NULL,
+                        `servicePrice` REAL NOT NULL,
+                        `durationMinutes` INTEGER NOT NULL,
+                        `date` TEXT NOT NULL,
+                        `time` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `appointmentId` TEXT,
+                        `clientId` TEXT,
+                        `rejectionReason` TEXT,
+                        `source` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`ownerUid`, `id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `professionals` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `specialty` TEXT NOT NULL,
+                        `phone` TEXT NOT NULL,
+                        `colorHex` TEXT NOT NULL,
+                        `commissionPercent` REAL NOT NULL,
+                        `active` INTEGER NOT NULL,
+                        `availableOnline` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `ownerUid` TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY(`ownerUid`, `id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("ALTER TABLE `appointments` ADD COLUMN `professionalId` TEXT")
+                db.execSQL("ALTER TABLE `appointments` ADD COLUMN `professionalNameSnapshot` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `appointments` ADD COLUMN `commissionPercent` REAL")
+                db.execSQL("ALTER TABLE `online_booking_requests` ADD COLUMN `professionalId` TEXT")
+                db.execSQL("ALTER TABLE `online_booking_requests` ADD COLUMN `professionalName` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        val ALL_MIGRATIONS = arrayOf(
+            MIGRATION_1_2,
+            MIGRATION_2_3,
+            MIGRATION_3_4,
+            MIGRATION_4_5,
+            MIGRATION_5_6,
+            MIGRATION_6_7,
+            MIGRATION_7_8
+        )
 
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {

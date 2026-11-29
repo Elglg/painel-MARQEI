@@ -1,0 +1,704 @@
+package com.example.ui.dialogs
+
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.model.AppSettings
+import com.example.ui.theme.AppBorder
+import com.example.ui.theme.GreenSoft
+import com.example.ui.theme.GreenSuccess
+import com.example.ui.theme.OrangeDeep
+import com.example.ui.theme.OrangePrimary
+import com.example.ui.theme.OrangeSoft
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSoft
+import com.example.util.BookingLinkUtils
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun BookingLinkSheet(
+    settings: AppSettings,
+    userUid: String,
+    servicesCount: Int,
+    pendingRequestsCount: Int,
+    onDismiss: () -> Unit,
+    onOpenRequests: () -> Unit,
+    onSaveConfig: (
+        enabled: Boolean,
+        slug: String,
+        workingDays: List<Int>,
+        startHour: String,
+        endHour: String,
+        slotStepMinutes: Int,
+        minAdvanceHours: Int,
+        maxDaysAhead: Int,
+        baseUrl: String,
+        closeOnSuccess: Boolean
+    ) -> Unit,
+    onRotateSlug: () -> Unit
+) {
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    val initialSlug = remember(settings.bookingSlug, settings.businessName, userUid) {
+        settings.bookingSlug.takeIf { BookingLinkUtils.isValidSlug(it) }
+            ?: BookingLinkUtils.generateDefaultSlug(settings.businessName, userUid)
+    }
+
+    var enabled by remember(settings.onlineBookingEnabled) { mutableStateOf(settings.onlineBookingEnabled) }
+    var slugText by remember(settings.bookingSlug) { mutableStateOf(initialSlug) }
+    var workingDays by remember(settings.bookingWorkingDays) {
+        mutableStateOf(BookingLinkUtils.parseWorkingDays(settings.bookingWorkingDays))
+    }
+    var startHour by remember(settings.bookingStartHour) { mutableStateOf(settings.bookingStartHour) }
+    var endHour by remember(settings.bookingEndHour) { mutableStateOf(settings.bookingEndHour) }
+    var slotStepMinutes by remember(settings.bookingSlotStepMinutes) { mutableIntStateOf(settings.bookingSlotStepMinutes) }
+    var minAdvanceHours by remember(settings.bookingMinAdvanceHours) { mutableIntStateOf(settings.bookingMinAdvanceHours) }
+    var maxDaysAhead by remember(settings.bookingMaxDaysAhead) { mutableIntStateOf(settings.bookingMaxDaysAhead) }
+    var baseUrl by remember(settings.bookingBaseUrl) { mutableStateOf(settings.bookingBaseUrl) }
+    var showAdvancedHost by remember { mutableStateOf(settings.bookingBaseUrl.isNotBlank()) }
+
+    val sanitizedPreviewSlug = remember(slugText) { BookingLinkUtils.sanitizeSlug(slugText) }
+    val slugValid = remember(sanitizedPreviewSlug) { BookingLinkUtils.isValidSlug(sanitizedPreviewSlug) }
+    val shareableUrl = remember(sanitizedPreviewSlug, baseUrl) {
+        BookingLinkUtils.buildBookingUrl(sanitizedPreviewSlug, baseUrl)
+    }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = OrangePrimary,
+        unfocusedBorderColor = AppBorder,
+        focusedLabelColor = OrangeDeep,
+        cursorColor = OrangePrimary,
+        focusedTextColor = TextPrimary,
+        unfocusedTextColor = TextPrimary
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color.White,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 28.dp)
+                .testTag("booking_link_sheet"),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(OrangeSoft),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Link,
+                            contentDescription = "Agendamento por link",
+                            tint = OrangeDeep
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "Agendamento por Link",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Opcional · você decide quando ativar",
+                            fontSize = 12.sp,
+                            color = TextSoft
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Fechar",
+                        tint = TextSoft
+                    )
+                }
+            }
+
+            // Shortcut for pending requests if any
+            if (pendingRequestsCount > 0) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onDismiss()
+                            onOpenRequests()
+                        }
+                        .testTag("booking_link_pending_banner"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = OrangeSoft),
+                    border = BorderStroke(1.dp, OrangePrimary)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "$pendingRequestsCount solicitação(ões) aguardando aprovação",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = OrangeDeep,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "Ver fila",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = OrangeDeep
+                        )
+                    }
+                }
+            }
+
+            // Master opt-in switch card
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (enabled) GreenSoft else Color(0xFFF6F6F8)
+                ),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (enabled) GreenSuccess.copy(alpha = 0.4f) else AppBorder
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            text = if (enabled) "Link público ativado" else "Link público desativado",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (enabled) GreenSuccess else TextPrimary
+                        )
+                        Text(
+                            text = if (enabled) {
+                                "Clientes podem enviar solicitações pelos horários livres."
+                            } else {
+                                "Nenhuma página pública responde enquanto estiver desativado."
+                            },
+                            fontSize = 12.sp,
+                            color = TextSoft
+                        )
+                    }
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = { newValue ->
+                            enabled = newValue
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = GreenSuccess,
+                            uncheckedThumbColor = Color.White,
+                            uncheckedTrackColor = Color(0xFFB5B5C0)
+                        ),
+                        modifier = Modifier.testTag("booking_link_toggle")
+                    )
+                }
+            }
+
+            // Security / privacy reassurance box
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFFF6F6F8))
+                    .border(1.dp, AppBorder, RoundedCornerShape(12.dp))
+                    .padding(12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Security,
+                    contentDescription = "Segurança",
+                    tint = GreenSuccess,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Proteção automática: seus clientes, telefones e valores financeiros nunca são publicados no link. Apenas serviços e intervalos ocupados ficam visíveis, e todo pedido passa pela sua aprovação.",
+                    fontSize = 11.5.sp,
+                    color = TextSoft,
+                    lineHeight = 16.sp
+                )
+            }
+
+            if (servicesCount == 0) {
+                Text(
+                    text = "Dica: cadastre pelo menos 1 serviço em \"Gerenciar serviços\" para que apareça no seu link.",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = OrangeDeep
+                )
+            }
+
+            // Slug editor & link sharing card
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Identificador do seu link",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = slugText,
+                        onValueChange = { slugText = BookingLinkUtils.sanitizeSlug(it) },
+                        label = { Text("Slug exclusivo") },
+                        singleLine = true,
+                        colors = fieldColors,
+                        isError = slugText.isNotBlank() && !slugValid,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("booking_slug_input")
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val next = BookingLinkUtils.generateRandomSlug(settings.businessName)
+                            slugText = next
+                            onRotateSlug()
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 52.dp)
+                            .testTag("booking_slug_rotate_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, OrangePrimary)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Gerar novo link",
+                            tint = OrangeDeep,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Novo", color = OrangeDeep, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                    }
+                }
+
+                if (slugText.isNotBlank() && !slugValid) {
+                    Text(
+                        text = "Use de 4 a 40 caracteres (letras minúsculas, números ou hífen).",
+                        fontSize = 11.5.sp,
+                        color = Color(0xFFC62828)
+                    )
+                }
+
+                if (shareableUrl.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(OrangeSoft.copy(alpha = 0.65f))
+                            .border(1.dp, OrangePrimary.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                            .padding(12.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = shareableUrl,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = OrangeDeep,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("booking_shareable_url_text")
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        clipboardManager.setText(AnnotatedString(shareableUrl))
+                                        Toast.makeText(context, "Link copiado!", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("booking_copy_link_button"),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    border = BorderStroke(1.dp, OrangePrimary)
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = "Copiar link", tint = OrangeDeep, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Copiar", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OrangeDeep)
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        val shareText = "Agende seu horário em ${settings.businessName} pelo link:\n$shareableUrl"
+                                        val intent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, shareText)
+                                        }
+                                        context.startActivity(Intent.createChooser(intent, "Enviar link de agendamento"))
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("booking_share_link_button"),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    border = BorderStroke(1.dp, OrangePrimary)
+                                ) {
+                                    Icon(Icons.Default.Share, contentDescription = "Enviar link", tint = OrangeDeep, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Enviar", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OrangeDeep)
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        try {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(shareableUrl)))
+                                        } catch (_: Throwable) {
+                                            Toast.makeText(context, "Nenhum navegador encontrado", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("booking_preview_link_button"),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp),
+                                    border = BorderStroke(1.dp, AppBorder)
+                                ) {
+                                    Icon(Icons.Default.OpenInBrowser, contentDescription = "Abrir no navegador", tint = TextPrimary, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Working Days
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Dias de atendimento online",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                val dayLabels = listOf(
+                    1 to "Seg",
+                    2 to "Ter",
+                    3 to "Qua",
+                    4 to "Qui",
+                    5 to "Sex",
+                    6 to "Sáb",
+                    7 to "Dom"
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    dayLabels.forEach { (dayNum, label) ->
+                        val selected = dayNum in workingDays
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) OrangePrimary else Color(0xFFF6F6F8))
+                                .border(1.dp, if (selected) OrangePrimary else AppBorder, RoundedCornerShape(10.dp))
+                                .clickable {
+                                    workingDays = if (selected) {
+                                        workingDays.filterNot { it == dayNum }
+                                    } else {
+                                        (workingDays + dayNum).distinct().sorted()
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("booking_day_chip_$dayNum"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) Color.White else TextPrimary
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Working Hours
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = startHour,
+                    onValueChange = { startHour = it.take(5) },
+                    label = { Text("Abertura (HH:mm)") },
+                    singleLine = true,
+                    colors = fieldColors,
+                    isError = !BookingLinkUtils.isValidHourMinute(startHour),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("booking_start_hour_input")
+                )
+                OutlinedTextField(
+                    value = endHour,
+                    onValueChange = { endHour = it.take(5) },
+                    label = { Text("Fechamento (HH:mm)") },
+                    singleLine = true,
+                    colors = fieldColors,
+                    isError = !BookingLinkUtils.isValidHourMinute(endHour),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("booking_end_hour_input")
+                )
+            }
+
+            // Interval, Min Advance, Max Days
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Intervalo dos horários exibidos",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(15, 30, 45, 60).forEach { step ->
+                        SelectOptionChip(
+                            label = "$step min",
+                            selected = slotStepMinutes == step,
+                            onClick = { slotStepMinutes = step },
+                            testTag = "booking_step_$step",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Antecedência mínima para pedir horário",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(1 to "1h", 2 to "2h", 4 to "4h", 12 to "12h", 24 to "24h").forEach { (hrs, lbl) ->
+                        SelectOptionChip(
+                            label = lbl,
+                            selected = minAdvanceHours == hrs,
+                            onClick = { minAdvanceHours = hrs },
+                            testTag = "booking_advance_$hrs",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Janela máxima da agenda online",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(7 to "7d", 15 to "15d", 30 to "30d", 60 to "60d").forEach { (days, lbl) ->
+                        SelectOptionChip(
+                            label = lbl,
+                            selected = maxDaysAhead == days,
+                            onClick = { maxDaysAhead = days },
+                            testTag = "booking_max_days_$days",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            // Optional custom hosting domain
+            TextButton(
+                onClick = { showAdvancedHost = !showAdvancedHost },
+                modifier = Modifier.align(Alignment.Start)
+            ) {
+                Text(
+                    text = if (showAdvancedHost) "Ocultar URL personalizada" else "Usar URL personalizada (opcional)",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = OrangeDeep
+                )
+            }
+
+            if (showAdvancedHost) {
+                OutlinedTextField(
+                    value = baseUrl,
+                    onValueChange = { baseUrl = it },
+                    label = { Text("URL base da página web") },
+                    placeholder = { Text(BookingLinkUtils.DEFAULT_HOSTING_BASE_URL) },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("booking_base_url_input")
+                )
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Button(
+                onClick = {
+                    onSaveConfig(
+                        enabled,
+                        slugText,
+                        workingDays,
+                        startHour,
+                        endHour,
+                        slotStepMinutes,
+                        minAdvanceHours,
+                        maxDaysAhead,
+                        baseUrl,
+                        true
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .testTag("booking_save_button"),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = OrangePrimary)
+            ) {
+                Text(
+                    text = if (enabled) "Salvar e publicar link" else "Salvar (manter link desativado)",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectOptionChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) OrangeSoft else Color(0xFFF6F6F8))
+            .border(1.5.dp, if (selected) OrangePrimary else AppBorder, RoundedCornerShape(10.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 10.dp)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (selected) OrangeDeep else TextPrimary,
+            maxLines = 1
+        )
+    }
+}

@@ -95,11 +95,24 @@ fun BlockedAccessScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var isCheckingAccess by remember { mutableStateOf(false) }
-    var selectedPlan by remember { mutableStateOf("mensal") }
+    var selectedTier by remember(subscription?.planType) {
+        mutableStateOf(if (subscription?.isBusinessPlan() == true) "business" else "individual")
+    }
+    var selectedBilling by remember { mutableStateOf("mensal") }
 
     val isSuspended = subscription?.isSuspended() == true
-    val currentPrice = if (selectedPlan == "mensal") pixConfig.monthlyPrice else pixConfig.yearlyPrice
-    val planLabel = if (selectedPlan == "mensal") "Plano Mensal" else "Plano Anual"
+    val currentPrice = when {
+        selectedTier == "business" && selectedBilling == "anual" -> pixConfig.businessYearlyPrice
+        selectedTier == "business" -> pixConfig.businessMonthlyPrice
+        selectedBilling == "anual" -> pixConfig.yearlyPrice
+        else -> pixConfig.monthlyPrice
+    }
+    val planLabel = when {
+        selectedTier == "business" && selectedBilling == "anual" -> "Plano Business Anual"
+        selectedTier == "business" -> "Plano Business Mensal"
+        selectedBilling == "anual" -> "Plano Individual Anual"
+        else -> "Plano Individual Mensal"
+    }
 
     val pixCopiaECola = remember(pixConfig, currentPrice) {
         PixPayloadGenerator.generatePixPayload(
@@ -270,21 +283,72 @@ fun BlockedAccessScreen(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val isInd = selectedTier == "individual"
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { selectedTier = "individual" }
+                        .testTag("blocked_tier_individual"),
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isInd) OrangeSoft else Color.White,
+                    border = BorderStroke(if (isInd) 1.5.dp else 1.dp, if (isInd) OrangePrimary else AppBorder)
+                ) {
+                    Text(
+                        text = "Individual",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isInd) OrangeDeep else TextSoft,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 9.dp)
+                    )
+                }
+
+                val isBus = selectedTier == "business"
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { selectedTier = "business" }
+                        .testTag("blocked_tier_business"),
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isBus) Color(0xFFDBEAFE) else Color.White,
+                    border = BorderStroke(if (isBus) 1.5.dp else 1.dp, if (isBus) Color(0xFF1D4ED8) else AppBorder)
+                ) {
+                    Text(
+                        text = "Plano Business",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isBus) Color(0xFF1D4ED8) else TextSoft,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 9.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            val displayedMonthly = if (selectedTier == "business") pixConfig.businessMonthlyPrice else pixConfig.monthlyPrice
+            val displayedYearly = if (selectedTier == "business") pixConfig.businessYearlyPrice else pixConfig.yearlyPrice
+            val highlightColor = if (selectedTier == "business") Color(0xFF1D4ED8) else OrangePrimary
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // Mensal
                 Card(
                     modifier = Modifier
                         .weight(1f)
-                        .clickable { selectedPlan = "mensal" }
+                        .clickable { selectedBilling = "mensal" }
                         .testTag("blocked_plan_monthly"),
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (selectedPlan == "mensal") Color.White else Color(0xFFF1F1F5)
+                        containerColor = if (selectedBilling == "mensal") Color.White else Color(0xFFF1F1F5)
                     ),
                     border = BorderStroke(
-                        width = if (selectedPlan == "mensal") 2.dp else 1.dp,
-                        color = if (selectedPlan == "mensal") OrangePrimary else AppBorder
+                        width = if (selectedBilling == "mensal") 2.dp else 1.dp,
+                        color = if (selectedBilling == "mensal") highlightColor else AppBorder
                     )
                 ) {
                     Column(
@@ -292,14 +356,15 @@ fun BlockedAccessScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "MENSAL",
-                            fontSize = 11.sp,
+                            text = if (selectedTier == "business") "BUSINESS MENSAL" else "MENSAL",
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (selectedPlan == "mensal") OrangePrimary else TextSoft
+                            color = if (selectedBilling == "mensal") highlightColor else TextSoft,
+                            textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = String.format(Locale("pt", "BR"), "R$ %.2f", pixConfig.monthlyPrice),
+                            text = String.format(Locale("pt", "BR"), "R$ %.2f", displayedMonthly),
                             fontSize = 17.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = TextPrimary
@@ -316,15 +381,15 @@ fun BlockedAccessScreen(
                 Card(
                     modifier = Modifier
                         .weight(1f)
-                        .clickable { selectedPlan = "anual" }
+                        .clickable { selectedBilling = "anual" }
                         .testTag("blocked_plan_yearly"),
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (selectedPlan == "anual") Color.White else Color(0xFFF1F1F5)
+                        containerColor = if (selectedBilling == "anual") Color.White else Color(0xFFF1F1F5)
                     ),
                     border = BorderStroke(
-                        width = if (selectedPlan == "anual") 2.dp else 1.dp,
-                        color = if (selectedPlan == "anual") OrangePrimary else AppBorder
+                        width = if (selectedBilling == "anual") 2.dp else 1.dp,
+                        color = if (selectedBilling == "anual") highlightColor else AppBorder
                     )
                 ) {
                     Column(
@@ -346,7 +411,7 @@ fun BlockedAccessScreen(
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = String.format(Locale("pt", "BR"), "R$ %.2f", pixConfig.yearlyPrice),
+                            text = String.format(Locale("pt", "BR"), "R$ %.2f", displayedYearly),
                             fontSize = 17.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = TextPrimary

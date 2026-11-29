@@ -2,9 +2,12 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -51,12 +54,15 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.Appointment
 import com.example.data.model.BlockedTime
 import com.example.data.model.Client
+import com.example.data.model.Professional
 import com.example.ui.theme.AppBorder
 import com.example.ui.theme.GreenSuccess
 import com.example.ui.theme.OrangeDeep
 import com.example.ui.theme.OrangePrimary
+import com.example.ui.theme.OrangeSoft
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSoft
+import com.example.util.BusinessStatsUtils
 import com.example.util.safeShowDatePicker
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -74,7 +80,13 @@ fun AgendaScreen(
     onAppointmentClick: (Appointment) -> Unit,
     onBlockedTimeClick: (BlockedTime) -> Unit,
     onAddAppointmentClick: (String?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pendingOnlineRequestsCount: Int = 0,
+    onOpenOnlineBookingRequests: () -> Unit = {},
+    isBusinessPlan: Boolean = false,
+    professionals: List<Professional> = emptyList(),
+    selectedProfessionalId: String? = null,
+    onSelectProfessional: (String?) -> Unit = {}
 ) {
     val context = LocalContext.current
     val isoDateFormat = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
@@ -117,9 +129,21 @@ fun AgendaScreen(
         onDateChange(todayStr)
     }
 
+    val activeProfessionals = remember(professionals) {
+        professionals.filter { it.active }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name.trim() })
+    }
+    val professionalsById = remember(professionals) {
+        professionals.associateBy { it.id }
+    }
+    val showProfessionalFilter = isBusinessPlan && activeProfessionals.isNotEmpty()
+
     // Daily appointments & blocked times
-    val dayAppts = remember(appointments, currentDate) {
-        appointments.filter { it.date == currentDate && it.status != "cancelado" }
+    val dayAppts = remember(appointments, currentDate, showProfessionalFilter, selectedProfessionalId) {
+        appointments.filter { appt ->
+            appt.date == currentDate &&
+                appt.status != "cancelado" &&
+                (!showProfessionalFilter || selectedProfessionalId.isNullOrBlank() || appt.professionalId == selectedProfessionalId)
+        }
     }
     val dayBlocks = remember(blockedTimes, currentDate) {
         blockedTimes.filter { it.date == currentDate }
@@ -286,7 +310,103 @@ fun AgendaScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (showProfessionalFilter) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp)
+                        .testTag("agenda_prof_filter_row"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val isAll = selectedProfessionalId.isNullOrBlank()
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(if (isAll) OrangePrimary else Color.White)
+                            .border(1.dp, if (isAll) OrangePrimary else AppBorder, RoundedCornerShape(20.dp))
+                            .clickable { onSelectProfessional(null) }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .testTag("agenda_prof_chip_all")
+                    ) {
+                        Text(
+                            text = "Todos",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isAll) Color.White else TextPrimary
+                        )
+                    }
+
+                    activeProfessionals.forEach { prof ->
+                        val isSel = selectedProfessionalId == prof.id
+                        val dotColor = BusinessStatsUtils.parseColorSafe(prof.colorHex)
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(if (isSel) dotColor else Color.White)
+                                .border(1.dp, if (isSel) dotColor else AppBorder, RoundedCornerShape(20.dp))
+                                .clickable { onSelectProfessional(prof.id) }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .testTag("agenda_prof_chip_${prof.id}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isSel) Color.White else dotColor)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = prof.name,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isSel) Color.White else TextPrimary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
+            if (pendingOnlineRequestsCount > 0) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clickable { onOpenOnlineBookingRequests() }
+                        .testTag("agenda_pending_online_requests_banner"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = OrangeSoft),
+                    border = BorderStroke(1.dp, OrangePrimary)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "$pendingOnlineRequestsCount solicitação(ões) pelo link",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = OrangeDeep,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "Revisar",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = OrangeDeep
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
 
             // Daily Grid Schedule Container Card (Screenshot 1)
             Card(
@@ -342,7 +462,7 @@ fun AgendaScreen(
                     )
 
                     // Right Area: Grid lines + Solid Orange Appointment blocks
-                    Box(
+                    BoxWithConstraints(
                         modifier = Modifier
                             .weight(1f)
                             .height(totalHeight)
@@ -436,15 +556,28 @@ fun AgendaScreen(
                             }
                         }
 
+                        // Compute parallel horizontal lanes when overlapping appointments occur (multi-professional mode)
+                        val positionedAppts = remember(dayAppts) {
+                            computeAppointmentLanes(dayAppts) { t -> parseMinutes(t) }
+                        }
+                        val timelineWidth = maxWidth
+
                         // Appointments Layer: Orange when pending, Green when paid or finalized
-                        dayAppts.forEach { appt ->
-                            val startMin = parseMinutes(appt.time)
-                            val duration = appt.durationMinutes.coerceAtLeast(30)
+                        positionedAppts.forEach { placed ->
+                            val appt = placed.appointment
+                            val startMin = placed.startMin
+                            val duration = (placed.endMin - placed.startMin).coerceAtLeast(30)
                             val yOffset = slotHeight * (startMin / 60f)
                             val maxAvailableHeight = (totalHeight - yOffset - 4.dp).coerceAtLeast(30.dp)
                             val cardH = (slotHeight * (duration / 60f) - 6.dp)
                                 .coerceAtLeast(slotHeight - 6.dp)
                                 .coerceAtMost(maxAvailableHeight)
+
+                            val availableWidth = (timelineWidth - 16.dp).coerceAtLeast(120.dp)
+                            val laneGap = if (placed.totalLanes > 1) 4.dp else 0.dp
+                            val laneWidth = ((availableWidth - laneGap * (placed.totalLanes - 1)) / placed.totalLanes)
+                                .coerceAtLeast(64.dp)
+                            val xOffset = 6.dp + (laneWidth + laneGap) * placed.laneIndex
 
                             val clientName = clientsMap[appt.clientId]?.name?.takeIf { it.isNotBlank() }
                                 ?: appt.clientNameSnapshot.ifBlank { "Cliente" }
@@ -460,12 +593,16 @@ fun AgendaScreen(
                             }
 
                             val cardColor = if (isFinishedOrPaid) GreenSuccess else OrangePrimary
+                            val assignedProf = appt.professionalId?.let { professionalsById[it] }
+                            val profLabel = if (isBusinessPlan) {
+                                assignedProf?.name?.takeIf { it.isNotBlank() }
+                                    ?: appt.professionalNameSnapshot.takeIf { it.isNotBlank() }
+                            } else null
 
                             Card(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 6.dp, end = 10.dp)
-                                    .offset(y = yOffset)
+                                    .width(laneWidth)
+                                    .offset(x = xOffset, y = yOffset)
                                     .height(cardH)
                                     .clickable { onAppointmentClick(appt) }
                                     .testTag("appointment_grid_card_${appt.id}"),
@@ -476,29 +613,57 @@ fun AgendaScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        .padding(horizontal = if (placed.totalLanes > 1) 8.dp else 12.dp, vertical = 8.dp),
                                     verticalArrangement = Arrangement.Top
                                 ) {
+                                    if (profLabel != null) {
+                                        val dotColor = BusinessStatsUtils.parseColorSafe(assignedProf?.colorHex)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color.White.copy(alpha = 0.22f))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(dotColor)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = profLabel,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                    }
+
                                     // Line 1: Kássia · Manicure + Pedicure
                                     Text(
                                         text = "$clientName · ${appt.service}",
                                         style = MaterialTheme.typography.bodyMedium.copy(
                                             fontWeight = FontWeight.Bold,
                                             color = Color.White,
-                                            fontSize = 14.sp
+                                            fontSize = if (placed.totalLanes > 1) 12.5.sp else 14.sp
                                         ),
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
 
-                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Spacer(modifier = Modifier.height(2.dp))
 
                                     // Line 2: 14:00 (120 min) · R$ 35,00 · Pendente
                                     Text(
                                         text = "${appt.time} (${appt.durationMinutes} min) · R$ ${String.format(Locale.getDefault(), "%.2f", appt.value)} · $statusLabel",
                                         style = MaterialTheme.typography.bodySmall.copy(
                                             color = Color.White.copy(alpha = 0.95f),
-                                            fontSize = 12.sp,
+                                            fontSize = if (placed.totalLanes > 1) 10.5.sp else 12.sp,
                                             fontWeight = FontWeight.Normal
                                         ),
                                         maxLines = 2,
@@ -532,4 +697,69 @@ fun AgendaScreen(
             )
         }
     }
+}
+
+private data class PositionedAppointment(
+    val appointment: Appointment,
+    val startMin: Int,
+    val endMin: Int,
+    val laneIndex: Int,
+    val totalLanes: Int
+)
+
+private fun computeAppointmentLanes(
+    appts: List<Appointment>,
+    parseMin: (String) -> Int
+): List<PositionedAppointment> {
+    if (appts.isEmpty()) return emptyList()
+    val items = appts
+        .map { appt ->
+            val s = parseMin(appt.time)
+            val dur = appt.durationMinutes.coerceAtLeast(30)
+            Triple(appt, s, s + dur)
+        }
+        .sortedWith(compareBy<Triple<Appointment, Int, Int>> { it.second }.thenBy { it.third })
+
+    // Partition into connected overlap clusters
+    val result = mutableListOf<PositionedAppointment>()
+    var cluster = mutableListOf<Triple<Appointment, Int, Int>>()
+    var clusterMaxEnd = -1
+
+    fun flushCluster() {
+        if (cluster.isEmpty()) return
+        val laneEnds = mutableListOf<Int>()
+        val assigned = mutableListOf<Pair<Triple<Appointment, Int, Int>, Int>>()
+        for (item in cluster) {
+            val idx = laneEnds.indexOfFirst { it <= item.second }
+            if (idx >= 0) {
+                laneEnds[idx] = item.third
+                assigned.add(item to idx)
+            } else {
+                laneEnds.add(item.third)
+                assigned.add(item to (laneEnds.size - 1))
+            }
+        }
+        val total = laneEnds.size.coerceAtLeast(1)
+        for ((triple, lane) in assigned) {
+            result.add(PositionedAppointment(triple.first, triple.second, triple.third, lane, total))
+        }
+        cluster = mutableListOf()
+        clusterMaxEnd = -1
+    }
+
+    for (item in items) {
+        if (cluster.isEmpty()) {
+            cluster.add(item)
+            clusterMaxEnd = item.third
+        } else if (item.second < clusterMaxEnd) {
+            cluster.add(item)
+            if (item.third > clusterMaxEnd) clusterMaxEnd = item.third
+        } else {
+            flushCluster()
+            cluster.add(item)
+            clusterMaxEnd = item.third
+        }
+    }
+    flushCluster()
+    return result
 }

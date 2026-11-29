@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.Appointment
 import com.example.data.model.Client
 import com.example.data.model.Product
+import com.example.data.model.Professional
 import com.example.ui.screens.BadgeText
 import com.example.ui.screens.formatDateDisplay
 import com.example.ui.screens.formatMoney
@@ -74,6 +75,7 @@ import com.example.ui.theme.RedDanger
 import com.example.ui.theme.RedSoft
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSoft
+import com.example.util.BusinessStatsUtils
 import com.example.util.ClientVisitUtils
 import com.example.util.parseFiniteDoubleOrDefault
 import java.util.Locale
@@ -95,7 +97,9 @@ fun AppointmentDetailSheet(
     onRegisterProductUse: (productId: String, qty: Int) -> Unit,
     onViewClientProfile: (Client) -> Unit,
     onOpenPixPayment: ((amount: Double, clientName: String?, clientPhone: String?, serviceName: String?) -> Unit)? = null,
-    onReopenAppointment: ((String) -> Unit)? = null
+    onReopenAppointment: ((String) -> Unit)? = null,
+    professionals: List<Professional> = emptyList(),
+    isBusinessPlan: Boolean = false
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -456,6 +460,41 @@ fun AppointmentDetailSheet(
                             val resolvedServices = apptItem.resolvedServices()
                             Text(apptItem.service, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary)
                             Text(businessName, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = TextSoft)
+
+                            val assignedProf = apptItem.professionalId?.let { pid -> professionals.find { it.id == pid } }
+                            val profDisplayName = assignedProf?.name?.takeIf { it.isNotBlank() }
+                                ?: apptItem.professionalNameSnapshot.takeIf { it.isNotBlank() }
+                            if (profDisplayName != null && isBusinessPlan) {
+                                val dotColor = BusinessStatsUtils.parseColorSafe(assignedProf?.colorHex)
+                                val effPct = BusinessStatsUtils.effectiveCommissionPercent(apptItem, assignedProf)
+                                val effComm = BusinessStatsUtils.calculateCommissionAmount(apptItem, assignedProf)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0xFFF3F4F6))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        .testTag("detail_professional_chip_${apptItem.id}"),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(androidx.compose.foundation.shape.CircleShape)
+                                            .background(dotColor)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    val commInfo = if (effPct > 0.0) {
+                                        " · Comissão ${String.format(Locale.getDefault(), "%.0f%%", effPct)} (${formatMoney(effComm)})"
+                                    } else ""
+                                    Text(
+                                        text = "$profDisplayName$commInfo",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TextPrimary
+                                    )
+                                }
+                            }
 
                             if (resolvedServices.size > 1) {
                                 Spacer(modifier = Modifier.height(8.dp))

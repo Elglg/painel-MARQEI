@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.Appointment
 import com.example.data.model.AppointmentServiceEntry
 import com.example.data.model.Client
+import com.example.data.model.Professional
 import com.example.data.model.ServiceItem
 import com.example.ui.theme.AppBorder
 import com.example.ui.theme.OrangeDeep
@@ -83,6 +84,7 @@ import com.example.ui.theme.RedDanger
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSoft
 import com.example.ui.theme.TextSoft2
+import com.example.util.BusinessStatsUtils
 import com.example.util.parseFiniteDoubleOrDefault
 import com.example.util.safeShowDatePicker
 import com.example.util.safeShowTimePicker
@@ -130,7 +132,27 @@ fun AppointmentDialog(
     onManageServices: (() -> Unit)? = null,
     onCheckConflict: ((date: String, time: String, duration: Int, ignoreId: String?) -> String?)? = null,
     lookupClients: List<Client> = clients,
-    appointments: List<Appointment>? = null
+    appointments: List<Appointment>? = null,
+    isBusinessPlan: Boolean = false,
+    professionals: List<Professional> = emptyList(),
+    onCheckConflictWithProfessional: ((date: String, time: String, duration: Int, ignoreId: String?, professionalId: String?) -> String?)? = null,
+    onSaveWithBusinessDetails: ((
+        id: String?,
+        clientId: String,
+        service: String,
+        servicesJson: String,
+        date: String,
+        time: String,
+        duration: Int,
+        value: Double,
+        notes: String,
+        repeat: Boolean,
+        repeatFreqDays: Int,
+        repeatCount: Int,
+        professionalId: String?,
+        professionalNameSnapshot: String,
+        commissionPercent: Double?
+    ) -> Boolean)? = null
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -223,6 +245,29 @@ fun AppointmentDialog(
         }
     }
 
+    var selectedProfessionalId by remember(appointment?.id) {
+        mutableStateOf(appointment?.professionalId?.trim()?.takeIf { it.isNotEmpty() })
+    }
+    val selectedProfessional = remember(professionals, selectedProfessionalId) {
+        selectedProfessionalId?.let { id -> professionals.find { it.id == id } }
+    }
+    var commissionText by remember(appointment?.id) {
+        val initialPct = appointment?.commissionPercent
+            ?: selectedProfessionalId?.let { id -> professionals.find { it.id == id }?.commissionPercent }
+        mutableStateOf(
+            if (initialPct != null && initialPct > 0.0) {
+                if (initialPct % 1.0 == 0.0) initialPct.toInt().toString()
+                else String.format(Locale.US, "%.1f", initialPct)
+            } else ""
+        )
+    }
+
+    val selectableProfessionals = remember(professionals, selectedProfessionalId) {
+        professionals
+            .filter { it.active || it.id == selectedProfessionalId }
+            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name.trim() })
+    }
+
     // Calculated total duration
     val totalDurationMinutes = remember(durationHours, durationMinutes) {
         val h = durationHours.toIntOrNull() ?: 0
@@ -231,8 +276,15 @@ fun AppointmentDialog(
     }
 
     // Check for scheduling conflict
-    val conflictMessage = remember(date, time, totalDurationMinutes, appointment, onCheckConflict) {
-        onCheckConflict?.invoke(date, time, totalDurationMinutes, appointment?.id)
+    val conflictMessage = remember(
+        date, time, totalDurationMinutes, appointment, selectedProfessionalId,
+        onCheckConflictWithProfessional, onCheckConflict
+    ) {
+        if (onCheckConflictWithProfessional != null) {
+            onCheckConflictWithProfessional(date, time, totalDurationMinutes, appointment?.id, selectedProfessionalId)
+        } else {
+            onCheckConflict?.invoke(date, time, totalDurationMinutes, appointment?.id)
+        }
     }
 
     // Formatted date string (DD/MM/YYYY)
@@ -1009,6 +1061,133 @@ fun AppointmentDialog(
 
             Spacer(modifier = Modifier.height(18.dp))
 
+            if (isBusinessPlan && (selectableProfessionals.isNotEmpty() || selectedProfessionalId != null || !appointment?.professionalNameSnapshot.isNullOrBlank())) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(1.dp, AppBorder, RoundedCornerShape(14.dp))
+                        .background(Color(0xFFF8FAFC))
+                        .padding(14.dp)
+                        .testTag("appointment_business_section"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Profissional e Comissão",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                    )
+
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("appointment_professionals_row"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item {
+                            val isNoneSelected = selectedProfessionalId == null
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isNoneSelected) OrangePrimary else Color.White)
+                                    .border(1.dp, if (isNoneSelected) OrangePrimary else AppBorder, RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        selectedProfessionalId = null
+                                        commissionText = ""
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .testTag("prof_chip_none")
+                            ) {
+                                Text(
+                                    text = "Sem definir",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isNoneSelected) Color.White else TextPrimary
+                                )
+                            }
+                        }
+
+                        items(selectableProfessionals, key = { it.id }) { prof ->
+                            val isSelected = selectedProfessionalId == prof.id
+                            val dotColor = BusinessStatsUtils.parseColorSafe(prof.colorHex)
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isSelected) dotColor else Color.White)
+                                    .border(1.dp, if (isSelected) dotColor else AppBorder, RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        selectedProfessionalId = prof.id
+                                        commissionText = if (prof.commissionPercent > 0.0) {
+                                            if (prof.commissionPercent % 1.0 == 0.0) prof.commissionPercent.toInt().toString()
+                                            else String.format(Locale.US, "%.1f", prof.commissionPercent)
+                                        } else ""
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .testTag("prof_chip_${prof.id}"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isSelected) Color.White else dotColor)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = prof.name,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isSelected) Color.White else TextPrimary
+                                )
+                            }
+                        }
+                    }
+
+                    if (selectedProfessionalId != null || commissionText.isNotBlank()) {
+                        val previewGross = priceText.parseFiniteDoubleOrDefault(0.0).coerceAtLeast(0.0)
+                        val previewPct = commissionText.parseFiniteDoubleOrDefault(
+                            selectedProfessional?.commissionPercent ?: 0.0
+                        ).coerceIn(0.0, 100.0)
+                        val previewCommission = (previewGross * previewPct) / 100.0
+
+                        OutlinedTextField(
+                            value = commissionText,
+                            onValueChange = { input ->
+                                commissionText = input.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(5)
+                            },
+                            label = { Text("Comissão deste atendimento (%)") },
+                            placeholder = {
+                                val defPct = selectedProfessional?.commissionPercent ?: 0.0
+                                Text("Padrão: ${String.format(Locale.getDefault(), "%.0f", defPct)}%")
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("appointment_commission_input"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = Color.White,
+                                unfocusedContainerColor = Color.White,
+                                focusedBorderColor = OrangePrimary,
+                                unfocusedBorderColor = AppBorder
+                            )
+                        )
+                        Text(
+                            text = "Comissão estimada: R$ ${String.format(Locale.getDefault(), "%.2f", previewCommission)}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = OrangeDeep,
+                            modifier = Modifier.testTag("appointment_commission_preview")
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+            }
+
             // Valor Total (R$)
             OutlinedTextField(
                 value = priceText,
@@ -1131,7 +1310,37 @@ fun AppointmentDialog(
                     val repeatFreqDays = repeatFreqText.toIntOrNull()?.coerceIn(1, 365) ?: 7
                     val repeatCount = repeatCountText.toIntOrNull()?.coerceIn(1, 52) ?: 4
 
-                    if (onSaveWithServices != null) {
+                    val resolvedProfName = if (selectedProfessionalId != null) {
+                        selectedProfessional?.name?.takeIf { it.isNotBlank() }
+                            ?: appointment?.professionalNameSnapshot.orEmpty()
+                    } else ""
+                    val resolvedCommissionPercent = if (selectedProfessionalId != null || commissionText.isNotBlank()) {
+                        commissionText.trim().takeIf { it.isNotEmpty() }
+                            ?.parseFiniteDoubleOrDefault(selectedProfessional?.commissionPercent ?: 0.0)
+                            ?.coerceIn(0.0, 100.0)
+                            ?: selectedProfessional?.commissionPercent
+                    } else null
+
+                    if (onSaveWithBusinessDetails != null) {
+                        val saved = onSaveWithBusinessDetails(
+                            appointment?.id,
+                            client.id,
+                            serviceName,
+                            encodedServicesJson,
+                            date,
+                            time,
+                            totalDurationMinutes,
+                            parsedPrice,
+                            notes,
+                            repeat,
+                            repeatFreqDays,
+                            repeatCount,
+                            selectedProfessionalId,
+                            resolvedProfName,
+                            resolvedCommissionPercent
+                        )
+                        if (saved) onDismiss()
+                    } else if (onSaveWithServices != null) {
                         onSaveWithServices(
                             appointment?.id,
                             client.id,
@@ -1146,6 +1355,7 @@ fun AppointmentDialog(
                             repeatFreqDays,
                             repeatCount
                         )
+                        onDismiss()
                     } else {
                         onSave(
                             appointment?.id,
@@ -1160,8 +1370,8 @@ fun AppointmentDialog(
                             repeatFreqDays,
                             repeatCount
                         )
+                        onDismiss()
                     }
-                    onDismiss()
                 },
                 modifier = Modifier
                     .fillMaxWidth()

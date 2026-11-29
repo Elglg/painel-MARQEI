@@ -47,6 +47,9 @@
         "transId": { "type": "string", "description": "Associated transaction ID" },
         "paidAt": { "type": "integer", "description": "Payment timestamp epoch ms" },
         "recurringFrom": { "type": "string", "description": "Parent recurring appointment ID" },
+        "professionalId": { "type": "string", "description": "Assigned team professional ID" },
+        "professionalNameSnapshot": { "type": "string", "description": "Preserved professional name snapshot" },
+        "commissionPercent": { "type": "number", "description": "Optional commission override percentage (0-100)" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
       },
       "required": ["clientId", "service", "date", "time", "status", "paymentStatus"]
@@ -117,8 +120,10 @@
         "pixKeyType": { "type": "string", "description": "Type of Pix key (Email, CPF, etc.)" },
         "beneficiaryName": { "type": "string", "description": "Name of the bank account holder" },
         "beneficiaryCity": { "type": "string", "description": "City of beneficiary" },
-        "monthlyPrice": { "type": "number", "description": "Monthly price in BRL" },
-        "yearlyPrice": { "type": "number", "description": "Yearly price in BRL" },
+        "monthlyPrice": { "type": "number", "description": "Individual monthly price in BRL" },
+        "yearlyPrice": { "type": "number", "description": "Individual yearly price in BRL" },
+        "businessMonthlyPrice": { "type": "number", "description": "Business monthly price in BRL" },
+        "businessYearlyPrice": { "type": "number", "description": "Business yearly price in BRL" },
         "supportWhatsApp": { "type": "string", "description": "WhatsApp number for payment receipts" },
         "trialDays": { "type": "integer", "description": "Trial duration in days" },
         "instructions": { "type": "string", "description": "Instructions for the user" },
@@ -138,13 +143,82 @@
         "trialStartDate": { "type": "integer", "description": "Trial start timestamp ms" },
         "trialEndDate": { "type": "integer", "description": "Trial end timestamp ms" },
         "validUntil": { "type": "integer", "description": "Active subscription valid until ms" },
-        "planType": { "type": "string", "enum": ["trial", "mensal", "anual", "vitalicio"], "description": "Plan type" },
+        "planType": { "type": "string", "enum": ["trial", "mensal", "anual", "vitalicio", "business_mensal", "business_anual", "business_vitalicio"], "description": "Plan type" },
         "paymentReported": { "type": "boolean", "description": "Whether user reported making a Pix payment" },
         "paymentReportedAt": { "type": "integer", "description": "Timestamp when user reported payment" },
         "notes": { "type": "string", "description": "Admin notes" },
         "updatedAt": { "type": "integer", "description": "Last update epoch ms" }
       },
       "required": ["userId", "status"]
+    },
+    "Professional": {
+      "title": "Professional",
+      "description": "Team professional belonging to a Plano Business account",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Professional ID" },
+        "name": { "type": "string", "description": "Professional display name" },
+        "specialty": { "type": "string", "description": "Specialty or role" },
+        "phone": { "type": "string", "description": "Internal contact phone" },
+        "colorHex": { "type": "string", "description": "Hex color for calendar badge" },
+        "commissionPercent": { "type": "number", "description": "Default commission percentage (0-100)" },
+        "active": { "type": "boolean", "description": "Whether active for scheduling" },
+        "availableOnline": { "type": "boolean", "description": "Whether visible on public booking link" },
+        "createdAt": { "type": "integer", "description": "Creation timestamp ms" },
+        "updatedAt": { "type": "integer", "description": "Update timestamp ms" }
+      },
+      "required": ["name"]
+    },
+    "PublicBookingProfile": {
+      "title": "PublicBookingProfile",
+      "description": "Sanitized public availability mirror without any client PII for opt-in booking link",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "description": "Unique URL slug identifier" },
+        "ownerUid": { "type": "string", "description": "Business owner Firebase Auth UID" },
+        "enabled": { "type": "boolean", "description": "Whether public booking link is currently active" },
+        "businessName": { "type": "string", "description": "Public business display name" },
+        "businessSubtitle": { "type": "string", "description": "Public business subtitle" },
+        "workingDays": { "type": "array", "description": "ISO weekday numbers 1..7 when open" },
+        "startHour": { "type": "string", "description": "Opening time in HH:mm" },
+        "endHour": { "type": "string", "description": "Closing time in HH:mm" },
+        "slotStepMinutes": { "type": "integer", "description": "Interval between offered slots in minutes" },
+        "minAdvanceHours": { "type": "integer", "description": "Minimum advance notice in hours" },
+        "maxDaysAhead": { "type": "integer", "description": "Maximum days ahead clients can request" },
+        "services": { "type": "array", "description": "Public service catalog (id, name, price, durationMinutes)" },
+        "busySlots": { "type": "array", "description": "Sanitized occupied intervals (date, startTime, durationMinutes, optional professionalId) without PII" },
+        "professionals": { "type": "array", "description": "Optional public team professionals (id, name, specialty, colorHex) without PII" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update" }
+      },
+      "required": ["slug", "ownerUid", "enabled", "businessName", "businessSubtitle", "workingDays", "startHour", "endHour", "slotStepMinutes", "minAdvanceHours", "maxDaysAhead", "services", "busySlots", "updatedAt"]
+    },
+    "OnlineBookingRequest": {
+      "title": "OnlineBookingRequest",
+      "description": "Incoming booking request submitted via public booking link pending owner approval",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "description": "Target business public slug" },
+        "ownerUid": { "type": "string", "description": "Target business owner UID" },
+        "clientName": { "type": "string", "description": "Requesting client name" },
+        "clientPhone": { "type": "string", "description": "Requesting client WhatsApp/phone" },
+        "serviceId": { "type": "string", "description": "Requested service ID" },
+        "serviceName": { "type": "string", "description": "Requested service name" },
+        "servicePrice": { "type": "number", "description": "Quoted service price in BRL" },
+        "durationMinutes": { "type": "integer", "description": "Requested duration in minutes" },
+        "date": { "type": "string", "description": "Requested date in YYYY-MM-DD" },
+        "time": { "type": "string", "description": "Requested start time in HH:mm" },
+        "notes": { "type": "string", "description": "Optional client notes" },
+        "professionalId": { "type": "string", "description": "Optional preferred professional ID" },
+        "professionalName": { "type": "string", "description": "Optional preferred professional name" },
+        "status": { "type": "string", "enum": ["pendente", "aprovado", "recusado"], "description": "Review status" },
+        "appointmentId": { "type": "string", "description": "Created Appointment ID after approval" },
+        "clientId": { "type": "string", "description": "Linked Client ID after approval" },
+        "rejectionReason": { "type": "string", "description": "Optional rejection note from owner" },
+        "source": { "type": "string", "description": "Submission source identifier" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of submission" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last status change" }
+      },
+      "required": ["slug", "ownerUid", "clientName", "clientPhone", "serviceId", "serviceName", "servicePrice", "durationMinutes", "date", "time", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -183,6 +257,18 @@
     "/users/{userId}/settings/{settingsId}": {
       "schema": "BusinessSettings",
       "description": "Settings for the user"
+    },
+    "/users/{userId}/professionals/{professionalId}": {
+      "schema": "Professional",
+      "description": "Team professional records for Plano Business accounts"
+    },
+    "/public_booking/{slug}": {
+      "schema": "PublicBookingProfile",
+      "description": "Public opt-in booking availability mirror without PII"
+    },
+    "/public_booking/{slug}/requests/{requestId}": {
+      "schema": "OnlineBookingRequest",
+      "description": "Write-only public booking requests readable and manageable strictly by the owner"
     }
   }
 }
