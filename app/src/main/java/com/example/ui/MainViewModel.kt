@@ -13,9 +13,11 @@ import com.example.data.model.PixConfig
 import com.example.data.model.Product
 import com.example.data.model.Professional
 import com.example.data.model.ServiceItem
+import com.example.data.model.StaffWorkspaceLink
 import com.example.data.model.Transaction
 import com.example.data.model.UserSubscription
 import com.example.notifications.NotificationHelper
+import com.example.ui.screens.StaffTab
 import com.example.util.BookingLinkUtils
 import com.example.util.DateUtils
 import com.google.firebase.auth.FirebaseAuth
@@ -64,6 +66,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = app.repository
     private val syncManager = app.syncManager
     private val subscriptionRepository = app.subscriptionRepository
+    private val staffWorkspaceRepository = app.staffWorkspaceRepository
     private val auth: FirebaseAuth? = app.firebaseAuth
 
     private val _currentUser = MutableStateFlow<FirebaseUser?>(auth?.currentUser)
@@ -75,6 +78,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val currentSubscription: StateFlow<UserSubscription?> = subscriptionRepository.currentSubscription
     val pixConfig: StateFlow<PixConfig> = subscriptionRepository.pixConfig
     val allSubscriptions: StateFlow<List<UserSubscription>> = subscriptionRepository.allSubscriptions
+
+    val staffWorkspaces: StateFlow<List<StaffWorkspaceLink>> = staffWorkspaceRepository.staffWorkspaces
+    val activeStaffWorkspace: StateFlow<StaffWorkspaceLink?> = staffWorkspaceRepository.activeWorkspace
+    val staffAppointments: StateFlow<List<Appointment>> = staffWorkspaceRepository.staffAppointments
+    val staffBlockedTimes: StateFlow<List<BlockedTime>> = staffWorkspaceRepository.staffBlockedTimes
+    val staffSettings: StateFlow<AppSettings?> = staffWorkspaceRepository.staffSettings
+    val staffProfessional: StateFlow<Professional?> = staffWorkspaceRepository.staffProfessional
+    val isStaffSyncing: StateFlow<Boolean> = staffWorkspaceRepository.isSyncing
+    val staffWorkspaceError: StateFlow<String?> = staffWorkspaceRepository.workspaceError
+
+    private val _staffTab = MutableStateFlow(StaffTab.AGENDA)
+    val staffTab: StateFlow<StaffTab> = _staffTab.asStateFlow()
+
+    private val _staffAgendaDate = MutableStateFlow(LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE))
+    val staffAgendaDate: StateFlow<String> = _staffAgendaDate.asStateFlow()
+
+    private val _staffCommissionsPeriod = MutableStateFlow("month")
+    val staffCommissionsPeriod: StateFlow<String> = _staffCommissionsPeriod.asStateFlow()
+
+    val selectedStaffAppointmentDetail = MutableStateFlow<Appointment?>(null)
 
     val isAdmin: StateFlow<Boolean> = _currentUser.map { user ->
         user?.email?.lowercase() == "becca2julia@gmail.com"
@@ -152,6 +175,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        safeLaunch(fallbackMessage = null) {
+            staffWorkspaceError.collect { err ->
+                if (!err.isNullOrBlank()) {
+                    showToast(err)
+                }
+            }
+        }
+        safeLaunch(fallbackMessage = null) {
+            val hasOwnDataFlow = combine(clients, appointments, services) { c, a, s ->
+                c.isNotEmpty() || a.isNotEmpty() || s.isNotEmpty()
+            }
+            combine(
+                _currentUser,
+                staffWorkspaces,
+                hasOwnDataFlow,
+                currentSubscription,
+                syncManager.lastSyncTime
+            ) { user, links, hasOwnData, sub, lastSync ->
+                arrayOf(user, links, hasOwnData, sub, lastSync)
+            }.collect { tuple ->
+                val user = tuple[0] as FirebaseUser?
+                @Suppress("UNCHECKED_CAST")
+                val links = tuple[1] as List<StaffWorkspaceLink>
+                val hasOwnData = tuple[2] as Boolean
+                val sub = tuple[3] as UserSubscription?
+                val lastSync = tuple[4] as Long
+
+                if (user == null || links.isEmpty() || activeStaffWorkspace.value != null) {
+                    return@collect
+                }
+                val pref = getStaffWorkspacePref(user.uid)
+                if (pref == "PERSONAL") return@collect
+
+                val savedMatch = if (!pref.isNullOrBlank()) {
+                    links.find { it.docId == pref }
+                } else null
+
+                if (savedMatch != null) {
+                    staffWorkspaceRepository.enterWorkspace(savedMatch)
+                } else if (
+                    pref == null &&
+                    links.size == 1 &&
+                    lastSync > 0L &&
+                    !hasOwnData &&
+                    sub?.isActive() != true &&
+                    !isAdmin.value
+                ) {
+                    enterStaffWorkspace(links.first())
+                }
+            }
+        }
     }
 
     private fun safeLaunch(
@@ -187,11 +261,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             resetSessionUiState()
         }
 
-        _currentUser.value = user
         if (user != null) {
             repository.setActiveUser(user.uid)
             syncManager.startSync(user.uid)
+            _currentUser.value = user
             subscriptionRepository.startListeningToUserSubscription(user.uid, user.email, user.displayName)
+            staffWorkspaceRepository.startListeningToStaffInvites(user.email)
             if (user.email?.lowercase() == "becca2julia@gmail.com") {
                 subscriptionRepository.startListeningToAllSubscriptions()
             } else {
@@ -203,10 +278,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 NotificationHelper.syncRemindersForUser(getApplication(), app.database.appDao(), user.uid)
             }
         } else {
+            _currentUser.value = null
             syncManager.stopSync()
             repository.setActiveUser(null)
             subscriptionRepository.stopListeningToUserSubscription()
             subscriptionRepository.stopListeningToAllSubscriptions()
+            staffWorkspaceRepository.stopAll()
             _legacyOwnerlessSummary.value = LegacyOwnerlessSummary()
             _demoRecordsInspection.value = DemoRecordsInspection()
             _residualRecordsReview.value = ResidualRecordsReview()
@@ -260,6 +337,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         editingProfessional.value = null
         showProfessionalDialog.value = false
         _selectedAgendaProfessionalId.value = null
+        _staffTab.value = StaffTab.AGENDA
+        _staffAgendaDate.value = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+        _staffCommissionsPeriod.value = "month"
+        selectedStaffAppointmentDetail.value = null
+    }
+
+    private fun getStaffWorkspacePref(uid: String): String? {
+        if (uid.isBlank()) return null
+        val prefs = getApplication<Application>().getSharedPreferences("staff_workspace_prefs_$uid", android.content.Context.MODE_PRIVATE)
+        return prefs.getString("preferred_workspace_doc_id", null)
+    }
+
+    private fun setStaffWorkspacePref(uid: String?, value: String?) {
+        val cleanUid = uid?.takeIf { it.isNotBlank() } ?: return
+        val prefs = getApplication<Application>().getSharedPreferences("staff_workspace_prefs_$cleanUid", android.content.Context.MODE_PRIVATE)
+        prefs.edit().apply {
+            if (value == null) remove("preferred_workspace_doc_id") else putString("preferred_workspace_doc_id", value)
+        }.apply()
+    }
+
+    fun enterStaffWorkspace(link: StaffWorkspaceLink) {
+        setStaffWorkspacePref(_currentUser.value?.uid, link.docId)
+        _staffTab.value = StaffTab.AGENDA
+        selectedStaffAppointmentDetail.value = null
+        staffWorkspaceRepository.enterWorkspace(link)
+    }
+
+    fun exitStaffWorkspaceToPersonal() {
+        setStaffWorkspacePref(_currentUser.value?.uid, "PERSONAL")
+        selectedStaffAppointmentDetail.value = null
+        staffWorkspaceRepository.exitWorkspace(null)
+    }
+
+    fun setStaffTab(tab: StaffTab) {
+        _staffTab.value = tab
+    }
+
+    fun setStaffAgendaDate(date: String) {
+        _staffAgendaDate.value = date
+    }
+
+    fun shiftStaffAgendaDate(days: Long) {
+        try {
+            val current = LocalDate.parse(_staffAgendaDate.value, DateTimeFormatter.ISO_LOCAL_DATE)
+            _staffAgendaDate.value = current.plusDays(days).format(DateTimeFormatter.ISO_LOCAL_DATE)
+        } catch (_: Exception) {
+            _staffAgendaDate.value = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+        }
+    }
+
+    fun setStaffCommissionsPeriod(period: String) {
+        _staffCommissionsPeriod.value = period
     }
 
     fun signOut() {
@@ -268,6 +397,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repository.setActiveUser(null)
         subscriptionRepository.stopListeningToUserSubscription()
         subscriptionRepository.stopListeningToAllSubscriptions()
+        staffWorkspaceRepository.stopAll()
         lastObservedUid = null
         resetSessionUiState()
         _currentUser.value = null
@@ -405,10 +535,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onAppResumed() {
         syncManager.refreshSync()
+        _currentUser.value?.email?.let { staffWorkspaceRepository.startListeningToStaffInvites(it) }
     }
 
     fun forceSync() {
         syncManager.refreshSync()
+        _currentUser.value?.email?.let { staffWorkspaceRepository.startListeningToStaffInvites(it) }
     }
 
     override fun onCleared() {
@@ -1421,7 +1553,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         colorHex: String,
         commissionPercent: Double,
         active: Boolean,
-        availableOnline: Boolean
+        availableOnline: Boolean,
+        email: String = ""
     ) {
         if (!hasBusinessAccess.value) {
             triggerBusinessUpgrade("Equipe e Comissões")
@@ -1431,8 +1564,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showToast("Informe o nome do profissional")
             return
         }
+        val cleanEmail = email.trim().lowercase(Locale.ROOT)
+        if (cleanEmail.isNotEmpty() && !Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$").matches(cleanEmail)) {
+            showToast("Informe um e-mail válido do Google")
+            return
+        }
         val safeCommission = if (commissionPercent.isFinite()) commissionPercent.coerceIn(0.0, 100.0) else 0.0
         safeLaunch {
+            if (cleanEmail.isNotEmpty() && repository.hasDuplicateProfessionalEmail(cleanEmail, id)) {
+                showToast("Este e-mail já está vinculado a outro profissional da equipe.")
+                return@safeLaunch
+            }
             val existing = if (id != null) professionals.value.find { it.id == id } else null
             val now = System.currentTimeMillis()
             val prof = Professional(
@@ -1440,6 +1582,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 name = name.trim(),
                 specialty = specialty.trim(),
                 phone = phone.trim(),
+                email = cleanEmail,
                 colorHex = colorHex.ifBlank { "#FF6B00" },
                 commissionPercent = safeCommission,
                 active = active,
@@ -1450,7 +1593,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.saveProfessional(prof)
             showProfessionalDialog.value = false
             editingProfessional.value = null
-            showToast("Profissional salvo na equipe!")
+            showToast(
+                if (cleanEmail.isNotEmpty()) {
+                    "Profissional salvo! Login liberado para $cleanEmail"
+                } else {
+                    "Profissional salvo na equipe!"
+                }
+            )
         }
     }
 

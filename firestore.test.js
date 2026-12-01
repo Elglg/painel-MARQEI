@@ -327,4 +327,191 @@ test("Public booking multi-professional: optional sanitized professionals and im
   );
 });
 
+test("Staff Mode isolation: linked professional reads only own schedule & commission, never salon finances/clients/colleagues or writes", async () => {
+  const CAMILA_UID = "camila_789";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@studio.com" }).firestore();
+  const camilaDb = testEnv.authenticatedContext(CAMILA_UID, { email: "Camila@TEST.com" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@other.com" }).firestore();
+
+  const aliceUserRef = aliceDb.collection("users").doc(ALICE_UID);
+
+  // Alice populates salon data: 2 professionals, appointments for both, blocked time, settings, client, transaction
+  await assertSucceeds(
+    aliceUserRef.collection("professionals").doc("prof_1").set({
+      id: "prof_1",
+      name: "Camila",
+      email: "camila@test.com",
+      specialty: "Lashes",
+      commissionPercent: 45,
+      active: true
+    })
+  );
+  await assertSucceeds(
+    aliceUserRef.collection("professionals").doc("prof_2").set({
+      id: "prof_2",
+      name: "Juliana",
+      email: "juliana@test.com",
+      specialty: "Unhas",
+      commissionPercent: 50,
+      active: true
+    })
+  );
+  await assertSucceeds(
+    aliceUserRef.collection("appointments").doc("appt_camila").set({
+      id: "appt_camila",
+      professionalId: "prof_1",
+      professionalName: "Camila",
+      clientName: "Cliente A",
+      date: "2026-12-02",
+      time: "10:00",
+      totalValue: 180
+    })
+  );
+  await assertSucceeds(
+    aliceUserRef.collection("appointments").doc("appt_juliana").set({
+      id: "appt_juliana",
+      professionalId: "prof_2",
+      professionalName: "Juliana",
+      clientName: "Cliente B",
+      date: "2026-12-02",
+      time: "11:00",
+      totalValue: 220
+    })
+  );
+  await assertSucceeds(
+    aliceUserRef.collection("blocked_times").doc("blk_1").set({
+      id: "blk_1",
+      date: "2026-12-02",
+      startTime: "12:00",
+      endTime: "13:00",
+      reason: "Almoço"
+    })
+  );
+  await assertSucceeds(
+    aliceUserRef.collection("settings").doc("1").set({
+      businessName: "Studio Alice",
+      workStartHour: "08:00"
+    })
+  );
+  await assertSucceeds(
+    aliceUserRef.collection("clients").doc("cli_1").set({
+      id: "cli_1",
+      name: "Cliente A",
+      phone: "11999990000"
+    })
+  );
+  await assertSucceeds(
+    aliceUserRef.collection("transactions").doc("tx_1").set({
+      id: "tx_1",
+      amount: 5000,
+      type: "INCOME"
+    })
+  );
+
+  // Alice can safely check non-existent staff_access/{ownerUid}__prof_1 before creating it (matches client sync)
+  await assertSucceeds(
+    aliceDb.collection("staff_access").doc(`${ALICE_UID}__prof_1`).get()
+  );
+  // Bob cannot probe non-existent staff_access docs for Alice's salon
+  await assertFails(
+    bobDb.collection("staff_access").doc(`${ALICE_UID}__prof_99`).get()
+  );
+
+  // Alice creates staff_access and staff_members lookup for camila@test.com
+  await assertSucceeds(
+    aliceDb.collection("staff_access").doc(`${ALICE_UID}__prof_1`).set({
+      ownerUid: ALICE_UID,
+      professionalId: "prof_1",
+      professionalName: "Camila",
+      businessName: "Studio Alice",
+      staffEmail: "camila@test.com",
+      colorHex: "#FF6B00",
+      commissionPercent: 45,
+      active: true,
+      updatedAt: 1700000000000
+    })
+  );
+  await assertSucceeds(
+    aliceUserRef.collection("staff_members").doc("camila@test.com").set({
+      professionalId: "prof_1",
+      staffEmail: "camila@test.com",
+      active: true,
+      updatedAt: 1700000000000
+    })
+  );
+
+  // Bob cannot forge a staff_access doc for Alice's salon
+  await assertFails(
+    bobDb.collection("staff_access").doc(`${ALICE_UID}__prof_99`).set({
+      ownerUid: ALICE_UID,
+      professionalId: "prof_99",
+      professionalName: "Intruder",
+      businessName: "Studio Alice",
+      staffEmail: "bob@other.com",
+      colorHex: "#000000",
+      commissionPercent: 90,
+      active: true,
+      updatedAt: 1700000000000
+    })
+  );
+
+  // Camila queries her own staff_access invites using single-field index (case-insensitive email token matches lowercase doc)
+  await assertSucceeds(
+    camilaDb.collection("staff_access").where("staffEmail", "==", "camila@test.com").get()
+  );
+  // Bob cannot read Camila's staff_access invite
+  await assertFails(
+    bobDb.collection("staff_access").where("staffEmail", "==", "camila@test.com").get()
+  );
+
+  // Camila CAN read ONLY her own filtered appointments, studio blocked_times, settings, and her own professional doc
+  const camilaViewOfAlice = camilaDb.collection("users").doc(ALICE_UID);
+  await assertSucceeds(
+    camilaViewOfAlice.collection("appointments").where("professionalId", "==", "prof_1").get()
+  );
+  await assertSucceeds(
+    camilaViewOfAlice.collection("appointments").doc("appt_camila").get()
+  );
+  await assertSucceeds(camilaViewOfAlice.collection("blocked_times").get());
+  await assertSucceeds(camilaViewOfAlice.collection("settings").doc("1").get());
+  await assertSucceeds(camilaViewOfAlice.collection("professionals").doc("prof_1").get());
+
+  // Camila CANNOT read unfiltered appointments, Juliana's appointments, or Juliana's professional doc
+  await assertFails(camilaViewOfAlice.collection("appointments").get());
+  await assertFails(
+    camilaViewOfAlice.collection("appointments").where("professionalId", "==", "prof_2").get()
+  );
+  await assertFails(camilaViewOfAlice.collection("appointments").doc("appt_juliana").get());
+  await assertFails(camilaViewOfAlice.collection("professionals").doc("prof_2").get());
+  await assertFails(camilaViewOfAlice.collection("professionals").get());
+
+  // Camila CANNOT read salon transactions, clients, services, products, or tombstones
+  await assertFails(camilaViewOfAlice.collection("transactions").get());
+  await assertFails(camilaViewOfAlice.collection("clients").get());
+  await assertFails(camilaViewOfAlice.collection("services").get());
+  await assertFails(camilaViewOfAlice.collection("products").get());
+  await assertFails(camilaViewOfAlice.collection("tombstones").get());
+
+  // Camila CANNOT modify anything in Alice's workspace (strictly read-only)
+  await assertFails(
+    camilaViewOfAlice.collection("appointments").doc("appt_camila").update({ totalValue: 999 })
+  );
+  await assertFails(
+    camilaViewOfAlice.collection("professionals").doc("prof_1").update({ commissionPercent: 90 })
+  );
+  await assertFails(
+    camilaViewOfAlice.collection("settings").doc("1").update({ businessName: "Hacked" })
+  );
+
+  // When Alice revokes Camila's access (active: false or delete), Camila loses access immediately
+  await assertSucceeds(
+    aliceUserRef.collection("staff_members").doc("camila@test.com").update({ active: false, updatedAt: 1700000001000 })
+  );
+  await assertFails(
+    camilaViewOfAlice.collection("appointments").where("professionalId", "==", "prof_1").get()
+  );
+  await assertFails(camilaViewOfAlice.collection("blocked_times").get());
+});
+
+
 

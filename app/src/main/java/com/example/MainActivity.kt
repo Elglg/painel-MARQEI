@@ -75,6 +75,7 @@ import com.example.ui.screens.ClientesScreen
 import com.example.ui.screens.FinanceiroScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.SignInScreen
+import com.example.ui.screens.StaffModeScreen
 import com.example.ui.theme.MyApplicationTheme
 
 class MainActivity : ComponentActivity() {
@@ -116,9 +117,53 @@ class MainActivity : ComponentActivity() {
                     )
                 } else {
                     key(activeUser.uid) {
-                        val isAccessAllowed = currentSubscription?.isAccessAllowed(isAdmin) ?: true
+                        val activeStaffWorkspace by viewModel.activeStaffWorkspace.collectAsStateWithLifecycle()
+                        val staffWorkspaces by viewModel.staffWorkspaces.collectAsStateWithLifecycle()
+                        val staffAppointments by viewModel.staffAppointments.collectAsStateWithLifecycle()
+                        val staffBlockedTimes by viewModel.staffBlockedTimes.collectAsStateWithLifecycle()
+                        val staffSettings by viewModel.staffSettings.collectAsStateWithLifecycle()
+                        val staffProfessional by viewModel.staffProfessional.collectAsStateWithLifecycle()
+                        val isStaffSyncing by viewModel.isStaffSyncing.collectAsStateWithLifecycle()
+                        val staffTab by viewModel.staffTab.collectAsStateWithLifecycle()
+                        val staffAgendaDate by viewModel.staffAgendaDate.collectAsStateWithLifecycle()
+                        val staffCommissionsPeriod by viewModel.staffCommissionsPeriod.collectAsStateWithLifecycle()
+                        val selectedStaffAppointmentDetail by viewModel.selectedStaffAppointmentDetail.collectAsStateWithLifecycle()
 
-                        if (!isAccessAllowed) {
+                        val isAccessAllowed = currentSubscription?.isAccessAllowed(isAdmin) ?: true
+                        val currentStaffWorkspace = activeStaffWorkspace
+
+                        if (currentStaffWorkspace != null) {
+                            val staffSnackbarHostState = remember { SnackbarHostState() }
+                            LaunchedEffect(Unit) {
+                                viewModel.toastEvents.collect { msg ->
+                                    staffSnackbarHostState.showSnackbar(msg)
+                                }
+                            }
+                            StaffModeScreen(
+                                activeWorkspace = currentStaffWorkspace,
+                                allWorkspaces = staffWorkspaces,
+                                appointments = staffAppointments,
+                                blockedTimes = staffBlockedTimes,
+                                settings = staffSettings,
+                                professional = staffProfessional,
+                                userEmail = activeUser.email,
+                                isSyncing = isStaffSyncing,
+                                currentTab = staffTab,
+                                agendaDate = staffAgendaDate,
+                                commissionsPeriod = staffCommissionsPeriod,
+                                selectedAppointmentDetail = selectedStaffAppointmentDetail,
+                                snackbarHostState = staffSnackbarHostState,
+                                onTabSelected = { viewModel.setStaffTab(it) },
+                                onAgendaDateChange = { viewModel.setStaffAgendaDate(it) },
+                                onShiftAgendaDay = { viewModel.shiftStaffAgendaDate(it) },
+                                onCommissionsPeriodChange = { viewModel.setStaffCommissionsPeriod(it) },
+                                onAppointmentClick = { viewModel.selectedStaffAppointmentDetail.value = it },
+                                onDismissAppointmentDetail = { viewModel.selectedStaffAppointmentDetail.value = null },
+                                onSelectWorkspace = { viewModel.enterStaffWorkspace(it) },
+                                onExitToPersonalAccount = { viewModel.exitStaffWorkspaceToPersonal() },
+                                onSignOut = { viewModel.signOut() }
+                            )
+                        } else if (!isAccessAllowed) {
                             BlockedAccessScreen(
                                 subscription = currentSubscription,
                                 pixConfig = pixConfig,
@@ -127,7 +172,9 @@ class MainActivity : ComponentActivity() {
                                 onReportPayment = { viewModel.reportPixPayment() },
                                 onRefreshAccess = { viewModel.refreshSubscription() },
                                 onSignOut = { viewModel.signOut() },
-                                onOpenAdminPanel = if (isAdmin) { { viewModel.showAdminPanel.value = true } } else null
+                                onOpenAdminPanel = if (isAdmin) { { viewModel.showAdminPanel.value = true } } else null,
+                                staffWorkspaces = staffWorkspaces,
+                                onEnterStaffWorkspace = { viewModel.enterStaffWorkspace(it) }
                             )
                         } else {
                             MainAppContent(viewModel = viewModel)
@@ -294,6 +341,7 @@ fun MainAppContent(viewModel: MainViewModel) {
     val legacyOwnerlessSummary by viewModel.legacyOwnerlessSummary.collectAsStateWithLifecycle()
     val demoRecordsInspection by viewModel.demoRecordsInspection.collectAsStateWithLifecycle()
     val residualRecordsReview by viewModel.residualRecordsReview.collectAsStateWithLifecycle()
+    val staffWorkspaces by viewModel.staffWorkspaces.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -331,6 +379,10 @@ fun MainAppContent(viewModel: MainViewModel) {
                 isAdmin = isAdmin,
                 onPixClick = { viewModel.showPixSheet.value = true },
                 onAdminClick = { viewModel.showAdminPanel.value = true },
+                staffWorkspaceCount = staffWorkspaces.size,
+                onSwitchToStaffMode = {
+                    staffWorkspaces.firstOrNull()?.let { viewModel.enterStaffWorkspace(it) }
+                },
                 onEditBusinessNameClick = { viewModel.showEditBusinessNameDialog.value = true },
                 onNotificationsClick = { viewModel.showNotificationSettingsDialog.value = true },
                 onBackupClick = {
@@ -918,7 +970,20 @@ fun MainAppContent(viewModel: MainViewModel) {
                     availableOnline = availableOnline
                 )
             },
-            onDelete = { id -> viewModel.deleteProfessional(id) }
+            onDelete = { id -> viewModel.deleteProfessional(id) },
+            onSaveWithEmail = { id, name, specialty, phone, email, colorHex, commissionPercent, active, availableOnline ->
+                viewModel.saveProfessional(
+                    id = id,
+                    name = name,
+                    specialty = specialty,
+                    phone = phone,
+                    colorHex = colorHex,
+                    commissionPercent = commissionPercent,
+                    active = active,
+                    availableOnline = availableOnline,
+                    email = email
+                )
+            }
         )
     }
 

@@ -11,6 +11,7 @@ data class Professional(
     val name: String,
     val specialty: String = "",
     val phone: String = "",
+    val email: String = "",
     val colorHex: String = "#FF6B00",
     val commissionPercent: Double = 0.0,
     val active: Boolean = true,

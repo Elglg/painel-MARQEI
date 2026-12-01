@@ -86,7 +86,8 @@ fun AgendaScreen(
     isBusinessPlan: Boolean = false,
     professionals: List<Professional> = emptyList(),
     selectedProfessionalId: String? = null,
-    onSelectProfessional: (String?) -> Unit = {}
+    onSelectProfessional: (String?) -> Unit = {},
+    isReadOnly: Boolean = false
 ) {
     val context = LocalContext.current
     val isoDateFormat = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
@@ -135,7 +136,7 @@ fun AgendaScreen(
     val professionalsById = remember(professionals) {
         professionals.associateBy { it.id }
     }
-    val showProfessionalFilter = isBusinessPlan && activeProfessionals.isNotEmpty()
+    val showProfessionalFilter = !isReadOnly && isBusinessPlan && activeProfessionals.isNotEmpty()
 
     // Daily appointments & blocked times
     val dayAppts = remember(appointments, currentDate, showProfessionalFilter, selectedProfessionalId) {
@@ -372,7 +373,7 @@ fun AgendaScreen(
                 Spacer(modifier = Modifier.height(10.dp))
             }
 
-            if (pendingOnlineRequestsCount > 0) {
+            if (!isReadOnly && pendingOnlineRequestsCount > 0) {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -437,7 +438,9 @@ fun AgendaScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(slotHeight)
-                                    .clickable { onAddAppointmentClick(hourTime) }
+                                    .then(
+                                        if (isReadOnly) Modifier else Modifier.clickable { onAddAppointmentClick(hourTime) }
+                                    )
                                     .padding(start = 14.dp, top = 8.dp)
                                     .testTag("agenda_hour_label_$hour")
                             ) {
@@ -477,11 +480,13 @@ fun AgendaScreen(
                                     .height(slotHeight)
                                     .offset(y = yPos)
                             ) {
-                                // Clickable empty space to add appointment at this exact hour
+                                // Clickable empty space to add appointment at this exact hour (disabled in read-only mode)
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .clickable { onAddAppointmentClick(hourTime) }
+                                        .then(
+                                            if (isReadOnly) Modifier else Modifier.clickable { onAddAppointmentClick(hourTime) }
+                                        )
                                         .testTag("agenda_slot_$hour")
                                 )
 
@@ -513,7 +518,9 @@ fun AgendaScreen(
                                     .padding(start = 6.dp, end = 10.dp)
                                     .offset(y = yOffset)
                                     .height(cardH)
-                                    .clickable { onBlockedTimeClick(block) }
+                                    .then(
+                                        if (isReadOnly) Modifier else Modifier.clickable { onBlockedTimeClick(block) }
+                                    )
                                     .testTag("blocked_time_grid_card_${block.id}"),
                                 shape = RoundedCornerShape(12.dp),
                                 colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF7ED)),
@@ -679,22 +686,24 @@ fun AgendaScreen(
             Spacer(modifier = Modifier.height(12.dp))
         }
 
-        // Circular Orange Floating Action Button with + icon
-        FloatingActionButton(
-            onClick = { onAddAppointmentClick(null) },
-            containerColor = OrangePrimary,
-            contentColor = Color.White,
-            shape = CircleShape,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = 20.dp)
-                .testTag("add_appointment_fab")
-        ) {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = "Novo agendamento",
-                modifier = Modifier.size(28.dp)
-            )
+        // Circular Orange Floating Action Button with + icon (owner mode only)
+        if (!isReadOnly) {
+            FloatingActionButton(
+                onClick = { onAddAppointmentClick(null) },
+                containerColor = OrangePrimary,
+                contentColor = Color.White,
+                shape = CircleShape,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 20.dp, bottom = 20.dp)
+                    .testTag("add_appointment_fab")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "Novo agendamento",
+                    modifier = Modifier.size(28.dp)
+                )
+            }
         }
     }
 }

@@ -18,6 +18,52 @@ service cloud.firestore {
       );
     }
 
+    function authEmailLower() {
+      return (
+        'email' in request.auth.token &&
+        request.auth.token.email is string
+      ) ? request.auth.token.email.lower() : '';
+    }
+
+    function staffMemberDocPath(userId) {
+      return /databases/$(database)/documents/users/$(userId)/staff_members/$(authEmailLower());
+    }
+
+    function isActiveStaffMember(userId) {
+      return isAuthenticated() &&
+        authEmailLower().size() > 0 &&
+        exists(staffMemberDocPath(userId)) &&
+        get(staffMemberDocPath(userId)).data.active == true &&
+        get(staffMemberDocPath(userId)).data.professionalId is string &&
+        get(staffMemberDocPath(userId)).data.professionalId.size() > 0;
+    }
+
+    function staffProfessionalId(userId) {
+      return get(staffMemberDocPath(userId)).data.professionalId;
+    }
+
+    function isValidStaffAccessDoc(data, accessId) {
+      return data.keys().hasAll([
+        'ownerUid', 'professionalId', 'professionalName', 'businessName',
+        'staffEmail', 'colorHex', 'commissionPercent', 'active', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid', 'professionalId', 'professionalName', 'businessName',
+        'staffEmail', 'colorHex', 'commissionPercent', 'active', 'updatedAt'
+      ]) &&
+      data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+      data.professionalId is string && data.professionalId.size() >= 1 && data.professionalId.size() <= 128 &&
+      accessId == data.ownerUid + '__' + data.professionalId &&
+      data.professionalName is string && data.professionalName.size() <= 100 &&
+      data.businessName is string && data.businessName.size() <= 100 &&
+      data.staffEmail is string && data.staffEmail.size() >= 3 && data.staffEmail.size() <= 160 &&
+      data.staffEmail == data.staffEmail.lower() &&
+      data.colorHex is string && data.colorHex.size() <= 20 &&
+      data.commissionPercent is number && data.commissionPercent >= 0 && data.commissionPercent <= 100 &&
+      data.active is bool &&
+      data.updatedAt is int;
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -193,16 +239,56 @@ service cloud.firestore {
       }
     }
 
+    match /staff_access/{accessId} {
+      allow get: if isAuthenticated() && (
+        (resource == null && accessId.size() > request.auth.uid.size() + 2 && accessId[0:request.auth.uid.size() + 2] == request.auth.uid + '__') ||
+        (resource != null && existing().ownerUid == request.auth.uid) ||
+        (resource != null && authEmailLower().size() > 0 && existing().staffEmail == authEmailLower())
+      );
+      allow list: if isAuthenticated() && (
+        existing().ownerUid == request.auth.uid ||
+        (authEmailLower().size() > 0 && existing().staffEmail == authEmailLower())
+      );
+      allow create: if isOwner(incoming().ownerUid) && isValidStaffAccessDoc(incoming(), accessId);
+      allow update: if isOwner(existing().ownerUid) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().professionalId == existing().professionalId &&
+        isValidStaffAccessDoc(incoming(), accessId);
+      allow delete: if isAuthenticated() && (
+        (resource != null && existing().ownerUid == request.auth.uid) ||
+        (resource == null && accessId.size() > request.auth.uid.size() + 2 && accessId[0:request.auth.uid.size() + 2] == request.auth.uid + '__')
+      );
+    }
+
     match /users/{userId} {
       allow read: if isOwner(userId) || isAdmin();
       allow write: if isOwner(userId) || isAdmin();
+
+      match /staff_members/{memberEmail} {
+        allow read: if isOwner(userId) || (
+          isAuthenticated() && authEmailLower().size() > 0 && memberEmail == authEmailLower()
+        );
+        allow create, update: if isOwner(userId) &&
+          incoming().keys().hasAll(['professionalId', 'staffEmail', 'active', 'updatedAt']) &&
+          incoming().keys().hasOnly(['professionalId', 'staffEmail', 'active', 'updatedAt']) &&
+          incoming().professionalId is string && incoming().professionalId.size() >= 1 && incoming().professionalId.size() <= 128 &&
+          incoming().staffEmail == memberEmail &&
+          incoming().staffEmail == incoming().staffEmail.lower() &&
+          incoming().active is bool &&
+          incoming().updatedAt is int;
+        allow delete: if isOwner(userId);
+      }
 
       match /clients/{clientId} {
         allow read, write: if isOwner(userId);
       }
 
       match /appointments/{appointmentId} {
-        allow read, write: if isOwner(userId);
+        allow read: if isOwner(userId) || (
+          isActiveStaffMember(userId) &&
+          existing().professionalId == staffProfessionalId(userId)
+        );
+        allow write: if isOwner(userId);
       }
 
       match /transactions/{transactionId} {
@@ -218,15 +304,18 @@ service cloud.firestore {
       }
 
       match /settings/{settingsId} {
-        allow read, write: if isOwner(userId);
+        allow read: if isOwner(userId) || isActiveStaffMember(userId);
+        allow write: if isOwner(userId);
       }
 
       match /blockedTimes/{blockedId} {
-        allow read, write: if isOwner(userId);
+        allow read: if isOwner(userId) || isActiveStaffMember(userId);
+        allow write: if isOwner(userId);
       }
 
       match /blocked_times/{blockedId} {
-        allow read, write: if isOwner(userId);
+        allow read: if isOwner(userId) || isActiveStaffMember(userId);
+        allow write: if isOwner(userId);
       }
 
       match /tombstones/{tombstoneId} {
@@ -238,7 +327,11 @@ service cloud.firestore {
       }
 
       match /professionals/{professionalId} {
-        allow read, write: if isOwner(userId);
+        allow read: if isOwner(userId) || (
+          isActiveStaffMember(userId) &&
+          professionalId == staffProfessionalId(userId)
+        );
+        allow write: if isOwner(userId);
       }
     }
   }

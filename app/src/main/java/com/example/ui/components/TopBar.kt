@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
@@ -65,6 +66,8 @@ fun TopBar(
     isAdmin: Boolean = false,
     onPixClick: () -> Unit = {},
     onAdminClick: () -> Unit = {},
+    staffWorkspaceCount: Int = 0,
+    onSwitchToStaffMode: () -> Unit = {},
     onEditBusinessNameClick: () -> Unit,
     onNotificationsClick: () -> Unit,
     onBackupClick: () -> Unit
@@ -165,6 +168,25 @@ fun TopBar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+
+                if (staffWorkspaceCount > 0) {
+                    IconButton(
+                        onClick = onSwitchToStaffMode,
+                        modifier = Modifier
+                            .size(actionButtonSize)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFFDBEAFE))
+                            .testTag("topbar_switch_staff_mode")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Groups,
+                            contentDescription = "Entrar no Modo Equipe",
+                            tint = Color(0xFF1D4ED8),
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(actionSpacing))
                 }
 
                 // Botão Admin (Área do Dono do App)

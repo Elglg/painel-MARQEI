@@ -82,7 +82,18 @@ fun ProfessionalDialog(
         active: Boolean,
         availableOnline: Boolean
     ) -> Unit,
-    onDelete: ((String) -> Unit)? = null
+    onDelete: ((String) -> Unit)? = null,
+    onSaveWithEmail: ((
+        id: String?,
+        name: String,
+        specialty: String,
+        phone: String,
+        email: String,
+        colorHex: String,
+        commissionPercent: Double,
+        active: Boolean,
+        availableOnline: Boolean
+    ) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -90,6 +101,7 @@ fun ProfessionalDialog(
     var name by remember(professional?.id) { mutableStateOf(professional?.name.orEmpty()) }
     var specialty by remember(professional?.id) { mutableStateOf(professional?.specialty.orEmpty()) }
     var phone by remember(professional?.id) { mutableStateOf(professional?.phone.orEmpty()) }
+    var email by remember(professional?.id) { mutableStateOf(professional?.email.orEmpty()) }
     var colorHex by remember(professional?.id) {
         mutableStateOf(
             professional?.colorHex?.takeIf { it.isNotBlank() }
@@ -227,6 +239,31 @@ fun ProfessionalDialog(
                 )
             }
 
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it.trim().take(120) },
+                    label = { Text("E-mail do Google (Login no Modo Equipe)") },
+                    placeholder = { Text("Ex: camila@gmail.com") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("professional_email_input"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = OrangePrimary,
+                        unfocusedBorderColor = AppBorder
+                    )
+                )
+                Text(
+                    text = "Opcional: permite que a profissional entre no app pelo próprio celular vendo apenas a própria agenda e comissões.",
+                    fontSize = 11.5.sp,
+                    color = TextSoft,
+                    lineHeight = 15.sp
+                )
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "Cor na agenda",
@@ -345,17 +382,36 @@ fun ProfessionalDialog(
                         Toast.makeText(context, "Informe o nome do profissional", Toast.LENGTH_SHORT).show()
                         return@Button
                     }
+                    val cleanEmail = email.trim().lowercase(Locale.ROOT)
+                    if (cleanEmail.isNotEmpty() && !Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$").matches(cleanEmail)) {
+                        Toast.makeText(context, "Informe um e-mail válido do Google", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
                     val pct = commissionText.parseFiniteDoubleOrDefault(0.0).coerceIn(0.0, 100.0)
-                    onSave(
-                        professional?.id,
-                        trimmed,
-                        specialty.trim(),
-                        phone.trim(),
-                        colorHex,
-                        pct,
-                        active,
-                        availableOnline
-                    )
+                    if (onSaveWithEmail != null) {
+                        onSaveWithEmail(
+                            professional?.id,
+                            trimmed,
+                            specialty.trim(),
+                            phone.trim(),
+                            cleanEmail,
+                            colorHex,
+                            pct,
+                            active,
+                            availableOnline
+                        )
+                    } else {
+                        onSave(
+                            professional?.id,
+                            trimmed,
+                            specialty.trim(),
+                            phone.trim(),
+                            colorHex,
+                            pct,
+                            active,
+                            availableOnline
+                        )
+                    }
                 },
                 modifier = Modifier
                     .fillMaxWidth()

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ExitToApp
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.Refresh
@@ -65,6 +66,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.PixConfig
+import com.example.data.model.StaffWorkspaceLink
 import com.example.data.model.UserSubscription
 import com.example.ui.theme.AppBorder
 import com.example.ui.theme.GreenSuccess
@@ -90,7 +92,9 @@ fun BlockedAccessScreen(
     onReportPayment: () -> Unit,
     onRefreshAccess: () -> Unit,
     onSignOut: () -> Unit,
-    onOpenAdminPanel: (() -> Unit)? = null
+    onOpenAdminPanel: (() -> Unit)? = null,
+    staffWorkspaces: List<StaffWorkspaceLink> = emptyList(),
+    onEnterStaffWorkspace: (StaffWorkspaceLink) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -264,6 +268,63 @@ fun BlockedAccessScreen(
                             color = TextPrimary,
                             lineHeight = 16.5.sp
                         )
+                    }
+                }
+            }
+
+            if (staffWorkspaces.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("blocked_staff_invites_card"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF6FF)),
+                    border = BorderStroke(1.5.dp, Color(0xFF93C5FD))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Groups,
+                                contentDescription = null,
+                                tint = Color(0xFF1D4ED8),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Acesso liberado como Equipe!",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF1E3A8A)
+                            )
+                        }
+                        Text(
+                            text = "Você está vinculado(a) a um salão no Plano Business. Entre no Modo Equipe gratuitamente:",
+                            fontSize = 12.sp,
+                            color = TextPrimary,
+                            lineHeight = 16.sp
+                        )
+                        staffWorkspaces.forEach { link ->
+                            Button(
+                                onClick = { onEnterStaffWorkspace(link) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("blocked_enter_staff_${link.docId}"),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4ED8))
+                            ) {
+                                Text(
+                                    text = "Entrar em ${link.businessName.ifBlank { "Salão" }} (${link.professionalName})",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
                     }
                 }
             }

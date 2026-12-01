@@ -24,6 +24,9 @@ class AgendamentoApp : Application() {
     lateinit var subscriptionRepository: com.example.data.repository.SubscriptionRepository
         private set
 
+    lateinit var staffWorkspaceRepository: com.example.data.repository.StaffWorkspaceRepository
+        private set
+
     var firebaseAuth: FirebaseAuth? = null
         private set
 
@@ -38,6 +41,7 @@ class AgendamentoApp : Application() {
         }
         val initialUid = firebaseAuth?.currentUser?.uid
         subscriptionRepository = com.example.data.repository.SubscriptionRepository(this)
+        staffWorkspaceRepository = com.example.data.repository.StaffWorkspaceRepository(this)
         syncManager = FirestoreSyncManager(this, database.appDao(), firebaseAuth)
         repository = AppRepository(database.appDao(), syncManager, initialUid)
 

@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.Locale
 import java.util.UUID
 
 data class RestoreResult(
@@ -697,18 +698,33 @@ class AppRepository(
         return dao.getProfessionalById(id, uid)
     }
 
+    suspend fun hasDuplicateProfessionalEmail(
+        email: String,
+        excludeProfessionalId: String? = null
+    ): Boolean {
+        val uid = requireActiveUid() ?: return false
+        val normalized = email.trim().lowercase(Locale.ROOT)
+        if (normalized.isBlank()) return false
+        return dao.getAllProfessionalsSync(uid).any { prof ->
+            prof.id != excludeProfessionalId &&
+                prof.email.trim().lowercase(Locale.ROOT) == normalized
+        }
+    }
+
     suspend fun insertProfessional(professional: Professional) {
         val uid = requireActiveUid() ?: return
         val existing = dao.getProfessionalById(professional.id, uid)
+        val cleanEmail = professional.email.trim().lowercase(Locale.ROOT)
         val now = System.currentTimeMillis()
         val scoped = professional.copy(
             ownerUid = uid,
+            email = cleanEmail,
             commissionPercent = professional.commissionPercent.coerceIn(0.0, 100.0),
             updatedAt = if (existing != null) maxOf(now, existing.updatedAt + 1L) else maxOf(professional.updatedAt, now)
         )
         dao.deleteTombstone(scoped.id, uid)
         dao.insertProfessional(scoped)
-        syncManager?.pushProfessional(scoped, uid)
+        syncManager?.pushProfessional(scoped, uid, existing?.email)
         if (existing != null && existing.name != scoped.name && scoped.name.isNotBlank()) {
             propagateProfessionalNameSnapshot(uid, scoped.id, scoped.name)
         }
@@ -719,9 +735,11 @@ class AppRepository(
         val now = System.currentTimeMillis()
         val resolvedId = professional.id.ifBlank { UUID.randomUUID().toString() }
         val existing = if (professional.id.isNotBlank()) dao.getProfessionalById(professional.id, uid) else null
+        val cleanEmail = professional.email.trim().lowercase(Locale.ROOT)
         val toSave = if (professional.id.isBlank()) {
             professional.copy(
                 id = resolvedId,
+                email = cleanEmail,
                 commissionPercent = professional.commissionPercent.coerceIn(0.0, 100.0),
                 createdAt = now,
                 updatedAt = now,
@@ -729,6 +747,7 @@ class AppRepository(
             )
         } else {
             professional.copy(
+                email = cleanEmail,
                 commissionPercent = professional.commissionPercent.coerceIn(0.0, 100.0),
                 updatedAt = if (existing != null) maxOf(now, existing.updatedAt + 1L) else now,
                 ownerUid = uid
@@ -736,7 +755,7 @@ class AppRepository(
         }
         dao.deleteTombstone(toSave.id, uid)
         dao.insertProfessional(toSave)
-        syncManager?.pushProfessional(toSave, uid)
+        syncManager?.pushProfessional(toSave, uid, existing?.email)
         if (existing != null && existing.name != toSave.name && toSave.name.isNotBlank()) {
             propagateProfessionalNameSnapshot(uid, toSave.id, toSave.name)
         }

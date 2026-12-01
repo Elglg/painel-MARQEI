@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import java.util.Locale
 
 class FirestoreSyncManager(
     private val context: Context,
@@ -107,6 +108,7 @@ class FirestoreSyncManager(
                 ) {
                     syncPublicBookingMirror(userId)
                 }
+                syncAllStaffAccessForOwner(userId)
             }
         }
     }
@@ -715,6 +717,7 @@ class FirestoreSyncManager(
                                                 name = doc.getString("name") ?: "",
                                                 specialty = doc.getString("specialty") ?: "",
                                                 phone = doc.getString("phone") ?: "",
+                                                email = doc.getString("email")?.trim()?.lowercase(Locale.ROOT) ?: "",
                                                 colorHex = doc.getString("colorHex") ?: "#FF6B00",
                                                 commissionPercent = doc.getDouble("commissionPercent") ?: 0.0,
                                                 active = doc.getBoolean("active") ?: true,
@@ -1121,6 +1124,7 @@ class FirestoreSyncManager(
                     name = doc.getString("name") ?: "",
                     specialty = doc.getString("specialty") ?: "",
                     phone = doc.getString("phone") ?: "",
+                    email = doc.getString("email")?.trim()?.lowercase(Locale.ROOT) ?: "",
                     colorHex = doc.getString("colorHex") ?: "#FF6B00",
                     commissionPercent = doc.getDouble("commissionPercent") ?: 0.0,
                     active = doc.getBoolean("active") ?: true,
@@ -1160,6 +1164,9 @@ class FirestoreSyncManager(
                     if (activeSettings?.onlineBookingEnabled == true) {
                         syncPublicBookingMirror(userId)
                     }
+                }
+                if (confirmedBusinessPlanAccess != null) {
+                    syncAllStaffAccessForOwner(userId)
                 }
             }
 
@@ -1371,12 +1378,17 @@ class FirestoreSyncManager(
         }
     }
 
-    fun pushProfessional(professional: Professional, userId: String? = activeUserId ?: auth?.currentUser?.uid) {
+    fun pushProfessional(
+        professional: Professional,
+        userId: String? = activeUserId ?: auth?.currentUser?.uid,
+        previousEmail: String? = null
+    ) {
         val uid = userId?.takeIf { it.isNotBlank() } ?: return
         if (!isSessionActive(uid)) return
         if (professional.ownerUid.isNotBlank() && professional.ownerUid != uid) return
         val firestore = db ?: return
-        val stamped = professional.copy(ownerUid = uid)
+        val cleanEmail = professional.email.trim().lowercase(Locale.ROOT)
+        val stamped = professional.copy(ownerUid = uid, email = cleanEmail)
         scope?.launch {
             if (!isSessionActive(uid)) return@launch
             try {
@@ -1389,10 +1401,153 @@ class FirestoreSyncManager(
                     .collection("tombstones").document(stamped.id)
                     .delete()
                     .await()
+                syncStaffAccessForProfessional(uid, stamped, previousEmail)
                 syncPublicBookingMirror(uid)
             } catch (e: Throwable) {
                 Log.e(TAG, "Error pushing professional ${stamped.id}", e)
             }
+        }
+    }
+
+    private suspend fun syncStaffAccessForProfessional(
+        userId: String,
+        prof: Professional,
+        previousEmail: String? = null
+    ) {
+        if (!isSessionActive(userId)) return
+        val firestore = db ?: return
+        val cleanNewEmail = prof.email.trim().lowercase(Locale.ROOT)
+        val cleanOldEmail = previousEmail?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val userDoc = firestore.collection("users").document(userId)
+        val accessDocId = "${userId}__${prof.id}"
+
+        try {
+            val existingAccess = try {
+                firestore.collection("staff_access").document(accessDocId).get().await()
+            } catch (_: Throwable) {
+                null
+            }
+            val remoteOldEmail = existingAccess?.getString("staffEmail")?.trim()?.lowercase(Locale.ROOT).orEmpty()
+
+            if (cleanOldEmail.isNotBlank() && cleanOldEmail != cleanNewEmail) {
+                try {
+                    userDoc.collection("staff_members").document(cleanOldEmail).delete().await()
+                } catch (_: Throwable) {}
+            }
+            if (remoteOldEmail.isNotBlank() && remoteOldEmail != cleanNewEmail) {
+                try {
+                    userDoc.collection("staff_members").document(remoteOldEmail).delete().await()
+                } catch (_: Throwable) {}
+            }
+
+            if (cleanNewEmail.isBlank()) {
+                if (existingAccess == null || existingAccess.exists()) {
+                    try {
+                        firestore.collection("staff_access").document(accessDocId).delete().await()
+                    } catch (_: Throwable) {}
+                }
+                return
+            }
+
+            val ownerHasBusiness = confirmedBusinessPlanAccess == true
+            val isLinkActive = prof.active && ownerHasBusiness
+            val businessName = dao.getSettingsSync(userId)?.businessName?.trim()
+                ?.ifBlank { "Meu Negócio" } ?: "Meu Negócio"
+            val now = System.currentTimeMillis()
+
+            val accessPayload = hashMapOf<String, Any>(
+                "ownerUid" to userId,
+                "professionalId" to prof.id,
+                "professionalName" to prof.name.trim().take(100),
+                "businessName" to businessName.take(100),
+                "staffEmail" to cleanNewEmail.take(160),
+                "colorHex" to prof.colorHex.trim().ifBlank { "#FF6B00" }.take(20),
+                "commissionPercent" to prof.commissionPercent.coerceIn(0.0, 100.0),
+                "active" to isLinkActive,
+                "updatedAt" to now
+            )
+            firestore.collection("staff_access").document(accessDocId).set(accessPayload).await()
+
+            val memberPayload = hashMapOf<String, Any>(
+                "professionalId" to prof.id,
+                "staffEmail" to cleanNewEmail.take(160),
+                "active" to isLinkActive,
+                "updatedAt" to now
+            )
+            userDoc.collection("staff_members").document(cleanNewEmail).set(memberPayload).await()
+        } catch (e: Throwable) {
+            Log.w(TAG, "Error syncing staff access for prof=${prof.id}", e)
+        }
+    }
+
+    suspend fun syncAllStaffAccessForOwner(userId: String) {
+        if (!isSessionActive(userId)) return
+        val firestore = db ?: return
+        try {
+            val localProfs = dao.getAllProfessionalsSync(userId)
+            val validEmails = localProfs.mapNotNull { prof ->
+                prof.email.trim().lowercase(Locale.ROOT).takeIf { it.isNotBlank() }
+            }.toSet()
+            val validProfIdsWithEmail = localProfs.filter { it.email.isNotBlank() }.map { it.id }.toSet()
+
+            for (prof in localProfs) {
+                if (!isSessionActive(userId)) return
+                syncStaffAccessForProfessional(userId, prof)
+            }
+
+            val userDoc = firestore.collection("users").document(userId)
+            val existingMembers = userDoc.collection("staff_members").get().await()
+            for (doc in existingMembers.documents) {
+                if (doc.id !in validEmails) {
+                    try { doc.reference.delete().await() } catch (_: Throwable) {}
+                }
+            }
+
+            val existingAccessDocs = firestore.collection("staff_access")
+                .whereEqualTo("ownerUid", userId)
+                .get()
+                .await()
+            for (doc in existingAccessDocs.documents) {
+                val profId = doc.getString("professionalId").orEmpty()
+                if (profId !in validProfIdsWithEmail) {
+                    try { doc.reference.delete().await() } catch (_: Throwable) {}
+                }
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "Error syncing all staff access for user=$userId", e)
+        }
+    }
+
+    private suspend fun cleanupStaffAccessForProfessional(
+        userId: String,
+        professionalId: String,
+        knownEmail: String? = null
+    ) {
+        val firestore = db ?: return
+        val accessDocId = "${userId}__${professionalId}"
+        val userDoc = firestore.collection("users").document(userId)
+        try {
+            val existingAccess = try {
+                firestore.collection("staff_access").document(accessDocId).get().await()
+            } catch (_: Throwable) {
+                null
+            }
+            val remoteEmail = existingAccess?.getString("staffEmail")?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            val cleanKnown = knownEmail?.trim()?.lowercase(Locale.ROOT).orEmpty()
+
+            if (existingAccess == null || existingAccess.exists()) {
+                try {
+                    firestore.collection("staff_access").document(accessDocId).delete().await()
+                } catch (_: Throwable) {}
+            }
+            if (remoteEmail.isNotBlank()) {
+                try { userDoc.collection("staff_members").document(remoteEmail).delete().await() } catch (_: Throwable) {}
+            }
+            if (cleanKnown.isNotBlank() && cleanKnown != remoteEmail) {
+                try { userDoc.collection("staff_members").document(cleanKnown).delete().await() } catch (_: Throwable) {}
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "Error cleaning up staff access for prof=$professionalId", e)
         }
     }
 
@@ -1483,6 +1638,7 @@ class FirestoreSyncManager(
                     .collection("settings").document(AppSettings.DEFAULT_ID.toString())
                     .set(stamped, SetOptions.merge())
                     .await()
+                syncAllStaffAccessForOwner(uid)
                 syncPublicBookingMirror(uid)
             } catch (e: Throwable) {
                 Log.e(TAG, "Error pushing settings", e)
@@ -1791,6 +1947,9 @@ class FirestoreSyncManager(
                         "deletedAt" to tombstone.deletedAt
                     )
                 ).await()
+                if (entityType == "professional") {
+                    cleanupStaffAccessForProfessional(uid, entityId)
+                }
                 if (entityType in listOf("appointment", "blocked_time", "service", "professional")) {
                     syncPublicBookingMirror(uid)
                 }
@@ -1807,12 +1966,24 @@ class FirestoreSyncManager(
             _isSyncing.value = true
             val userDoc = firestore.collection("users").document(userId)
 
-            val collections = listOf("clients", "services", "appointments", "blocked_times", "settings", "tombstones", "transactions", "products", "professionals")
+            val collections = listOf("clients", "services", "appointments", "blocked_times", "settings", "tombstones", "transactions", "products", "professionals", "staff_members")
             for (col in collections) {
                 val docs = userDoc.collection(col).get().await()
                 for (d in docs.documents) {
                     d.reference.delete().await()
                 }
+            }
+
+            try {
+                val staffAccessDocs = firestore.collection("staff_access")
+                    .whereEqualTo("ownerUid", userId)
+                    .get()
+                    .await()
+                for (accessDoc in staffAccessDocs.documents) {
+                    accessDoc.reference.delete().await()
+                }
+            } catch (e: Throwable) {
+                Log.w(TAG, "Error wiping staff_access documents for $userId", e)
             }
 
             try {

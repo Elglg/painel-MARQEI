@@ -162,12 +162,30 @@
         "phone": { "type": "string", "description": "Internal contact phone" },
         "colorHex": { "type": "string", "description": "Hex color for calendar badge" },
         "commissionPercent": { "type": "number", "description": "Default commission percentage (0-100)" },
+        "email": { "type": "string", "description": "Optional lowercase Google account email for staff login access" },
         "active": { "type": "boolean", "description": "Whether active for scheduling" },
         "availableOnline": { "type": "boolean", "description": "Whether visible on public booking link" },
         "createdAt": { "type": "integer", "description": "Creation timestamp ms" },
         "updatedAt": { "type": "integer", "description": "Update timestamp ms" }
       },
       "required": ["name"]
+    },
+    "StaffAccess": {
+      "title": "StaffAccess",
+      "description": "Email-based link allowing a Business team professional to view only her own schedule and commissions",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "description": "Business owner Firebase Auth UID" },
+        "professionalId": { "type": "string", "description": "Linked Professional document ID" },
+        "professionalName": { "type": "string", "description": "Professional display name" },
+        "businessName": { "type": "string", "description": "Salon/studio display name" },
+        "staffEmail": { "type": "string", "description": "Lowercase Google Sign-In email of the staff member" },
+        "colorHex": { "type": "string", "description": "Calendar accent color hex" },
+        "commissionPercent": { "type": "number", "description": "Default commission percentage" },
+        "active": { "type": "boolean", "description": "Whether staff login access is currently enabled" },
+        "updatedAt": { "type": "integer", "description": "Last update timestamp ms" }
+      },
+      "required": ["ownerUid", "professionalId", "staffEmail", "active"]
     },
     "PublicBookingProfile": {
       "title": "PublicBookingProfile",
