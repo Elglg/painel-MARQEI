@@ -16,10 +16,12 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
 import com.example.data.model.Appointment
+import com.example.data.model.AppointmentServiceEntry
 import com.example.data.model.AppSettings
 import com.example.data.model.BlockedTime
 import com.example.data.model.Client
 import com.example.data.model.OnlineBookingRequest
+import com.example.data.model.Professional
 import com.example.data.model.ServiceItem
 import com.example.data.repository.AppRepository
 import com.example.ui.dialogs.BookingLinkSheet
@@ -581,5 +583,362 @@ class OnlineBookingFeatureTest {
         composeRule.onNodeWithTag("approve_request_button_req-free").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals("req-free", approvedId)
+    }
+
+    @Test
+    fun bookingLinkUtils_pendingRequestsBlockSlotsScopedByProfessional() {
+        val today = LocalDate.of(2026, 12, 1)
+        val pendingBruno = OnlineBookingRequest(
+            id = "req-bruno-9h",
+            ownerUid = uidA,
+            date = "2026-12-02",
+            time = "09:00",
+            durationMinutes = 60,
+            status = OnlineBookingRequest.STATUS_PENDING,
+            professionalId = "prof-bruno",
+            professionalName = "Bruno",
+            serviceName = "Corte + Barba"
+        )
+        val approvedAlreadyInAppts = OnlineBookingRequest(
+            id = "req-approved",
+            ownerUid = uidA,
+            date = "2026-12-02",
+            time = "11:00",
+            durationMinutes = 30,
+            status = OnlineBookingRequest.STATUS_APPROVED,
+            professionalId = "prof-bruno"
+        )
+        val rejected = OnlineBookingRequest(
+            id = "req-rejected",
+            ownerUid = uidA,
+            date = "2026-12-02",
+            time = "13:00",
+            durationMinutes = 30,
+            status = OnlineBookingRequest.STATUS_REJECTED,
+            professionalId = "prof-bruno"
+        )
+
+        val slots = BookingLinkUtils.computeFutureBusySlots(
+            appointments = emptyList(),
+            blockedTimes = emptyList(),
+            startDate = today,
+            maxDaysAhead = 15,
+            pendingRequests = listOf(pendingBruno, approvedAlreadyInAppts, rejected)
+        )
+
+        assertEquals(1, slots.size)
+        assertEquals("2026-12-02", slots[0].date)
+        assertEquals("09:00", slots[0].startTime)
+        assertEquals(60, slots[0].durationMinutes)
+        assertEquals("prof-bruno", slots[0].professionalId)
+    }
+
+    @Test
+    fun repository_approveMultiServiceRequest_itemizesAppointmentAndEnforcesCombinedConflict() = runBlocking {
+        repository.setActiveUser(uidA)
+
+        val profBruno = Professional(
+            id = "prof-bruno",
+            name = "Bruno",
+            specialty = "Cabeleireiro",
+            commissionPercent = 40.0,
+            active = true,
+            availableOnline = true,
+            ownerUid = uidA
+        )
+        repository.insertProfessional(profBruno)
+
+        val srvCorte = ServiceItem(id = "srv-corte", name = "Corte", price = 50.0, durationMinutes = 30, ownerUid = uidA)
+        val srvBarba = ServiceItem(id = "srv-barba", name = "Barba", price = 35.0, durationMinutes = 30, ownerUid = uidA)
+        val srvSobr = ServiceItem(id = "srv-sobr", name = "Sobrancelha", price = 20.0, durationMinutes = 15, ownerUid = uidA)
+        repository.insertService(srvCorte)
+        repository.insertService(srvBarba)
+        repository.insertService(srvSobr)
+
+        // Existing appointment for Bruno at 10:00 (30 min) -> so a 75 min multi-service starting at 09:00 (09:00-10:15) MUST conflict!
+        val blockerClient = Client(id = "cli-blocker", name = "Lucas 10h", phone = "11911112222", ownerUid = uidA)
+        repository.insertClient(blockerClient)
+        repository.insertAppointment(
+            Appointment(
+                id = "appt-10h",
+                clientId = blockerClient.id,
+                service = "Corte",
+                date = "2026-12-18",
+                time = "10:00",
+                duration = 30,
+                value = 50.0,
+                ownerUid = uidA,
+                professionalId = profBruno.id,
+                professionalNameSnapshot = profBruno.name
+            )
+        )
+
+        val multiEntries = listOf(
+            AppointmentServiceEntry(serviceId = "srv-corte", name = "Corte", price = 50.0, durationMinutes = 30),
+            AppointmentServiceEntry(serviceId = "srv-barba", name = "Barba", price = 35.0, durationMinutes = 30),
+            AppointmentServiceEntry(serviceId = "srv-sobr", name = "Sobrancelha", price = 20.0, durationMinutes = 15)
+        )
+
+        val conflictReq = OnlineBookingRequest(
+            id = "req-multi-conflict",
+            slug = "barbearia-bruno",
+            ownerUid = uidA,
+            clientName = "Pedro Conflito",
+            clientPhone = "11933334444",
+            serviceId = "srv-corte,srv-barba,srv-sobr",
+            serviceName = "Corte + Barba + Sobrancelha",
+            servicePrice = 105.0,
+            durationMinutes = 75,
+            date = "2026-12-18",
+            time = "09:00",
+            professionalId = profBruno.id,
+            professionalName = profBruno.name,
+            servicesJson = Appointment.encodeServices(multiEntries)
+        )
+        repository.insertOnlineBookingRequest(conflictReq)
+
+        val conflictRes = repository.approveBookingRequest(conflictReq.id)
+        assertFalse(conflictRes.success)
+
+        // Same multi-service package at 11:00 succeeds and stores all 3 services itemized in Appointment.servicesJson
+        val freeReq = conflictReq.copy(
+            id = "req-multi-ok",
+            clientName = "Marcos Livre",
+            clientPhone = "11944445555",
+            time = "11:00"
+        )
+        repository.insertOnlineBookingRequest(freeReq)
+
+        val okRes = repository.approveBookingRequest(freeReq.id)
+        assertTrue(okRes.success)
+        val appt = okRes.appointment
+        assertNotNull(appt)
+        assertEquals("Corte + Barba + Sobrancelha", appt!!.service)
+        assertEquals(75, appt.duration)
+        assertEquals(105.0, appt.value, 0.001)
+        assertEquals(profBruno.id, appt.professionalId)
+
+        val itemized = appt.resolvedServices()
+        assertEquals(3, itemized.size)
+        assertEquals("Corte", itemized[0].name)
+        assertEquals("Barba", itemized[1].name)
+        assertEquals("Sobrancelha", itemized[2].name)
+        assertEquals(20.0, itemized[2].price, 0.001)
+    }
+
+    @Test
+    fun roomMigration9To10_preservesExistingDataAndAddsServicesJson() {
+        val dbName = "migration_9_to_10_test.db"
+        context.deleteDatabase(dbName)
+
+        val v9Helper = object : SQLiteOpenHelper(context, dbName, null, 9) {
+            override fun onCreate(sqDb: SQLiteDatabase) {
+                sqDb.execSQL(
+                    """
+                    CREATE TABLE `clients` (
+                        `id` TEXT NOT NULL, `name` TEXT NOT NULL, `phone` TEXT NOT NULL,
+                        `type` TEXT NOT NULL, `notes` TEXT NOT NULL, `customSince` TEXT,
+                        `customLastVisit` TEXT, `birthday` TEXT, `createdAt` INTEGER NOT NULL,
+                        `ownerUid` TEXT NOT NULL DEFAULT '', `archived` INTEGER NOT NULL DEFAULT 0,
+                        `archivedAt` INTEGER, `updatedAt` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`ownerUid`, `id`)
+                    )
+                    """.trimIndent()
+                )
+                sqDb.execSQL(
+                    """
+                    CREATE TABLE `services` (
+                        `id` TEXT NOT NULL, `name` TEXT NOT NULL, `price` REAL NOT NULL,
+                        `durationMinutes` INTEGER NOT NULL, `ownerUid` TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY(`ownerUid`, `id`)
+                    )
+                    """.trimIndent()
+                )
+                sqDb.execSQL(
+                    """
+                    CREATE TABLE `appointments` (
+                        `id` TEXT NOT NULL, `clientId` TEXT NOT NULL, `service` TEXT NOT NULL,
+                        `date` TEXT NOT NULL, `time` TEXT NOT NULL, `duration` INTEGER NOT NULL,
+                        `value` REAL NOT NULL, `paidValue` REAL NOT NULL, `status` TEXT NOT NULL,
+                        `paymentStatus` TEXT NOT NULL, `notes` TEXT NOT NULL, `transId` TEXT,
+                        `paidAt` INTEGER, `recurringFrom` TEXT, `createdAt` INTEGER NOT NULL,
+                        `ownerUid` TEXT NOT NULL DEFAULT '', `servicesJson` TEXT NOT NULL DEFAULT '',
+                        `clientNameSnapshot` TEXT NOT NULL DEFAULT '', `updatedAt` INTEGER NOT NULL DEFAULT 0,
+                        `professionalId` TEXT, `professionalNameSnapshot` TEXT NOT NULL DEFAULT '',
+                        `commissionPercent` REAL,
+                        PRIMARY KEY(`ownerUid`, `id`)
+                    )
+                    """.trimIndent()
+                )
+                sqDb.execSQL(
+                    """
+                    CREATE TABLE `blocked_times` (
+                        `id` TEXT NOT NULL, `date` TEXT NOT NULL, `startTime` TEXT NOT NULL,
+                        `endTime` TEXT NOT NULL, `reason` TEXT NOT NULL, `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL, `ownerUid` TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY(`ownerUid`, `id`)
+                    )
+                    """.trimIndent()
+                )
+                sqDb.execSQL(
+                    """
+                    CREATE TABLE `app_settings` (
+                        `id` INTEGER NOT NULL, `businessName` TEXT NOT NULL, `businessSubtitle` TEXT NOT NULL,
+                        `notificationsEnabled` INTEGER NOT NULL, `reminderMinutesBefore` INTEGER NOT NULL,
+                        `notifyCancelledAppointments` INTEGER NOT NULL, `notifyClientBirthday` INTEGER NOT NULL,
+                        `notifyClientArrived` INTEGER NOT NULL, `notifyNewClient` INTEGER NOT NULL,
+                        `notifyOnlineBookingRequest` INTEGER NOT NULL, `notifyUpcomingReminder` INTEGER NOT NULL,
+                        `businessLogoBase64` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL,
+                        `ownerUid` TEXT NOT NULL DEFAULT '', `onlineBookingEnabled` INTEGER NOT NULL DEFAULT 0,
+                        `bookingSlug` TEXT NOT NULL DEFAULT '', `bookingWorkingDays` TEXT NOT NULL DEFAULT '1,2,3,4,5,6',
+                        `bookingStartHour` TEXT NOT NULL DEFAULT '08:00', `bookingEndHour` TEXT NOT NULL DEFAULT '19:00',
+                        `bookingSlotStepMinutes` INTEGER NOT NULL DEFAULT 30, `bookingMinAdvanceHours` INTEGER NOT NULL DEFAULT 2,
+                        `bookingMaxDaysAhead` INTEGER NOT NULL DEFAULT 30, `bookingBaseUrl` TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY(`ownerUid`, `id`)
+                    )
+                    """.trimIndent()
+                )
+                sqDb.execSQL(
+                    """
+                    CREATE TABLE `sync_tombstones` (
+                        `entityId` TEXT NOT NULL, `entityType` TEXT NOT NULL,
+                        `deletedAt` INTEGER NOT NULL, `ownerUid` TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY(`ownerUid`, `entityId`)
+                    )
+                    """.trimIndent()
+                )
+                sqDb.execSQL(
+                    """
+                    CREATE TABLE `products` (
+                        `id` TEXT NOT NULL, `name` TEXT NOT NULL, `qty` INTEGER NOT NULL,
+                        `minQty` INTEGER NOT NULL, `cost` REAL NOT NULL, `price` REAL NOT NULL,
+                        `ownerUid` TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY(`ownerUid`, `id`)
+                    )
+                    """.trimIndent()
+                )
+                sqDb.execSQL(
+                    """
+                    CREATE TABLE `transactions` (
+                        `id` TEXT NOT NULL, `type` TEXT NOT NULL, `desc` TEXT NOT NULL,
+                        `value` REAL NOT NULL, `date` TEXT NOT NULL, `clientId` TEXT,
+                        `paymentMethod` TEXT, `appointmentId` TEXT, `auto` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL, `ownerUid` TEXT NOT NULL DEFAULT '',
+                        `clientNameSnapshot` TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY(`ownerUid`, `id`)
+                    )
+                    """.trimIndent()
+                )
+                sqDb.execSQL(
+                    """
+                    CREATE TABLE `professionals` (
+                        `id` TEXT NOT NULL, `name` TEXT NOT NULL, `specialty` TEXT NOT NULL,
+                        `phone` TEXT NOT NULL, `email` TEXT NOT NULL DEFAULT '', `colorHex` TEXT NOT NULL,
+                        `commissionPercent` REAL NOT NULL, `active` INTEGER NOT NULL,
+                        `availableOnline` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL, `ownerUid` TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY(`ownerUid`, `id`)
+                    )
+                    """.trimIndent()
+                )
+                sqDb.execSQL(
+                    """
+                    CREATE TABLE `online_booking_requests` (
+                        `id` TEXT NOT NULL, `slug` TEXT NOT NULL, `ownerUid` TEXT NOT NULL DEFAULT '',
+                        `clientName` TEXT NOT NULL, `clientPhone` TEXT NOT NULL, `serviceId` TEXT NOT NULL,
+                        `serviceName` TEXT NOT NULL, `servicePrice` REAL NOT NULL, `durationMinutes` INTEGER NOT NULL,
+                        `date` TEXT NOT NULL, `time` TEXT NOT NULL, `notes` TEXT NOT NULL,
+                        `status` TEXT NOT NULL, `appointmentId` TEXT, `clientId` TEXT,
+                        `rejectionReason` TEXT, `source` TEXT NOT NULL, `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL, `professionalId` TEXT, `professionalName` TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY(`ownerUid`, `id`)
+                    )
+                    """.trimIndent()
+                )
+
+                sqDb.execSQL(
+                    "INSERT INTO `clients` VALUES ('cli-karol', 'Karol Legacy', '11999990000', 'vip', '', NULL, NULL, NULL, 100, '$uidA', 0, NULL, 100)"
+                )
+                sqDb.execSQL(
+                    "INSERT INTO `professionals` VALUES ('prof-bruno', 'Bruno', 'Corte', '11988880000', 'bruno@salao.com', '#FF6B00', 40.0, 1, 1, 100, 100, '$uidA')"
+                )
+                sqDb.execSQL(
+                    "INSERT INTO `online_booking_requests` VALUES ('req-v9', 'studio-karol', '$uidA', 'Julia V9', '11977776666', 's1', 'Escova', 60.0, 40, '2026-12-20', '15:00', '', 'pendente', NULL, NULL, NULL, 'web_link', 100, 100, 'prof-bruno', 'Bruno')"
+                )
+            }
+
+            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        v9Helper.writableDatabase.close()
+        v9Helper.close()
+
+        val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(*AppDatabase.ALL_MIGRATIONS)
+            .allowMainThreadQueries()
+            .build()
+
+        runBlocking {
+            val dao = migratedDb.appDao()
+            val clients = dao.getAllClientsSync(uidA)
+            assertEquals(1, clients.size)
+            assertEquals("Karol Legacy", clients[0].name)
+
+            val profs = dao.getAllProfessionalsSync(uidA)
+            assertEquals(1, profs.size)
+            assertEquals("bruno@salao.com", profs[0].email)
+
+            val req = dao.getOnlineBookingRequestById("req-v9", uidA)
+            assertNotNull(req)
+            assertEquals("", req!!.servicesJson)
+            assertEquals(1, req.resolvedServices().size)
+            assertEquals("Escova", req.resolvedServices()[0].name)
+        }
+
+        migratedDb.close()
+        context.deleteDatabase(dbName)
+    }
+
+    @Test
+    fun ui_onlineBookingRequestsSheet_displaysMultipleServicesItemized() {
+        val multiEntries = listOf(
+            AppointmentServiceEntry(serviceId = "s1", name = "Corte Masculino", price = 45.0, durationMinutes = 30),
+            AppointmentServiceEntry(serviceId = "s2", name = "Barba", price = 30.0, durationMinutes = 20)
+        )
+        val multiReq = OnlineBookingRequest(
+            id = "req-ui-multi",
+            slug = "studio-ui",
+            ownerUid = uidA,
+            clientName = "Gabriel Multi",
+            clientPhone = "(11) 98888-1234",
+            serviceId = "s1,s2",
+            serviceName = "Corte Masculino + Barba",
+            servicePrice = 75.0,
+            durationMinutes = 50,
+            date = "2026-12-22",
+            time = "09:00",
+            professionalId = "prof-bruno",
+            professionalName = "Bruno",
+            servicesJson = Appointment.encodeServices(multiEntries)
+        )
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                OnlineBookingRequestsSheet(
+                    requests = listOf(multiReq),
+                    businessName = "Studio UI",
+                    onlineBookingEnabled = true,
+                    onDismiss = {},
+                    onOpenLinkSettings = {},
+                    onCheckConflict = { _, _, _, _ -> null },
+                    onApproveRequest = {},
+                    onRejectRequest = { _, _ -> }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("request_services_list_req-ui-multi").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("2 serviços selecionados").assertIsDisplayed()
+        composeRule.onNodeWithText("• Corte Masculino").assertIsDisplayed()
+        composeRule.onNodeWithText("• Barba").assertIsDisplayed()
     }
 }

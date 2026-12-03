@@ -688,6 +688,77 @@ class AppRepository(
         syncManager?.pushSettings(scoped, uid)
     }
 
+    suspend fun markWelcomeSeen(nextOnboardingStatus: String, nextStep: Int = 0) {
+        val uid = requireActiveUid() ?: return
+        val current = getSettingsSync()
+        val now = System.currentTimeMillis()
+        val updated = current.copy(
+            onboardingWelcomeSeen = true,
+            onboardingStatus = nextOnboardingStatus,
+            onboardingStep = nextStep,
+            updatedAt = maxOf(now, current.updatedAt + 1L),
+            ownerUid = uid
+        )
+        dao.insertSettings(updated)
+        syncManager?.pushSettings(updated, uid)
+    }
+
+    suspend fun updateOnboardingProgress(status: String, step: Int) {
+        val uid = requireActiveUid() ?: return
+        val current = getSettingsSync()
+        val now = System.currentTimeMillis()
+        val updated = current.copy(
+            onboardingWelcomeSeen = true,
+            onboardingStatus = status,
+            onboardingStep = step.coerceAtLeast(0),
+            updatedAt = maxOf(now, current.updatedAt + 1L),
+            ownerUid = uid
+        )
+        dao.insertSettings(updated)
+        syncManager?.pushSettings(updated, uid)
+    }
+
+    suspend fun markBookingLinkShared() {
+        val uid = requireActiveUid() ?: return
+        val current = getSettingsSync()
+        if (current.bookingLinkShared) return
+        val now = System.currentTimeMillis()
+        val updated = current.copy(
+            bookingLinkShared = true,
+            updatedAt = maxOf(now, current.updatedAt + 1L),
+            ownerUid = uid
+        )
+        dao.insertSettings(updated)
+        syncManager?.pushSettings(updated, uid)
+    }
+
+    suspend fun updateTourProgress(status: String, stepIndex: Int) {
+        val uid = requireActiveUid() ?: return
+        val current = getSettingsSync()
+        val now = System.currentTimeMillis()
+        val updated = current.copy(
+            tourStatus = status,
+            tourStepIndex = stepIndex.coerceAtLeast(0),
+            updatedAt = maxOf(now, current.updatedAt + 1L),
+            ownerUid = uid
+        )
+        dao.insertSettings(updated)
+        syncManager?.pushSettings(updated, uid)
+    }
+
+    suspend fun setChecklistDismissed(dismissed: Boolean) {
+        val uid = requireActiveUid() ?: return
+        val current = getSettingsSync()
+        val now = System.currentTimeMillis()
+        val updated = current.copy(
+            checklistDismissed = dismissed,
+            updatedAt = maxOf(now, current.updatedAt + 1L),
+            ownerUid = uid
+        )
+        dao.insertSettings(updated)
+        syncManager?.pushSettings(updated, uid)
+    }
+
     // Professionals (Plano Business team)
     val professionals: Flow<List<Professional>> = _activeUserId.flatMapLatest { uid ->
         if (uid.isNullOrBlank()) flowOf(emptyList()) else dao.getAllProfessionals(uid)
@@ -928,12 +999,61 @@ class AppRepository(
             return ApproveBookingResult(false, "Esta solicitação já foi respondida (${request.status}).")
         }
 
-        val duration = request.durationMinutes.coerceIn(5, 720)
+        val existingServices = dao.getAllServicesSync(uid)
+        val requestedEntries = request.resolvedServices()
+        val finalEntries = if (requestedEntries.isNotEmpty()) {
+            requestedEntries.map { entry ->
+                val matched = existingServices.firstOrNull {
+                    (entry.serviceId.isNotBlank() && it.id == entry.serviceId) ||
+                        it.name.equals(entry.name.trim(), ignoreCase = true)
+                }
+                AppointmentServiceEntry(
+                    serviceId = matched?.id ?: entry.serviceId.trim(),
+                    name = matched?.name?.takeIf { it.isNotBlank() } ?: entry.name.trim(),
+                    price = (matched?.price ?: entry.price).coerceAtLeast(0.0),
+                    durationMinutes = (matched?.durationMinutes ?: entry.durationMinutes).coerceIn(5, 720)
+                )
+            }
+        } else {
+            val matchedService = existingServices.firstOrNull {
+                (request.serviceId.isNotBlank() && it.id == request.serviceId) ||
+                    it.name.equals(request.serviceName.trim(), ignoreCase = true)
+            }
+            val fallbackName = matchedService?.name?.takeIf { it.isNotBlank() } ?: request.serviceName.trim()
+            val fallbackPrice = (matchedService?.price ?: request.servicePrice).coerceAtLeast(0.0)
+            val fallbackDur = (matchedService?.durationMinutes ?: request.durationMinutes).coerceIn(5, 720)
+            if (fallbackName.isNotBlank()) {
+                listOf(
+                    AppointmentServiceEntry(
+                        serviceId = matchedService?.id ?: request.serviceId.trim(),
+                        name = fallbackName,
+                        price = fallbackPrice,
+                        durationMinutes = fallbackDur
+                    )
+                )
+            } else {
+                emptyList()
+            }
+        }
+
+        val resolvedDuration = if (finalEntries.isNotEmpty()) {
+            finalEntries.sumOf { it.durationMinutes }.coerceIn(5, 720)
+        } else {
+            request.durationMinutes.coerceIn(5, 720)
+        }
+        val resolvedPrice = if (finalEntries.isNotEmpty()) {
+            finalEntries.sumOf { it.price }.coerceAtLeast(0.0)
+        } else {
+            request.servicePrice.coerceAtLeast(0.0)
+        }
+        val resolvedServiceName = Appointment.joinServiceNames(finalEntries)
+            .ifBlank { request.serviceName.trim() }
+
         val requestedProfId = request.professionalId?.trim()?.takeIf { it.isNotEmpty() }
         val conflict = checkConflict(
             date = request.date,
             startTime = request.time,
-            durationMinutes = duration,
+            durationMinutes = resolvedDuration,
             professionalId = requestedProfId
         )
         if (conflict.hasConflict) {
@@ -973,21 +1093,6 @@ class AppRepository(
             newClient
         }
 
-        val matchedService = dao.getAllServicesSync(uid).firstOrNull {
-            (request.serviceId.isNotBlank() && it.id == request.serviceId) ||
-                it.name.equals(request.serviceName.trim(), ignoreCase = true)
-        }
-
-        val resolvedServiceName = matchedService?.name?.takeIf { it.isNotBlank() } ?: request.serviceName.trim()
-        val resolvedPrice = (matchedService?.price ?: request.servicePrice).coerceAtLeast(0.0)
-        val resolvedDuration = (matchedService?.durationMinutes ?: duration).coerceIn(5, 720)
-        val serviceEntry = AppointmentServiceEntry(
-            serviceId = matchedService?.id ?: request.serviceId,
-            name = resolvedServiceName,
-            price = resolvedPrice,
-            durationMinutes = resolvedDuration
-        )
-
         val matchedProf = if (requestedProfId != null) {
             dao.getProfessionalById(requestedProfId, uid)?.takeIf { it.active }
         } else null
@@ -1009,7 +1114,7 @@ class AppRepository(
             notes = request.notes.trim(),
             createdAt = now,
             ownerUid = uid,
-            servicesJson = Appointment.encodeServices(listOf(serviceEntry)),
+            servicesJson = Appointment.encodeServices(finalEntries),
             clientNameSnapshot = linkedClient.name,
             updatedAt = now,
             professionalId = resolvedProfId,

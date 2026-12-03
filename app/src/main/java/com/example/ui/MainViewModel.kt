@@ -17,6 +17,11 @@ import com.example.data.model.StaffWorkspaceLink
 import com.example.data.model.Transaction
 import com.example.data.model.UserSubscription
 import com.example.notifications.NotificationHelper
+import com.example.ui.onboarding.DashboardChecklistEngine
+import com.example.ui.onboarding.DashboardChecklistState
+import com.example.ui.onboarding.OnboardingStepId
+import com.example.ui.onboarding.ProductTourEngine
+import com.example.ui.onboarding.TourStepSpec
 import com.example.ui.screens.StaffTab
 import com.example.util.BookingLinkUtils
 import com.example.util.DateUtils
@@ -113,6 +118,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val showAdminPanel = MutableStateFlow(false)
     val isReportingPayment = MutableStateFlow(false)
 
+    private val _initialOwnerSyncSettled = MutableStateFlow(false)
+    val initialOwnerSyncSettled: StateFlow<Boolean> = _initialOwnerSyncSettled.asStateFlow()
+
+    val showOnboardingWizard = MutableStateFlow(false)
+    private val _onboardingWizardStepIndex = MutableStateFlow(0)
+    val onboardingWizardStepIndex: StateFlow<Int> = _onboardingWizardStepIndex.asStateFlow()
+
+    val showHelpCenterSheet = MutableStateFlow(false)
+    val isTourActive = MutableStateFlow(false)
+    private val _tourStepIndex = MutableStateFlow(0)
+    val tourStepIndex: StateFlow<Int> = _tourStepIndex.asStateFlow()
+
+    private var initialSyncFallbackJob: Job? = null
+
     private val _legacyOwnerlessSummary = MutableStateFlow(LegacyOwnerlessSummary())
     val legacyOwnerlessSummary: StateFlow<LegacyOwnerlessSummary> = _legacyOwnerlessSummary.asStateFlow()
 
@@ -149,7 +168,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         safeLaunch(fallbackMessage = null) {
             syncManager.lastSyncTime.collect { ts ->
                 if (ts > 0L && _currentUser.value != null) {
+                    _initialOwnerSyncSettled.value = true
                     refreshDataAudit()
+                }
+            }
+        }
+        safeLaunch(fallbackMessage = null) {
+            syncManager.syncError.collect { err ->
+                if (!err.isNullOrBlank() && _currentUser.value != null) {
+                    _initialOwnerSyncSettled.value = true
                 }
             }
         }
@@ -262,6 +289,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         if (user != null) {
+            if (uidChanged) {
+                _initialOwnerSyncSettled.value = false
+                initialSyncFallbackJob?.cancel()
+                initialSyncFallbackJob = viewModelScope.launch {
+                    kotlinx.coroutines.delay(2500L)
+                    if (_currentUser.value?.uid == user.uid) {
+                        _initialOwnerSyncSettled.value = true
+                    }
+                }
+            }
             repository.setActiveUser(user.uid)
             syncManager.startSync(user.uid)
             _currentUser.value = user
@@ -278,6 +315,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 NotificationHelper.syncRemindersForUser(getApplication(), app.database.appDao(), user.uid)
             }
         } else {
+            initialSyncFallbackJob?.cancel()
+            initialSyncFallbackJob = null
+            _initialOwnerSyncSettled.value = false
             _currentUser.value = null
             syncManager.stopSync()
             repository.setActiveUser(null)
@@ -337,6 +377,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         editingProfessional.value = null
         showProfessionalDialog.value = false
         _selectedAgendaProfessionalId.value = null
+        showOnboardingWizard.value = false
+        _onboardingWizardStepIndex.value = 0
+        showHelpCenterSheet.value = false
+        isTourActive.value = false
+        _tourStepIndex.value = 0
         _staffTab.value = StaffTab.AGENDA
         _staffAgendaDate.value = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
         _staffCommissionsPeriod.value = "month"
@@ -626,6 +671,78 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             emptyList()
         )
 
+    val onboardingSteps: StateFlow<List<OnboardingStepId>> = hasBusinessAccess.map { business ->
+        OnboardingStepId.stepsForPlan(business)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, OnboardingStepId.stepsForPlan(false))
+
+    val dashboardChecklistState: StateFlow<DashboardChecklistState> = combine(
+        settings,
+        services,
+        professionals,
+        onlineBookingRequests,
+        hasBusinessAccess
+    ) { currentSettings, currentServices, currentProfessionals, requests, business ->
+        DashboardChecklistEngine.compute(
+            settings = currentSettings,
+            services = currentServices,
+            professionals = currentProfessionals,
+            onlineBookingRequests = requests,
+            hasBusinessAccess = business
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, DashboardChecklistState())
+
+    val tourSteps: StateFlow<List<TourStepSpec>> = combine(
+        hasBusinessAccess,
+        dashboardChecklistState
+    ) { business, checklist ->
+        ProductTourEngine.stepsForPlan(
+            hasBusinessAccess = business,
+            isChecklistVisible = !checklist.dismissed
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        ProductTourEngine.stepsForPlan(hasBusinessAccess = false, isChecklistVisible = true)
+    )
+
+    val shouldShowWelcomeScreen: StateFlow<Boolean> = combine(
+        _currentUser,
+        activeStaffWorkspace,
+        staffWorkspaces,
+        currentSubscription,
+        isAdmin,
+        _initialOwnerSyncSettled,
+        settings,
+        combine(clients, appointments, services) { c, a, s ->
+            c.isNotEmpty() || a.isNotEmpty() || s.isNotEmpty()
+        }
+    ) { values ->
+        val user = values[0] as FirebaseUser?
+        val activeStaff = values[1] as StaffWorkspaceLink?
+        @Suppress("UNCHECKED_CAST")
+        val staffLinks = values[2] as List<StaffWorkspaceLink>
+        val sub = values[3] as UserSubscription?
+        val admin = values[4] as Boolean
+        val syncSettled = values[5] as Boolean
+        val currentSettings = values[6] as AppSettings
+        val hasOwnData = values[7] as Boolean
+
+        if (user == null || activeStaff != null) return@combine false
+        val accessAllowed = sub?.isAccessAllowed(admin) ?: admin
+        if (!accessAllowed) return@combine false
+        if (!syncSettled) return@combine false
+
+        val pref = getStaffWorkspacePref(user.uid)
+        val shouldWaitForStaffAutoEntry =
+            staffLinks.isNotEmpty() &&
+            pref == null &&
+            !hasOwnData &&
+            sub?.isActive() != true &&
+            !admin
+
+        !shouldWaitForStaffAutoEntry && !currentSettings.onboardingWelcomeSeen
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     // UI State
     private val _currentTab = MutableStateFlow(AppTab.HOME)
     val currentTab: StateFlow<AppTab> = _currentTab.asStateFlow()
@@ -701,6 +818,157 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         showBusinessUpgradeReason.value = null
         pixInitialPlan.value = "business_mensal"
         showPixSheet.value = true
+    }
+
+    // Onboarding Inteligente, Checklist e Tour Interativo
+    fun startOnboardingFromWelcome() {
+        val steps = OnboardingStepId.stepsForPlan(hasBusinessAccess.value)
+        val initialStep = 0.coerceIn(0, (steps.size - 1).coerceAtLeast(0))
+        _onboardingWizardStepIndex.value = initialStep
+        showOnboardingWizard.value = true
+        safeLaunch(fallbackMessage = null) {
+            repository.markWelcomeSeen(AppSettings.ONBOARDING_IN_PROGRESS, initialStep)
+        }
+    }
+
+    fun deferOnboardingFromWelcome() {
+        showOnboardingWizard.value = false
+        safeLaunch(fallbackMessage = null) {
+            repository.markWelcomeSeen(AppSettings.ONBOARDING_DEFERRED, 0)
+        }
+    }
+
+    fun openOnboardingWizard(targetStepId: OnboardingStepId? = null) {
+        val steps = OnboardingStepId.stepsForPlan(hasBusinessAccess.value)
+        val requestedIdx = if (targetStepId != null) {
+            steps.indexOf(targetStepId).takeIf { it >= 0 } ?: 0
+        } else {
+            settings.value.onboardingStep.coerceIn(0, (steps.size - 1).coerceAtLeast(0))
+        }
+        _onboardingWizardStepIndex.value = requestedIdx
+        showOnboardingWizard.value = true
+        safeLaunch(fallbackMessage = null) {
+            val nextStatus = if (settings.value.onboardingStatus == AppSettings.ONBOARDING_COMPLETED) {
+                AppSettings.ONBOARDING_COMPLETED
+            } else {
+                AppSettings.ONBOARDING_IN_PROGRESS
+            }
+            repository.updateOnboardingProgress(nextStatus, requestedIdx)
+        }
+    }
+
+    fun setOnboardingWizardStep(stepIndex: Int) {
+        val steps = OnboardingStepId.stepsForPlan(hasBusinessAccess.value)
+        val clamped = stepIndex.coerceIn(0, (steps.size - 1).coerceAtLeast(0))
+        _onboardingWizardStepIndex.value = clamped
+        safeLaunch(fallbackMessage = null) {
+            val nextStatus = if (settings.value.onboardingStatus == AppSettings.ONBOARDING_COMPLETED) {
+                AppSettings.ONBOARDING_COMPLETED
+            } else {
+                AppSettings.ONBOARDING_IN_PROGRESS
+            }
+            repository.updateOnboardingProgress(nextStatus, clamped)
+        }
+    }
+
+    fun deferOnboardingFromWizard() {
+        val step = _onboardingWizardStepIndex.value
+        showOnboardingWizard.value = false
+        safeLaunch(fallbackMessage = null) {
+            repository.updateOnboardingProgress(AppSettings.ONBOARDING_DEFERRED, step)
+        }
+    }
+
+    fun completeOnboardingWizard() {
+        val steps = OnboardingStepId.stepsForPlan(hasBusinessAccess.value)
+        val lastIdx = (steps.size - 1).coerceAtLeast(0)
+        val shouldAutoStartTour = settings.value.tourStatus == AppSettings.TOUR_NOT_STARTED
+        showOnboardingWizard.value = false
+        _onboardingWizardStepIndex.value = lastIdx
+        safeLaunch(fallbackMessage = null) {
+            repository.updateOnboardingProgress(AppSettings.ONBOARDING_COMPLETED, lastIdx)
+        }
+        if (shouldAutoStartTour) {
+            startInteractiveTour(fromHelpCenter = false)
+        }
+    }
+
+    fun markBookingLinkShared() {
+        safeLaunch(fallbackMessage = null) {
+            repository.markBookingLinkShared()
+        }
+    }
+
+    fun setChecklistDismissed(dismissed: Boolean) {
+        safeLaunch(fallbackMessage = null) {
+            repository.setChecklistDismissed(dismissed)
+        }
+    }
+
+    fun openHelpCenter() {
+        showHelpCenterSheet.value = true
+    }
+
+    fun startInteractiveTour(fromHelpCenter: Boolean = false) {
+        showHelpCenterSheet.value = false
+        val steps = tourSteps.value
+        if (steps.isEmpty()) return
+        _tourStepIndex.value = 0
+        isTourActive.value = true
+        _currentTab.value = steps.first().requiredTab
+        safeLaunch(fallbackMessage = null) {
+            repository.updateTourProgress(AppSettings.TOUR_IN_PROGRESS, 0)
+        }
+    }
+
+    fun nextTourStep() {
+        val steps = tourSteps.value
+        if (steps.isEmpty()) {
+            completeInteractiveTour()
+            return
+        }
+        val next = _tourStepIndex.value + 1
+        if (next >= steps.size) {
+            completeInteractiveTour()
+        } else {
+            _tourStepIndex.value = next
+            _currentTab.value = steps[next].requiredTab
+            safeLaunch(fallbackMessage = null) {
+                repository.updateTourProgress(AppSettings.TOUR_IN_PROGRESS, next)
+            }
+        }
+    }
+
+    fun previousTourStep() {
+        val steps = tourSteps.value
+        if (steps.isEmpty()) return
+        val prev = (_tourStepIndex.value - 1).coerceAtLeast(0)
+        _tourStepIndex.value = prev
+        _currentTab.value = steps[prev].requiredTab
+        safeLaunch(fallbackMessage = null) {
+            repository.updateTourProgress(AppSettings.TOUR_IN_PROGRESS, prev)
+        }
+    }
+
+    fun skipInteractiveTour() {
+        val idx = _tourStepIndex.value
+        isTourActive.value = false
+        _currentTab.value = AppTab.HOME
+        safeLaunch(fallbackMessage = null) {
+            repository.updateTourProgress(AppSettings.TOUR_SKIPPED, idx)
+        }
+    }
+
+    fun completeInteractiveTour() {
+        val steps = tourSteps.value
+        val lastIdx = (steps.size - 1).coerceAtLeast(0)
+        isTourActive.value = false
+        _tourStepIndex.value = lastIdx
+        _currentTab.value = AppTab.HOME
+        safeLaunch(fallbackMessage = null) {
+            repository.updateTourProgress(AppSettings.TOUR_COMPLETED, lastIdx)
+        }
+        showToast("Guia concluído! Use o ícone de Ajuda no topo quando quiser rever.")
     }
 
     // Toast/Snackbar notifications
@@ -1312,19 +1580,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Services
-    fun saveService(id: String?, name: String, price: Double) {
+    fun saveService(id: String?, name: String, price: Double, durationMinutes: Int = 30) {
         if (name.isBlank()) {
             showToast("Digite o nome do serviço")
             return
         }
         val safePrice = if (price.isFinite()) price.coerceAtLeast(0.0) else 0.0
+        val safeDuration = durationMinutes.coerceIn(5, 720)
         safeLaunch {
-            val existing = if (id != null) services.value.find { it.id == id } else null
             val item = ServiceItem(
                 id = id ?: UUID.randomUUID().toString(),
                 name = name.trim(),
                 price = safePrice,
-                durationMinutes = existing?.durationMinutes ?: 30
+                durationMinutes = safeDuration
             )
             repository.insertService(item)
             showServiceDialog.value = false

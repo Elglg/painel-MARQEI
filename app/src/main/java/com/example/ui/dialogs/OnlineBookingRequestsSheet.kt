@@ -40,6 +40,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -63,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.Appointment
 import com.example.data.model.OnlineBookingRequest
 import com.example.ui.theme.AppBorder
 import com.example.ui.theme.GreenSoft
@@ -254,8 +256,32 @@ fun OnlineBookingRequestsSheet(
                 }
             } else {
                 visibleList.forEach { req ->
+                    val requestServices = remember(
+                        req.id,
+                        req.servicesJson,
+                        req.serviceName,
+                        req.servicePrice,
+                        req.durationMinutes
+                    ) {
+                        req.resolvedServices()
+                    }
+                    val resolvedDuration = remember(req.id, requestServices, req.durationMinutes) {
+                        if (requestServices.isNotEmpty()) {
+                            requestServices.sumOf { it.durationMinutes }.coerceIn(5, 720)
+                        } else {
+                            req.durationMinutes.coerceIn(5, 720)
+                        }
+                    }
+                    val resolvedTitle = remember(req.id, req.serviceName, requestServices) {
+                        req.serviceName.trim()
+                            .ifBlank { Appointment.joinServiceNames(requestServices) }
+                            .ifBlank { "Serviço" }
+                    }
+                    val resolvedPrice = remember(req.id, req.servicePrice, requestServices) {
+                        if (req.servicePrice > 0.0) req.servicePrice else requestServices.sumOf { it.price }
+                    }
                     val conflictMsg = if (req.isPending) {
-                        onCheckConflict(req.date, req.time, req.durationMinutes, req.professionalId)
+                        onCheckConflict(req.date, req.time, resolvedDuration, req.professionalId)
                     } else {
                         null
                     }
@@ -329,48 +355,95 @@ fun OnlineBookingRequestsSheet(
                             }
 
                             // Requested slot & service summary
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(Color(0xFFF6F6F8))
                                     .padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.weight(1f)
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.CalendarToday,
-                                        contentDescription = null,
-                                        tint = OrangeDeep,
-                                        modifier = Modifier.size(15.dp)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CalendarToday,
+                                            contentDescription = null,
+                                            tint = OrangeDeep,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Column {
+                                            Text(
+                                                text = resolvedTitle,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = TextPrimary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${BookingLinkUtils.formatIsoDateShort(req.date)} às ${req.time} · $resolvedDuration min",
+                                                fontSize = 12.sp,
+                                                color = TextSoft
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = currencyFormat.format(resolvedPrice),
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = OrangeDeep
                                     )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Column {
+                                }
+
+                                if (requestServices.size > 1) {
+                                    HorizontalDivider(
+                                        thickness = 0.75.dp,
+                                        color = AppBorder.copy(alpha = 0.8f)
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("request_services_list_${req.id}"),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
                                         Text(
-                                            text = req.serviceName.ifBlank { "Serviço" },
-                                            fontSize = 13.sp,
+                                            text = "${requestServices.size} serviços selecionados",
+                                            fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = TextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            color = OrangeDeep
                                         )
-                                        Text(
-                                            text = "${BookingLinkUtils.formatIsoDateShort(req.date)} às ${req.time} · ${req.durationMinutes} min",
-                                            fontSize = 12.sp,
-                                            color = TextSoft
-                                        )
+                                        requestServices.forEach { srv ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "• ${srv.name}",
+                                                    fontSize = 11.5.sp,
+                                                    color = TextPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                                )
+                                                Text(
+                                                    text = "${srv.durationMinutes} min · ${currencyFormat.format(srv.price)}",
+                                                    fontSize = 11.sp,
+                                                    color = TextSoft,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
+                                        }
                                     }
                                 }
-                                Text(
-                                    text = currencyFormat.format(req.servicePrice),
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = OrangeDeep
-                                )
                             }
 
                             if (req.professionalName.isNotBlank()) {

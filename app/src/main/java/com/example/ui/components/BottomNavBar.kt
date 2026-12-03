@@ -37,6 +37,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.AppTab
+import com.example.ui.onboarding.TourTargetId
+import com.example.ui.onboarding.TourTargetRegistry
+import com.example.ui.onboarding.tourTarget
 import com.example.ui.theme.OrangePrimary
 import com.example.ui.theme.TextSoft2
 
@@ -44,7 +47,8 @@ import com.example.ui.theme.TextSoft2
 fun BottomNavBar(
     selectedTab: AppTab,
     onTabSelected: (AppTab) -> Unit,
-    onQuickAddClick: () -> Unit
+    onQuickAddClick: () -> Unit,
+    tourTargetRegistry: TourTargetRegistry? = null
 ) {
     Surface(
         modifier = Modifier
@@ -79,7 +83,8 @@ fun BottomNavBar(
                     label = "Agenda",
                     selected = selectedTab == AppTab.AGENDA,
                     onClick = { onTabSelected(AppTab.AGENDA) },
-                    testTag = "nav_agenda"
+                    testTag = "nav_agenda",
+                    modifier = Modifier.tourTarget(tourTargetRegistry, TourTargetId.NAV_AGENDA)
                 )
 
                 // Center Quick Action Button
@@ -87,6 +92,7 @@ fun BottomNavBar(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .clip(CircleShape)
+                        .tourTarget(tourTargetRegistry, TourTargetId.QUICK_ADD_FAB)
                         .clickable { onQuickAddClick() }
                         .padding(horizontal = 8.dp, vertical = 2.dp)
                         .testTag("nav_quick_add")
@@ -121,14 +127,16 @@ fun BottomNavBar(
                     label = "Financeiro",
                     selected = selectedTab == AppTab.FINANCEIRO,
                     onClick = { onTabSelected(AppTab.FINANCEIRO) },
-                    testTag = "nav_financeiro"
+                    testTag = "nav_financeiro",
+                    modifier = Modifier.tourTarget(tourTargetRegistry, TourTargetId.NAV_FINANCEIRO)
                 )
                 NavItem(
                     icon = Icons.Default.People,
                     label = "Clientes",
                     selected = selectedTab == AppTab.CLIENTES,
                     onClick = { onTabSelected(AppTab.CLIENTES) },
-                    testTag = "nav_clientes"
+                    testTag = "nav_clientes",
+                    modifier = Modifier.tourTarget(tourTargetRegistry, TourTargetId.NAV_CLIENTES)
                 )
             }
         }
@@ -141,12 +149,13 @@ private fun NavItem(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    modifier: Modifier = Modifier
 ) {
     val color = if (selected) OrangePrimary else TextSoft2
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
+        modifier = modifier
             .clickable { onClick() }
             .padding(horizontal = 6.dp, vertical = 4.dp)
             .testTag(testTag)

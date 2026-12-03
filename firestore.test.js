@@ -146,7 +146,20 @@ function buildValidBookingRequest(ownerUid, slug) {
   };
 }
 
+async function grantBusinessSubscription(uid, validUntil = 0) {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("subscriptions").doc(uid).set({
+      userId: uid,
+      status: "active",
+      planType: "business_mensal",
+      validUntil,
+      updatedAt: Date.now()
+    });
+  });
+}
+
 test("Public booking profile: owner can publish, public can get when enabled, nobody can list all slugs or hijack", async () => {
+  await grantBusinessSubscription(ALICE_UID);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const unauthDb = testEnv.unauthenticatedContext().firestore();
@@ -182,6 +195,7 @@ test("Public booking profile: owner can publish, public can get when enabled, no
 });
 
 test("Public booking requests: public create-only when enabled, zero public read, strict validation & owner-only approval", async () => {
+  await grantBusinessSubscription(ALICE_UID);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const unauthDb = testEnv.unauthenticatedContext().firestore();
@@ -255,6 +269,7 @@ test("Public booking requests: public create-only when enabled, zero public read
 });
 
 test("Team professionals: strictly isolated to owner", async () => {
+  await grantBusinessSubscription(ALICE_UID);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const unauthDb = testEnv.unauthenticatedContext().firestore();
@@ -282,6 +297,7 @@ test("Team professionals: strictly isolated to owner", async () => {
 });
 
 test("Public booking multi-professional: optional sanitized professionals and immutable request professional selection", async () => {
+  await grantBusinessSubscription(ALICE_UID);
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const unauthDb = testEnv.unauthenticatedContext().firestore();
 
@@ -327,7 +343,71 @@ test("Public booking multi-professional: optional sanitized professionals and im
   );
 });
 
+test("Public booking multi-service requests: accepts services array with combined names > 100 chars, rejects invalid services, enforces immutability", async () => {
+  await grantBusinessSubscription(ALICE_UID);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("public_booking").doc("studio-alice").set({
+      ...buildValidPublicBooking(ALICE_UID, "studio-alice", true),
+      busySlots: [
+        { date: "2026-12-01", startTime: "09:00", durationMinutes: 60, professionalId: "prof_bruno" }
+      ],
+      professionals: [{ id: "prof_bruno", name: "Bruno", specialty: "Cabelo", colorHex: "#FF6B00" }]
+    })
+  );
+
+  const longCombinedServiceName = "Corte Masculino Tesoura + Barba Completa Terapia + Hidratacao Profunda + Sobrancelha com Navalha + Finalizacao Premium";
+  const reqMultiRef = unauthDb.collection("public_booking").doc("studio-alice").collection("requests").doc("req_multi_1");
+  await assertSucceeds(
+    reqMultiRef.set({
+      ...buildValidBookingRequest(ALICE_UID, "studio-alice"),
+      serviceId: "srv_1,srv_2,srv_3",
+      serviceName: longCombinedServiceName,
+      servicePrice: 135,
+      durationMinutes: 90,
+      professionalId: "prof_bruno",
+      professionalName: "Bruno",
+      services: [
+        { serviceId: "srv_1", name: "Corte Masculino Tesoura", price: 50, durationMinutes: 30 },
+        { serviceId: "srv_2", name: "Barba Completa Terapia", price: 45, durationMinutes: 30 },
+        { serviceId: "srv_3", name: "Hidratacao Profunda", price: 40, durationMinutes: 30 }
+      ]
+    })
+  );
+
+  // Invalid services type (not a list of maps) must fail
+  await assertFails(
+    unauthDb.collection("public_booking").doc("studio-alice").collection("requests").doc("req_multi_bad").set({
+      ...buildValidBookingRequest(ALICE_UID, "studio-alice"),
+      services: ["Corte", "Barba"]
+    })
+  );
+
+  // Owner CANNOT tamper with services array when approving
+  const ownerMultiRef = aliceDb.collection("public_booking").doc("studio-alice").collection("requests").doc("req_multi_1");
+  await assertFails(
+    ownerMultiRef.update({
+      status: "aprovado",
+      services: [{ serviceId: "srv_1", name: "Alterado", price: 1, durationMinutes: 5 }],
+      updatedAt: safeTimestamp()
+    })
+  );
+
+  // Owner CAN approve while preserving services array intact
+  await assertSucceeds(
+    ownerMultiRef.update({
+      status: "aprovado",
+      appointmentId: "appt_multi_1",
+      clientId: "client_multi_1",
+      updatedAt: safeTimestamp()
+    })
+  );
+});
+
 test("Staff Mode isolation: linked professional reads only own schedule & commission, never salon finances/clients/colleagues or writes", async () => {
+  await grantBusinessSubscription(ALICE_UID);
   const CAMILA_UID = "camila_789";
   const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@studio.com" }).firestore();
   const camilaDb = testEnv.authenticatedContext(CAMILA_UID, { email: "Camila@TEST.com" }).firestore();
@@ -512,6 +592,124 @@ test("Staff Mode isolation: linked professional reads only own schedule & commis
   );
   await assertFails(camilaViewOfAlice.collection("blocked_times").get());
 });
+
+test("Plan enforcement: Trial and Individual users cannot use Business features (public_booking, professionals, staff_access, onlineBookingEnabled)", async () => {
+  const TRIAL_UID = "trial_user_1";
+  const IND_UID = "individual_user_2";
+  const trialDb = testEnv.authenticatedContext(TRIAL_UID).firestore();
+  const indDb = testEnv.authenticatedContext(IND_UID).firestore();
+
+  // Trial starts without Business access
+  await assertSucceeds(trialDb.collection("subscriptions").doc(TRIAL_UID).set({
+    userId: TRIAL_UID,
+    status: "trial",
+    planType: "trial",
+    trialEndDate: Date.now() + 7 * 24 * 60 * 60 * 1000
+  }));
+
+  // Individual paying user has planType = "mensal"
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("subscriptions").doc(IND_UID).set({
+      userId: IND_UID,
+      status: "active",
+      planType: "mensal",
+      validUntil: 0
+    });
+  });
+
+  for (const [uid, db] of [[TRIAL_UID, trialDb], [IND_UID, indDb]]) {
+    // Individual resources remain available (services, settings with onboarding)
+    await assertSucceeds(db.collection("users").doc(uid).collection("services").doc("srv_1").set({ name: "Corte", price: 50 }));
+    await assertSucceeds(db.collection("users").doc(uid).collection("settings").doc("1").set({
+      businessName: "Meu Espaco",
+      onboardingWelcomeSeen: true,
+      onboardingStatus: "completed",
+      onlineBookingEnabled: false
+    }));
+
+    // Activating onlineBookingEnabled directly is rejected
+    await assertFails(db.collection("users").doc(uid).collection("settings").doc("1").update({
+      onlineBookingEnabled: true
+    }));
+
+    // Public booking mirror is rejected
+    await assertFails(db.collection("public_booking").doc(`slug-${uid}`).set(buildValidPublicBooking(uid, `slug-${uid}`, true)));
+
+    // Team / professionals are rejected
+    await assertFails(db.collection("users").doc(uid).collection("professionals").doc("prof_1").set({
+      name: "Func",
+      active: true
+    }));
+
+    // Staff access linking is rejected
+    await assertFails(db.collection("staff_access").doc(`${uid}__prof_1`).set({
+      ownerUid: uid,
+      professionalId: "prof_1",
+      professionalName: "Func",
+      businessName: "Meu Espaco",
+      staffEmail: "func@test.com",
+      colorHex: "#FF6B00",
+      commissionPercent: 40,
+      active: true,
+      updatedAt: 1700000000000
+    }));
+    await assertFails(db.collection("users").doc(uid).collection("staff_members").doc("func@test.com").set({
+      professionalId: "prof_1",
+      staffEmail: "func@test.com",
+      active: true,
+      updatedAt: 1700000000000
+    }));
+  }
+});
+
+test("Plan enforcement: expired Business subscription revokes public reads, staff reads, and Business writes", async () => {
+  await grantBusinessSubscription(ALICE_UID, Date.now() + 60_000);
+  const CAMILA_UID = "camila_789";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const camilaDb = testEnv.authenticatedContext(CAMILA_UID, { email: "camila@test.com" }).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("public_booking").doc("studio-alice").set(buildValidPublicBooking(ALICE_UID, "studio-alice", true))
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("professionals").doc("prof_1").set({
+      name: "Camila",
+      email: "camila@test.com",
+      active: true
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("staff_members").doc("camila@test.com").set({
+      professionalId: "prof_1",
+      staffEmail: "camila@test.com",
+      active: true,
+      updatedAt: 1700000000000
+    })
+  );
+
+  // Simulate expiration or downgrade to Individual
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("subscriptions").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      status: "expired",
+      planType: "business_mensal",
+      validUntil: Date.now() - 10_000
+    });
+  });
+
+  // Public booking page and staff access are immediately blocked
+  await assertFails(unauthDb.collection("public_booking").doc("studio-alice").get());
+  await assertFails(unauthDb.collection("public_booking").doc("studio-alice").collection("requests").doc("req_exp").set(
+    buildValidBookingRequest(ALICE_UID, "studio-alice")
+  ));
+  await assertFails(camilaDb.collection("users").doc(ALICE_UID).collection("professionals").doc("prof_1").get());
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).collection("professionals").doc("prof_2").set({ name: "Novo" }));
+
+  // Owner cleanup (delete) remains permitted
+  await assertSucceeds(aliceDb.collection("public_booking").doc("studio-alice").delete());
+});
+
 
 
 

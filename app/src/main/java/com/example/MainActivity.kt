@@ -76,6 +76,13 @@ import com.example.ui.screens.FinanceiroScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.SignInScreen
 import com.example.ui.screens.StaffModeScreen
+import com.example.ui.onboarding.ChecklistItemId
+import com.example.ui.onboarding.HelpCenterSheet
+import com.example.ui.onboarding.OnboardingSetupSheet
+import com.example.ui.onboarding.OnboardingStepId
+import com.example.ui.onboarding.OnboardingWelcomeScreen
+import com.example.ui.onboarding.ProductTourOverlay
+import com.example.ui.onboarding.rememberTourTargetRegistry
 import com.example.ui.theme.MyApplicationTheme
 
 class MainActivity : ComponentActivity() {
@@ -343,6 +350,28 @@ fun MainAppContent(viewModel: MainViewModel) {
     val residualRecordsReview by viewModel.residualRecordsReview.collectAsStateWithLifecycle()
     val staffWorkspaces by viewModel.staffWorkspaces.collectAsStateWithLifecycle()
 
+    val shouldShowWelcomeScreen by viewModel.shouldShowWelcomeScreen.collectAsStateWithLifecycle()
+    val showOnboardingWizard by viewModel.showOnboardingWizard.collectAsStateWithLifecycle()
+    val onboardingWizardStepIndex by viewModel.onboardingWizardStepIndex.collectAsStateWithLifecycle()
+    val onboardingSteps by viewModel.onboardingSteps.collectAsStateWithLifecycle()
+    val dashboardChecklistState by viewModel.dashboardChecklistState.collectAsStateWithLifecycle()
+    val showHelpCenterSheet by viewModel.showHelpCenterSheet.collectAsStateWithLifecycle()
+    val isTourActive by viewModel.isTourActive.collectAsStateWithLifecycle()
+    val tourStepIndex by viewModel.tourStepIndex.collectAsStateWithLifecycle()
+    val tourSteps by viewModel.tourSteps.collectAsStateWithLifecycle()
+    val tourTargetRegistry = rememberTourTargetRegistry()
+
+    val welcomePlanBadgeText = remember(hasBusinessAccess, currentSubscription) {
+        when {
+            hasBusinessAccess -> "Plano Business Ativo"
+            currentSubscription?.isTrialActive() == true -> {
+                val days = currentSubscription?.remainingTrialDays() ?: 7
+                "Plano Individual · ${days}d teste grátis"
+            }
+            else -> "Plano Individual"
+        }
+    }
+
     val snackbarHostState = remember { SnackbarHostState() }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -388,14 +417,17 @@ fun MainAppContent(viewModel: MainViewModel) {
                 onBackupClick = {
                     viewModel.refreshDataAudit()
                     viewModel.showBackupDialog.value = true
-                }
+                },
+                onHelpClick = { viewModel.openHelpCenter() },
+                tourTargetRegistry = tourTargetRegistry
             )
         },
         bottomBar = {
             BottomNavBar(
                 selectedTab = currentTab,
                 onTabSelected = { viewModel.selectTab(it) },
-                onQuickAddClick = { viewModel.showQuickActions.value = true }
+                onQuickAddClick = { viewModel.showQuickActions.value = true },
+                tourTargetRegistry = tourTargetRegistry
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -447,7 +479,49 @@ fun MainAppContent(viewModel: MainViewModel) {
                                 } else {
                                     viewModel.triggerBusinessUpgrade("Solicitações Online")
                                 }
-                            }
+                            },
+                            checklistState = dashboardChecklistState,
+                            onChecklistItemClick = { itemId ->
+                                when (itemId) {
+                                    ChecklistItemId.SERVICES -> {
+                                        viewModel.showServicesListSheet.value = true
+                                    }
+                                    ChecklistItemId.PROFESSIONALS -> {
+                                        if (hasBusinessAccess) {
+                                            viewModel.showTeamSheet.value = true
+                                        } else {
+                                            viewModel.triggerBusinessUpgrade("Equipe e Profissionais")
+                                        }
+                                    }
+                                    ChecklistItemId.BOOKING_LINK_AND_HOURS -> {
+                                        if (hasBusinessAccess) {
+                                            viewModel.showBookingLinkSheet.value = true
+                                        } else {
+                                            viewModel.triggerBusinessUpgrade("Link público e horários")
+                                        }
+                                    }
+                                    ChecklistItemId.BUSINESS_INFO -> {
+                                        viewModel.showEditBusinessNameDialog.value = true
+                                    }
+                                    ChecklistItemId.SHARE_BOOKING_LINK -> {
+                                        if (hasBusinessAccess) {
+                                            viewModel.showBookingLinkSheet.value = true
+                                        } else {
+                                            viewModel.triggerBusinessUpgrade("Link público de agendamento")
+                                        }
+                                    }
+                                }
+                            },
+                            onResumeOnboarding = {
+                                viewModel.openOnboardingWizard()
+                            },
+                            onDismissChecklist = {
+                                viewModel.setChecklistDismissed(true)
+                            },
+                            onOpenBusinessUpgrade = {
+                                viewModel.triggerBusinessUpgrade("Link público e gestão de equipe")
+                            },
+                            tourTargetRegistry = tourTargetRegistry
                         )
                     }
 
@@ -535,6 +609,57 @@ fun MainAppContent(viewModel: MainViewModel) {
                 }
             }
         }
+    }
+
+    // Full-screen Onboarding Welcome Overlay (displayed once for first access & legacy accounts)
+    if (shouldShowWelcomeScreen && !showOnboardingWizard) {
+        OnboardingWelcomeScreen(
+            userDisplayName = currentUser?.displayName.orEmpty(),
+            hasBusinessAccess = hasBusinessAccess,
+            planBadgeText = welcomePlanBadgeText,
+            onStartConfiguration = { viewModel.startOnboardingFromWelcome() },
+            onDeferConfiguration = { viewModel.deferOnboardingFromWelcome() }
+        )
+    }
+
+    // Full-screen Onboarding Wizard Overlay (kept inside Activity window so dialogs/sheets render on top)
+    if (showOnboardingWizard) {
+        OnboardingSetupSheet(
+            hasBusinessAccess = hasBusinessAccess,
+            steps = onboardingSteps,
+            currentStepIndex = onboardingWizardStepIndex,
+            settings = settings,
+            services = services,
+            professionals = professionals,
+            onStepChange = { idx -> viewModel.setOnboardingWizardStep(idx) },
+            onAddOrEditService = { svc ->
+                viewModel.editingService.value = svc
+                viewModel.showServiceDialog.value = true
+            },
+            onAddOrEditProfessional = { prof ->
+                if (hasBusinessAccess) {
+                    viewModel.editingProfessional.value = prof
+                    viewModel.showProfessionalDialog.value = true
+                } else {
+                    viewModel.triggerBusinessUpgrade("Equipe e Profissionais")
+                }
+            },
+            onOpenBusinessProfileEditor = {
+                viewModel.showEditBusinessNameDialog.value = true
+            },
+            onOpenBookingLinkConfigurator = {
+                if (hasBusinessAccess) {
+                    viewModel.showBookingLinkSheet.value = true
+                } else {
+                    viewModel.triggerBusinessUpgrade("Agendamento por Link")
+                }
+            },
+            onOpenBusinessUpgrade = { reason ->
+                viewModel.triggerBusinessUpgrade(reason)
+            },
+            onDefer = { viewModel.deferOnboardingFromWizard() },
+            onComplete = { viewModel.completeOnboardingWizard() }
+        )
     }
 
     // Modal Sheets and Dialogs
@@ -746,7 +871,9 @@ fun MainAppContent(viewModel: MainViewModel) {
         ServiceDialog(
             service = editingService,
             onDismiss = { viewModel.showServiceDialog.value = false },
-            onSave = { id, name, price -> viewModel.saveService(id, name, price) },
+            onSave = { id, name, price, durationMinutes ->
+                viewModel.saveService(id, name, price, durationMinutes)
+            },
             onDelete = { id -> viewModel.deleteService(id) }
         )
     }
@@ -917,7 +1044,8 @@ fun MainAppContent(viewModel: MainViewModel) {
                     closeSheetOnSuccess = close
                 )
             },
-            onRotateSlug = { viewModel.rotateBookingSlug() }
+            onRotateSlug = { viewModel.rotateBookingSlug() },
+            onLinkShared = { viewModel.markBookingLinkShared() }
         )
     }
 
@@ -1012,7 +1140,7 @@ fun MainAppContent(viewModel: MainViewModel) {
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4ED8)),
                     modifier = Modifier.testTag("upgrade_to_business_button")
                 ) {
-                    Text("Conhecer Plano Business", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Conhecer plano Business", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -1023,6 +1151,35 @@ fun MainAppContent(viewModel: MainViewModel) {
                     Text("Agora não", color = com.example.ui.theme.TextSoft)
                 }
             }
+        )
+    }
+
+    if (showHelpCenterSheet && !showOnboardingWizard && !shouldShowWelcomeScreen) {
+        HelpCenterSheet(
+            hasBusinessAccess = hasBusinessAccess,
+            checklistState = dashboardChecklistState,
+            onDismiss = { viewModel.showHelpCenterSheet.value = false },
+            onStartTour = { viewModel.startInteractiveTour(fromHelpCenter = true) },
+            onOpenOnboardingWizard = {
+                viewModel.showHelpCenterSheet.value = false
+                viewModel.openOnboardingWizard(OnboardingStepId.SERVICES)
+            },
+            onOpenBusinessUpgrade = { featureName ->
+                viewModel.showHelpCenterSheet.value = false
+                viewModel.triggerBusinessUpgrade(featureName)
+            }
+        )
+    }
+
+    if (isTourActive && !showOnboardingWizard && !shouldShowWelcomeScreen) {
+        ProductTourOverlay(
+            steps = tourSteps,
+            currentStepIndex = tourStepIndex,
+            tourTargetRegistry = tourTargetRegistry,
+            onNext = { viewModel.nextTourStep() },
+            onPrevious = { viewModel.previousTourStep() },
+            onSkip = { viewModel.skipInteractiveTour() },
+            onComplete = { viewModel.completeInteractiveTour() }
         )
     }
 }

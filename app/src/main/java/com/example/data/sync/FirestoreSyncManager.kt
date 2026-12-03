@@ -101,14 +101,18 @@ class FirestoreSyncManager(
         if (previous != allowed) {
             scope?.launch {
                 if (!isSessionActive(userId)) return@launch
-                val localSettings = dao.getSettingsSync(userId)
-                if (localSettings != null &&
-                    localSettings.onlineBookingEnabled &&
-                    BookingLinkUtils.isValidSlug(localSettings.bookingSlug)
-                ) {
-                    syncPublicBookingMirror(userId)
+                if (allowed) {
+                    val localSettings = dao.getSettingsSync(userId)
+                    if (localSettings != null &&
+                        localSettings.onlineBookingEnabled &&
+                        BookingLinkUtils.isValidSlug(localSettings.bookingSlug)
+                    ) {
+                        syncPublicBookingMirror(userId)
+                    }
+                    syncAllStaffAccessForOwner(userId)
+                } else {
+                    syncAllStaffAccessForOwner(userId)
                 }
-                syncAllStaffAccessForOwner(userId)
             }
         }
     }
@@ -511,12 +515,9 @@ class FirestoreSyncManager(
                 sessionScope.launch {
                     if (!isSessionActive(userId)) return@launch
                     try {
-                        val companyName = snapshot.getString("businessName") ?: snapshot.getString("companyName")
-                        val subtitle = snapshot.getString("businessSubtitle") ?: snapshot.getString("subtitle")
-                        val logoBase64 = snapshot.getString("businessLogoBase64")
                         val updatedAt = snapshot.getLong("updatedAt") ?: 0L
 
-                        if (!companyName.isNullOrBlank() || logoBase64 != null || snapshot.contains("bookingSlug") || snapshot.contains("onlineBookingEnabled")) {
+                        if (hasRemoteCustomSettings(snapshot)) {
                             val local = dao.getSettingsSync(userId)
                             val localCustom = local != null && hasCustomSettings(local)
                             if (local == null || !localCustom || updatedAt >= local.updatedAt) {
@@ -761,11 +762,9 @@ class FirestoreSyncManager(
             val localSettings = dao.getSettingsSync(userId)
 
             if (settingsSnap.exists()) {
-                val remoteName = settingsSnap.getString("businessName") ?: settingsSnap.getString("companyName")
-                val remoteLogo = settingsSnap.getString("businessLogoBase64")
                 val remoteUpdatedAt = settingsSnap.getLong("updatedAt") ?: 0L
 
-                if (!remoteName.isNullOrBlank() || remoteLogo != null || settingsSnap.contains("bookingSlug") || settingsSnap.contains("onlineBookingEnabled")) {
+                if (hasRemoteCustomSettings(settingsSnap)) {
                     val localCustom = localSettings != null && hasCustomSettings(localSettings)
                     if (localSettings == null || !localCustom || remoteUpdatedAt >= localSettings.updatedAt) {
                         val merged = mergeSettingsFromSnapshot(settingsSnap, localSettings, userId)
@@ -1450,7 +1449,25 @@ class FirestoreSyncManager(
             }
 
             val ownerHasBusiness = confirmedBusinessPlanAccess == true
-            val isLinkActive = prof.active && ownerHasBusiness
+            if (!ownerHasBusiness) {
+                if (existingAccess != null && existingAccess.exists()) {
+                    try {
+                        firestore.collection("staff_access").document(accessDocId).delete().await()
+                    } catch (_: Throwable) {}
+                }
+                if (remoteOldEmail.isNotBlank()) {
+                    try {
+                        userDoc.collection("staff_members").document(remoteOldEmail).delete().await()
+                    } catch (_: Throwable) {}
+                }
+                if (cleanNewEmail.isNotBlank() && cleanNewEmail != remoteOldEmail) {
+                    try {
+                        userDoc.collection("staff_members").document(cleanNewEmail).delete().await()
+                    } catch (_: Throwable) {}
+                }
+                return
+            }
+            val isLinkActive = prof.active
             val businessName = dao.getSettingsSync(userId)?.businessName?.trim()
                 ?.ifBlank { "Meu Negócio" } ?: "Meu Negócio"
             val now = System.currentTimeMillis()
@@ -1574,6 +1591,22 @@ class FirestoreSyncManager(
         return Appointment.encodeServices(parsed)
     }
 
+    private fun hasRemoteCustomSettings(snapshot: com.google.firebase.firestore.DocumentSnapshot): Boolean {
+        val remoteName = snapshot.getString("businessName") ?: snapshot.getString("companyName")
+        val remoteLogo = snapshot.getString("businessLogoBase64")
+        return !remoteName.isNullOrBlank() ||
+            remoteLogo != null ||
+            snapshot.contains("bookingSlug") ||
+            snapshot.contains("onlineBookingEnabled") ||
+            snapshot.contains("onboardingWelcomeSeen") ||
+            snapshot.contains("onboardingStatus") ||
+            snapshot.contains("onboardingStep") ||
+            snapshot.contains("bookingLinkShared") ||
+            snapshot.contains("tourStatus") ||
+            snapshot.contains("tourStepIndex") ||
+            snapshot.contains("checklistDismissed")
+    }
+
     private fun mergeSettingsFromSnapshot(
         snapshot: com.google.firebase.firestore.DocumentSnapshot,
         local: AppSettings?,
@@ -1607,6 +1640,13 @@ class FirestoreSyncManager(
             bookingMinAdvanceHours = snapshot.getLong("bookingMinAdvanceHours")?.toInt() ?: base.bookingMinAdvanceHours,
             bookingMaxDaysAhead = snapshot.getLong("bookingMaxDaysAhead")?.toInt() ?: base.bookingMaxDaysAhead,
             bookingBaseUrl = snapshot.getString("bookingBaseUrl") ?: base.bookingBaseUrl,
+            onboardingWelcomeSeen = snapshot.getBoolean("onboardingWelcomeSeen") ?: base.onboardingWelcomeSeen,
+            onboardingStatus = snapshot.getString("onboardingStatus")?.takeIf { it.isNotBlank() } ?: base.onboardingStatus,
+            onboardingStep = snapshot.getLong("onboardingStep")?.toInt() ?: base.onboardingStep,
+            bookingLinkShared = snapshot.getBoolean("bookingLinkShared") ?: base.bookingLinkShared,
+            tourStatus = snapshot.getString("tourStatus")?.takeIf { it.isNotBlank() } ?: base.tourStatus,
+            tourStepIndex = snapshot.getLong("tourStepIndex")?.toInt() ?: base.tourStepIndex,
+            checklistDismissed = snapshot.getBoolean("checklistDismissed") ?: base.checklistDismissed,
             updatedAt = updatedAt,
             ownerUid = userId
         )
@@ -1619,6 +1659,13 @@ class FirestoreSyncManager(
             settings.onlineBookingEnabled ||
             settings.bookingSlug.isNotBlank() ||
             settings.bookingBaseUrl.isNotBlank() ||
+            settings.onboardingWelcomeSeen ||
+            settings.onboardingStatus != AppSettings.ONBOARDING_NOT_STARTED ||
+            settings.onboardingStep > 0 ||
+            settings.bookingLinkShared ||
+            settings.tourStatus != AppSettings.TOUR_NOT_STARTED ||
+            settings.tourStepIndex > 0 ||
+            settings.checklistDismissed ||
             settings.updatedAt > 0L
     }
 
@@ -1627,8 +1674,9 @@ class FirestoreSyncManager(
         if (!isSessionActive(uid)) return
         if (settings.ownerUid.isNotBlank() && settings.ownerUid != uid) return
         val firestore = db ?: return
-        val stamped = settings.copy(ownerUid = uid)
-        if (BookingLinkUtils.isValidSlug(stamped.bookingSlug)) {
+        val safeOnlineEnabled = if (confirmedBusinessPlanAccess == false) false else settings.onlineBookingEnabled
+        val stamped = settings.copy(ownerUid = uid, onlineBookingEnabled = safeOnlineEnabled)
+        if (confirmedBusinessPlanAccess == true && BookingLinkUtils.isValidSlug(stamped.bookingSlug)) {
             scope?.let { ensureBookingRequestsListener(uid, stamped.bookingSlug, it) }
         }
         scope?.launch {
@@ -1638,8 +1686,10 @@ class FirestoreSyncManager(
                     .collection("settings").document(AppSettings.DEFAULT_ID.toString())
                     .set(stamped, SetOptions.merge())
                     .await()
-                syncAllStaffAccessForOwner(uid)
-                syncPublicBookingMirror(uid)
+                if (confirmedBusinessPlanAccess == true) {
+                    syncAllStaffAccessForOwner(uid)
+                    syncPublicBookingMirror(uid)
+                }
             } catch (e: Throwable) {
                 Log.e(TAG, "Error pushing settings", e)
             }
@@ -1675,6 +1725,7 @@ class FirestoreSyncManager(
                         val shouldNotify = (settings?.notificationsEnabled != false) &&
                             (settings?.notifyOnlineBookingRequest != false)
 
+                        var hasChanges = false
                         for (dc in snapshot.documentChanges) {
                             if (!isSessionActive(userId)) break
                             val doc = dc.document
@@ -1684,6 +1735,7 @@ class FirestoreSyncManager(
                                     val local = dao.getOnlineBookingRequestById(req.id, userId)
                                     if (local == null || req.updatedAt >= local.updatedAt) {
                                         dao.insertOnlineBookingRequest(req)
+                                        hasChanges = true
                                     }
                                     if (shouldNotify && req.isPending && (local == null || local.isPending)) {
                                         NotificationHelper.showOnlineBookingRequestNotification(
@@ -1699,8 +1751,12 @@ class FirestoreSyncManager(
                                 }
                                 DocumentChange.Type.REMOVED -> {
                                     dao.deleteOnlineBookingRequestById(doc.id, userId)
+                                    hasChanges = true
                                 }
                             }
+                        }
+                        if (hasChanges) {
+                            syncPublicBookingMirror(userId)
                         }
                     } catch (e: Exception) {
                         Log.e(TAG, "Error applying online booking requests", e)
@@ -1757,16 +1813,43 @@ class FirestoreSyncManager(
         val updatedAt = doc.getTimestamp("updatedAt")?.toDate()?.time
             ?: doc.getLong("updatedAt")
             ?: createdAt
+        val rawServicesList = doc.get("services") as? List<*>
+        val parsedServices = rawServicesList.orEmpty().mapNotNull { rawItem ->
+            val map = rawItem as? Map<*, *> ?: return@mapNotNull null
+            val name = (map["name"] as? String)?.trim().orEmpty()
+            if (name.isBlank()) return@mapNotNull null
+            val sId = ((map["serviceId"] as? String) ?: (map["id"] as? String)).orEmpty().trim()
+            val price = (map["price"] as? Number)?.toDouble()?.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+            val dur = (map["durationMinutes"] as? Number)?.toInt()?.coerceIn(5, 720) ?: 30
+            com.example.data.model.AppointmentServiceEntry(
+                serviceId = sId,
+                name = name,
+                price = price,
+                durationMinutes = dur
+            )
+        }
+        val resolvedServicesJson = if (parsedServices.isNotEmpty()) {
+            Appointment.encodeServices(parsedServices)
+        } else {
+            doc.getString("servicesJson").orEmpty()
+        }
+        val serviceName = doc.getString("serviceName")?.takeIf { it.isNotBlank() }
+            ?: Appointment.joinServiceNames(parsedServices)
+        val servicePrice = doc.getDouble("servicePrice")
+            ?: if (parsedServices.isNotEmpty()) parsedServices.sumOf { it.price } else 0.0
+        val durationMinutes = doc.getLong("durationMinutes")?.toInt()
+            ?: if (parsedServices.isNotEmpty()) parsedServices.sumOf { it.durationMinutes }.coerceIn(5, 720) else 30
+
         return OnlineBookingRequest(
             id = doc.id,
             slug = doc.getString("slug") ?: fallbackSlug,
             ownerUid = userId,
             clientName = doc.getString("clientName") ?: "",
             clientPhone = doc.getString("clientPhone") ?: "",
-            serviceId = doc.getString("serviceId") ?: "",
-            serviceName = doc.getString("serviceName") ?: "",
-            servicePrice = doc.getDouble("servicePrice") ?: 0.0,
-            durationMinutes = doc.getLong("durationMinutes")?.toInt() ?: 30,
+            serviceId = doc.getString("serviceId") ?: parsedServices.firstOrNull()?.serviceId.orEmpty(),
+            serviceName = serviceName,
+            servicePrice = servicePrice,
+            durationMinutes = durationMinutes,
             date = doc.getString("date") ?: "",
             time = doc.getString("time") ?: "",
             notes = doc.getString("notes") ?: "",
@@ -1778,12 +1861,14 @@ class FirestoreSyncManager(
             createdAt = createdAt,
             updatedAt = updatedAt,
             professionalId = doc.getString("professionalId"),
-            professionalName = doc.getString("professionalName") ?: ""
+            professionalName = doc.getString("professionalName") ?: "",
+            servicesJson = resolvedServicesJson
         )
     }
 
     suspend fun syncPublicBookingMirror(userId: String) {
         if (!isSessionActive(userId)) return
+        if (confirmedBusinessPlanAccess != true) return
         val firestore = db ?: return
         val settings = dao.getSettingsSync(userId) ?: return
         val slug = BookingLinkUtils.sanitizeSlug(settings.bookingSlug)
@@ -1806,10 +1891,12 @@ class FirestoreSyncManager(
             val busySlotsPayload = if (enabled) {
                 val appts = dao.getAllAppointmentsSync(userId)
                 val blocks = dao.getAllBlockedTimesSync(userId)
+                val pendingReqs = dao.getAllOnlineBookingRequestsSync(userId).filter { it.isPending }
                 BookingLinkUtils.computeFutureBusySlots(
                     appointments = appts,
                     blockedTimes = blocks,
-                    maxDaysAhead = settings.bookingMaxDaysAhead
+                    maxDaysAhead = settings.bookingMaxDaysAhead,
+                    pendingRequests = pendingReqs
                 ).map { slot ->
                     mapOf(
                         "date" to slot.date,
@@ -1867,6 +1954,7 @@ class FirestoreSyncManager(
 
     suspend fun rotatePublicBookingSlug(userId: String, oldSlug: String, newSlug: String) {
         if (!isSessionActive(userId)) return
+        if (confirmedBusinessPlanAccess != true) return
         val firestore = db ?: return
         val cleanNew = BookingLinkUtils.sanitizeSlug(newSlug)
         val cleanOld = BookingLinkUtils.sanitizeSlug(oldSlug)
@@ -1890,6 +1978,7 @@ class FirestoreSyncManager(
     ) {
         val uid = userId?.takeIf { it.isNotBlank() } ?: return
         if (!isSessionActive(uid)) return
+        if (confirmedBusinessPlanAccess != true) return
         if (!BookingLinkUtils.isValidSlug(request.slug) || request.id.isBlank()) return
         val firestore = db ?: return
         scope?.launch {
@@ -1911,6 +2000,7 @@ class FirestoreSyncManager(
                     .document(request.id)
                     .update(updates)
                     .await()
+                syncPublicBookingMirror(uid)
             } catch (e: Throwable) {
                 Log.e(TAG, "Error pushing booking request decision ${request.id}", e)
             }

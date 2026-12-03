@@ -62,12 +62,53 @@ class BookingLinkRulesTest : FirestoreEmulatorTestBase() {
         "updatedAt" to FieldValue.serverTimestamp()
     )
 
+    private suspend fun resetTrialSubscription(uid: String) {
+        signInTestUser(ADMIN_EMAIL)
+        withTimeout(DEFAULT_TIMEOUT_MS) {
+            firestore.collection("subscriptions").document(uid).set(
+                mapOf(
+                    "userId" to uid,
+                    "status" to "trial",
+                    "planType" to "trial",
+                    "trialEndDate" to (System.currentTimeMillis() + 7L * 24 * 60 * 60 * 1000)
+                )
+            ).await()
+        }
+    }
+
+    private suspend fun grantBusinessSubscription(uid: String) {
+        signInTestUser(ADMIN_EMAIL)
+        withTimeout(DEFAULT_TIMEOUT_MS) {
+            firestore.collection("subscriptions").document(uid).set(
+                mapOf(
+                    "userId" to uid,
+                    "status" to "active",
+                    "planType" to "business_mensal",
+                    "validUntil" to (System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000)
+                )
+            ).await()
+        }
+    }
+
     @Test
     fun publicBookingProfile_ownerPublishes_publicGetsOnlyWhenEnabled_neverListsOrHijacks(): Unit = runBlocking {
         val aliceUid = signInTestUser(ALICE_EMAIL)
+        resetTrialSubscription(aliceUid)
+        signInTestUser(ALICE_EMAIL)
         val slug = "studio-alice-${UUID.randomUUID().toString().take(6)}"
         val docRef = firestore.collection("public_booking").document(slug)
 
+        // Trial / Individual without Business subscription CANNOT create public_booking
+        val individualEx = captureFirestoreException {
+            withTimeout(DEFAULT_TIMEOUT_MS) {
+                docRef.set(validProfileMap(slug, aliceUid, enabled = true)).await()
+            }
+        }
+        assertEquals(FirebaseFirestoreException.Code.PERMISSION_DENIED, individualEx.code)
+
+        // Admin confirms Alice's Business subscription -> now Alice can publish
+        grantBusinessSubscription(aliceUid)
+        signInTestUser(ALICE_EMAIL)
         withTimeout(DEFAULT_TIMEOUT_MS) {
             docRef.set(validProfileMap(slug, aliceUid, enabled = true)).await()
         }
@@ -120,6 +161,8 @@ class BookingLinkRulesTest : FirestoreEmulatorTestBase() {
     @Test
     fun bookingRequests_publicCreateOnlyWhenEnabled_zeroPublicRead_ownerApprovalLockedAfterDecision(): Unit = runBlocking {
         val aliceUid = signInTestUser(ALICE_EMAIL)
+        grantBusinessSubscription(aliceUid)
+        signInTestUser(ALICE_EMAIL)
         val slug = "agenda-alice-${UUID.randomUUID().toString().take(6)}"
         val profileRef = firestore.collection("public_booking").document(slug)
         val requestsCol = profileRef.collection("requests")
@@ -236,6 +279,7 @@ class BookingLinkRulesTest : FirestoreEmulatorTestBase() {
     private companion object {
         const val ALICE_EMAIL = "alice_booking_rules@test.com"
         const val BOB_EMAIL = "bob_booking_rules@test.com"
-        const val DEFAULT_TIMEOUT_MS = 5000L
+        const val ADMIN_EMAIL = "becca2julia@gmail.com"
+        const val DEFAULT_TIMEOUT_MS = 10_000L
     }
 }

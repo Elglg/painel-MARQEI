@@ -1,16 +1,23 @@
 package com.example.ui.dialogs
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,9 +49,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.ServiceItem
 import com.example.ui.theme.AppBorder
+import com.example.ui.theme.OrangeDeep
 import com.example.ui.theme.OrangePrimary
+import com.example.ui.theme.OrangeSoft
 import com.example.ui.theme.RedDanger
 import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSoft
 import com.example.util.parseFiniteDoubleOrDefault
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -52,16 +62,38 @@ import com.example.util.parseFiniteDoubleOrDefault
 fun ServiceDialog(
     service: ServiceItem? = null,
     onDismiss: () -> Unit,
-    onSave: (id: String?, name: String, price: Double) -> Unit,
+    onSave: (id: String?, name: String, price: Double, durationMinutes: Int) -> Unit,
     onDelete: ((String) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val initialDuration = (service?.durationMinutes ?: 30).coerceIn(5, 720)
     var name by remember(service) { mutableStateOf(service?.name ?: "") }
     var priceText by remember(service) {
         mutableStateOf(
             if (service != null && service.price > 0.0) String.format(java.util.Locale.US, "%.2f", service.price) else ""
         )
     }
+    var durationHours by remember(service) { mutableStateOf((initialDuration / 60).toString()) }
+    var durationMinutes by remember(service) { mutableStateOf((initialDuration % 60).toString()) }
+
+    val quickDurations = remember {
+        listOf(
+            15 to "15 min",
+            30 to "30 min",
+            45 to "45 min",
+            60 to "1h",
+            90 to "1h 30",
+            120 to "2h",
+            180 to "3h"
+        )
+    }
+
+    val rawTotalMinutes = remember(durationHours, durationMinutes) {
+        val h = durationHours.toIntOrNull() ?: 0
+        val m = durationMinutes.toIntOrNull() ?: 0
+        h * 60 + m
+    }
+    val clampedTotalMinutes = rawTotalMinutes.coerceIn(5, 720)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -141,17 +173,131 @@ fun ServiceDialog(
                 )
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = "Duração do serviço *",
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(quickDurations) { (mins, label) ->
+                    val isSelected = rawTotalMinutes == mins
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isSelected) OrangePrimary else Color(0xFFF6F6F8))
+                            .border(
+                                width = 1.dp,
+                                color = if (isSelected) OrangePrimary else AppBorder,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clickable {
+                                durationHours = (mins / 60).toString()
+                                durationMinutes = (mins % 60).toString()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .testTag("service_duration_chip_$mins"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 13.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (isSelected) Color.White else TextPrimary
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedTextField(
+                    value = durationHours,
+                    onValueChange = { input ->
+                        durationHours = input.filter { ch -> ch.isDigit() }.take(2)
+                    },
+                    label = { Text("Horas (h)") },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("service_duration_hours_input"),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = OrangePrimary,
+                        unfocusedBorderColor = AppBorder
+                    )
+                )
+
+                OutlinedTextField(
+                    value = durationMinutes,
+                    onValueChange = { input ->
+                        durationMinutes = input.filter { ch -> ch.isDigit() }.take(3)
+                    },
+                    label = { Text("Minutos (min)") },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("service_duration_minutes_input"),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = OrangePrimary,
+                        unfocusedBorderColor = AppBorder
+                    )
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            val durationHintText = when {
+                rawTotalMinutes < 5 -> "Informe uma duração mínima de 5 minutos."
+                rawTotalMinutes > 720 -> "Duração máxima de 12 horas (720 min) — será ajustada ao salvar."
+                clampedTotalMinutes >= 60 -> {
+                    val h = clampedTotalMinutes / 60
+                    val m = clampedTotalMinutes % 60
+                    if (m > 0) "Tempo padrão do serviço: ${h}h ${m}min (${clampedTotalMinutes} min)"
+                    else "Tempo padrão do serviço: ${h}h (${clampedTotalMinutes} min)"
+                }
+                else -> "Tempo padrão do serviço: $clampedTotalMinutes min"
+            }
+            Text(
+                text = durationHintText,
+                fontSize = 12.sp,
+                fontWeight = if (rawTotalMinutes < 5) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (rawTotalMinutes < 5) RedDanger else TextSoft,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (rawTotalMinutes < 5) Color(0xFFFDE8E8) else OrangeSoft.copy(alpha = 0.65f))
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+
+            Spacer(modifier = Modifier.height(22.dp))
 
             Button(
                 onClick = {
                     val price = priceText.parseFiniteDoubleOrDefault(0.0).coerceAtLeast(0.0)
-                    if (name.isNotBlank()) {
-                        onSave(service?.id, name.trim(), price)
+                    if (name.isNotBlank() && rawTotalMinutes >= 5) {
+                        onSave(service?.id, name.trim(), price, clampedTotalMinutes)
                         onDismiss()
                     }
                 },
-                enabled = name.isNotBlank(),
+                enabled = name.isNotBlank() && rawTotalMinutes >= 5,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
@@ -176,7 +322,9 @@ fun ServiceDialog(
                         onDelete(service.id)
                         onDismiss()
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                 ) {
                     Text("Excluir serviço", color = RedDanger, fontWeight = FontWeight.SemiBold)
                 }

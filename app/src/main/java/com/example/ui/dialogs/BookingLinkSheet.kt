@@ -100,7 +100,8 @@ fun BookingLinkSheet(
         baseUrl: String,
         closeOnSuccess: Boolean
     ) -> Unit,
-    onRotateSlug: () -> Unit
+    onRotateSlug: () -> Unit,
+    onLinkShared: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -412,6 +413,7 @@ fun BookingLinkSheet(
                                     onClick = {
                                         clipboardManager.setText(AnnotatedString(shareableUrl))
                                         Toast.makeText(context, "Link copiado!", Toast.LENGTH_SHORT).show()
+                                        onLinkShared()
                                     },
                                     modifier = Modifier
                                         .weight(1f)
@@ -434,6 +436,7 @@ fun BookingLinkSheet(
                                             putExtra(Intent.EXTRA_TEXT, shareText)
                                         }
                                         context.startActivity(Intent.createChooser(intent, "Enviar link de agendamento"))
+                                        onLinkShared()
                                     },
                                     modifier = Modifier
                                         .weight(1f)

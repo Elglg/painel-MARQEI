@@ -50,6 +50,12 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.Appointment
 import com.example.data.model.Client
 import com.example.data.model.Transaction
+import com.example.ui.onboarding.ChecklistItemId
+import com.example.ui.onboarding.DashboardChecklistCard
+import com.example.ui.onboarding.DashboardChecklistState
+import com.example.ui.onboarding.TourTargetId
+import com.example.ui.onboarding.TourTargetRegistry
+import com.example.ui.onboarding.tourTarget
 import com.example.ui.theme.AppBorder
 import com.example.ui.theme.GreenSoft
 import com.example.ui.theme.GreenSuccess
@@ -84,7 +90,13 @@ fun HomeScreen(
     onClientClick: (Client) -> Unit,
     onManageServices: () -> Unit,
     pendingOnlineRequestsCount: Int = 0,
-    onOpenOnlineBookingRequests: () -> Unit = {}
+    onOpenOnlineBookingRequests: () -> Unit = {},
+    checklistState: DashboardChecklistState? = null,
+    onChecklistItemClick: (ChecklistItemId) -> Unit = {},
+    onResumeOnboarding: () -> Unit = {},
+    onDismissChecklist: () -> Unit = {},
+    onOpenBusinessUpgrade: () -> Unit = {},
+    tourTargetRegistry: TourTargetRegistry? = null
 ) {
     val context = LocalContext.current
     val today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
@@ -330,10 +342,25 @@ fun HomeScreen(
             }
         }
 
+        if (checklistState != null && checklistState.items.isNotEmpty() && !checklistState.dismissed) {
+            item {
+                DashboardChecklistCard(
+                    state = checklistState,
+                    onItemClick = onChecklistItemClick,
+                    onResumeWizard = onResumeOnboarding,
+                    onDismissChecklist = onDismissChecklist,
+                    onOpenBusinessUpgrade = onOpenBusinessUpgrade,
+                    modifier = Modifier.tourTarget(tourTargetRegistry, TourTargetId.CHECKLIST_CARD)
+                )
+            }
+        }
+
         // SUMMARY CARD ("Dados do meu negócio")
         item {
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tourTarget(tourTargetRegistry, TourTargetId.HOME_SUMMARY),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
                 border = androidx.compose.foundation.BorderStroke(1.dp, AppBorder)

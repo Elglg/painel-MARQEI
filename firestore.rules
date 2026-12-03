@@ -29,9 +29,33 @@ service cloud.firestore {
       return /databases/$(database)/documents/users/$(userId)/staff_members/$(authEmailLower());
     }
 
+    function subscriptionDocPath(userId) {
+      return /databases/$(database)/documents/subscriptions/$(userId);
+    }
+
+    function hasActiveBusinessPlan(userId) {
+      return (isOwner(userId) && isAdmin()) || (
+        exists(subscriptionDocPath(userId)) &&
+        get(subscriptionDocPath(userId)).data.status == 'active' &&
+        get(subscriptionDocPath(userId)).data.planType is string &&
+        get(subscriptionDocPath(userId)).data.planType.matches('^business_.*') &&
+        (
+          !('validUntil' in get(subscriptionDocPath(userId)).data) ||
+          get(subscriptionDocPath(userId)).data.validUntil == null ||
+          (
+            get(subscriptionDocPath(userId)).data.validUntil is number && (
+              get(subscriptionDocPath(userId)).data.validUntil <= 0 ||
+              request.time.toMillis() <= get(subscriptionDocPath(userId)).data.validUntil
+            )
+          )
+        )
+      );
+    }
+
     function isActiveStaffMember(userId) {
       return isAuthenticated() &&
         authEmailLower().size() > 0 &&
+        hasActiveBusinessPlan(userId) &&
         exists(staffMemberDocPath(userId)) &&
         get(staffMemberDocPath(userId)).data.active == true &&
         get(staffMemberDocPath(userId)).data.professionalId is string &&
@@ -121,7 +145,7 @@ service cloud.firestore {
       data.keys().hasOnly([
         'slug', 'ownerUid', 'clientName', 'clientPhone',
         'serviceId', 'serviceName', 'servicePrice', 'durationMinutes',
-        'date', 'time', 'notes', 'status', 'createdAt', 'updatedAt', 'source',
+        'services', 'date', 'time', 'notes', 'status', 'createdAt', 'updatedAt', 'source',
         'professionalId', 'professionalName'
       ]) &&
       data.slug == slug &&
@@ -129,10 +153,11 @@ service cloud.firestore {
       data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 80 &&
       data.clientPhone is string && data.clientPhone.size() >= 8 && data.clientPhone.size() <= 20 &&
       data.clientPhone.matches('^[0-9+()\\-\\s]{8,20}$') &&
-      data.serviceId is string && data.serviceId.size() >= 1 && data.serviceId.size() <= 128 &&
-      data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 100 &&
+      data.serviceId is string && data.serviceId.size() >= 1 && data.serviceId.size() <= 240 &&
+      data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 240 &&
       data.servicePrice is number && data.servicePrice >= 0 && data.servicePrice <= 100000 &&
       data.durationMinutes is int && data.durationMinutes >= 5 && data.durationMinutes <= 720 &&
+      (!('services' in data) || (data.services is list && data.services.size() >= 1 && data.services.size() <= 20 && data.services[0] is map)) &&
       data.date is string && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
       data.time is string && data.time.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
       data.status == 'pendente' &&
@@ -153,11 +178,12 @@ service cloud.firestore {
         newData.serviceName == oldData.serviceName &&
         newData.servicePrice == oldData.servicePrice &&
         newData.durationMinutes == oldData.durationMinutes &&
-        newData.date == oldData.date &&
-        newData.time == oldData.time &&
         newData.createdAt == oldData.createdAt &&
+        ((!('services' in oldData) && !('services' in newData)) || ('services' in oldData && 'services' in newData && newData.services == oldData.services)) &&
         ((!('professionalId' in oldData) && !('professionalId' in newData)) || ('professionalId' in oldData && 'professionalId' in newData && newData.professionalId == oldData.professionalId)) &&
         ((!('professionalName' in oldData) && !('professionalName' in newData)) || ('professionalName' in oldData && 'professionalName' in newData && newData.professionalName == oldData.professionalName)) &&
+        newData.date == oldData.date &&
+        newData.time == oldData.time &&
         oldData.status == 'pendente' &&
         newData.status in ['aprovado', 'recusado'] &&
         newData.updatedAt is timestamp && newData.updatedAt <= request.time &&
@@ -192,19 +218,21 @@ service cloud.firestore {
     match /public_booking/{slug} {
       allow get: if isValidSlug(slug) && (
         resource == null ||
-        resource.data.enabled == true ||
-        isOwner(resource.data.ownerUid)
+        isOwner(resource.data.ownerUid) ||
+        (resource.data.enabled == true && hasActiveBusinessPlan(resource.data.ownerUid))
       );
       allow list: if isAuthenticated() && resource.data.ownerUid == request.auth.uid;
       allow create: if isAuthenticated() &&
         isValidSlug(slug) &&
         incoming().ownerUid == request.auth.uid &&
+        hasActiveBusinessPlan(request.auth.uid) &&
         isValidPublicBookingProfile(incoming(), slug);
       allow update: if isAuthenticated() &&
         isValidSlug(slug) &&
         existing().ownerUid == request.auth.uid &&
         incoming().ownerUid == existing().ownerUid &&
         incoming().slug == existing().slug &&
+        hasActiveBusinessPlan(existing().ownerUid) &&
         isValidPublicBookingProfile(incoming(), slug);
       allow delete: if isAuthenticated() &&
         isValidSlug(slug) &&
@@ -223,11 +251,13 @@ service cloud.firestore {
           isValidBookingRequestCreate(incoming(), slug) &&
           exists(/databases/$(database)/documents/public_booking/$(slug)) &&
           get(/databases/$(database)/documents/public_booking/$(slug)).data.enabled == true &&
+          hasActiveBusinessPlan(get(/databases/$(database)/documents/public_booking/$(slug)).data.ownerUid) &&
           incoming().ownerUid == get(/databases/$(database)/documents/public_booking/$(slug)).data.ownerUid;
         allow update: if isValidSlug(slug) &&
           isValidId(requestId) &&
           isAuthenticated() &&
           existing().ownerUid == request.auth.uid &&
+          hasActiveBusinessPlan(existing().ownerUid) &&
           isValidBookingRequestUpdate(incoming(), existing()) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'status', 'appointmentId', 'clientId', 'rejectionReason', 'updatedAt'
@@ -249,8 +279,11 @@ service cloud.firestore {
         existing().ownerUid == request.auth.uid ||
         (authEmailLower().size() > 0 && existing().staffEmail == authEmailLower())
       );
-      allow create: if isOwner(incoming().ownerUid) && isValidStaffAccessDoc(incoming(), accessId);
+      allow create: if isOwner(incoming().ownerUid) &&
+        hasActiveBusinessPlan(incoming().ownerUid) &&
+        isValidStaffAccessDoc(incoming(), accessId);
       allow update: if isOwner(existing().ownerUid) &&
+        hasActiveBusinessPlan(existing().ownerUid) &&
         incoming().ownerUid == existing().ownerUid &&
         incoming().professionalId == existing().professionalId &&
         isValidStaffAccessDoc(incoming(), accessId);
@@ -269,6 +302,7 @@ service cloud.firestore {
           isAuthenticated() && authEmailLower().size() > 0 && memberEmail == authEmailLower()
         );
         allow create, update: if isOwner(userId) &&
+          hasActiveBusinessPlan(userId) &&
           incoming().keys().hasAll(['professionalId', 'staffEmail', 'active', 'updatedAt']) &&
           incoming().keys().hasOnly(['professionalId', 'staffEmail', 'active', 'updatedAt']) &&
           incoming().professionalId is string && incoming().professionalId.size() >= 1 && incoming().professionalId.size() <= 128 &&
@@ -305,7 +339,18 @@ service cloud.firestore {
 
       match /settings/{settingsId} {
         allow read: if isOwner(userId) || isActiveStaffMember(userId);
-        allow write: if isOwner(userId);
+        allow create: if isOwner(userId) && (
+          !('onlineBookingEnabled' in incoming()) ||
+          incoming().onlineBookingEnabled != true ||
+          hasActiveBusinessPlan(userId)
+        );
+        allow update: if isOwner(userId) && (
+          !('onlineBookingEnabled' in incoming()) ||
+          incoming().onlineBookingEnabled != true ||
+          (resource != null && existing().onlineBookingEnabled == true) ||
+          hasActiveBusinessPlan(userId)
+        );
+        allow delete: if isOwner(userId);
       }
 
       match /blockedTimes/{blockedId} {
@@ -331,7 +376,8 @@ service cloud.firestore {
           isActiveStaffMember(userId) &&
           professionalId == staffProfessionalId(userId)
         );
-        allow write: if isOwner(userId);
+        allow create, update: if isOwner(userId) && hasActiveBusinessPlan(userId);
+        allow delete: if isOwner(userId);
       }
     }
   }

@@ -131,7 +131,8 @@ object BookingLinkUtils {
         appointments: List<Appointment>,
         blockedTimes: List<BlockedTime>,
         startDate: LocalDate = LocalDate.now(),
-        maxDaysAhead: Int = 30
+        maxDaysAhead: Int = 30,
+        pendingRequests: List<OnlineBookingRequest> = emptyList()
     ): List<PublicBusySlot> {
         val clampedMaxDays = maxDaysAhead.coerceIn(1, 90)
         val endDate = startDate.plusDays(clampedMaxDays.toLong())
@@ -172,6 +173,24 @@ object BookingLinkUtils {
                         startTime = startTime,
                         durationMinutes = (endMins - startMins).coerceIn(5, 720),
                         professionalId = ""
+                    )
+                )
+            }
+
+        pendingRequests
+            .distinctBy { it.id }
+            .forEach { req ->
+                if (!req.isPending) return@forEach
+                val parsedDate = parseDateOrNull(req.date) ?: return@forEach
+                if (parsedDate.isBefore(startDate) || parsedDate.isAfter(endDate)) return@forEach
+                val startTime = normalizeHourMinute(req.time) ?: return@forEach
+                val duration = req.durationMinutes.coerceIn(5, 720)
+                slots.add(
+                    PublicBusySlot(
+                        date = parsedDate.format(DATE_FORMATTER),
+                        startTime = startTime,
+                        durationMinutes = duration,
+                        professionalId = req.professionalId?.trim().orEmpty()
                     )
                 )
             }

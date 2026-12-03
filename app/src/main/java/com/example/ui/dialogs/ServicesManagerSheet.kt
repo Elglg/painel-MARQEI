@@ -101,7 +101,7 @@ fun ServicesManagerSheet(
 
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Toque em qualquer serviço para alterar o nome e o preço, ou no ícone da lixeira para removê-lo.",
+                text = "Toque em qualquer serviço para alterar nome, preço e duração, ou no ícone da lixeira para removê-lo.",
                 fontSize = 12.5.sp,
                 color = TextSoft
             )
@@ -166,8 +166,15 @@ fun ServicesManagerSheet(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    val durationLabel = if (service.durationMinutes >= 60) {
+                                        val h = service.durationMinutes / 60
+                                        val m = service.durationMinutes % 60
+                                        if (m > 0) "${h}h ${m}min" else "${h}h"
+                                    } else {
+                                        "${service.durationMinutes} min"
+                                    }
                                     Text(
-                                        text = formatMoney(service.price),
+                                        text = "${formatMoney(service.price)} · $durationLabel",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = OrangeDeep,

@@ -4,11 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Agendamento Online — MARQEI</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     :root {
       --orange: #FF7A1A;
       --orange-deep: #D95500;
       --orange-soft: #FFF0E2;
+      --orange-ring: rgba(255, 122, 26, 0.22);
+      --dark: #0F0F12;
+      --dark-surface: #18181E;
       --green: #0F7838;
       --green-soft: #E5F7EC;
       --red: #C62828;
@@ -18,87 +24,213 @@
       --border: #DCDCE3;
       --text: #0F0F12;
       --text-soft: #4A4A56;
+      --muted: #8C8C9A;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
       min-height: 100vh;
-      padding: 16px;
+      padding: 0 0 40px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .hero-banner {
+      width: 100%;
+      background: linear-gradient(145deg, #0F0F12 0%, #1C1B22 65%, #2B1A10 100%);
+      color: #FFFFFF;
+      padding: 20px 16px 38px;
       display: flex;
       justify-content: center;
     }
 
-    .container {
+    .hero-inner {
       width: 100%;
-      max-width: 520px;
+      max-width: 540px;
       display: flex;
       flex-direction: column;
-      gap: 14px;
-      padding-bottom: 32px;
+      gap: 10px;
     }
 
-    .brand-bar {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 18px;
+    .hero-top {
       display: flex;
-      flex-direction: column;
-      gap: 6px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
     }
 
-    .brand-badge {
+    .brand-logo {
       display: inline-flex;
-      align-self: flex-start;
-      background: var(--orange-soft);
-      color: var(--orange-deep);
-      font-size: 11px;
+      align-items: center;
+      gap: 8px;
       font-weight: 800;
-      letter-spacing: 0.4px;
+      font-size: 14px;
+      letter-spacing: 0.7px;
+      color: #FFFFFF;
+    }
+
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--orange);
+      color: #FFFFFF;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 15px;
+    }
+
+    .brand-pill {
+      display: inline-flex;
+      background: rgba(255, 122, 26, 0.16);
+      border: 1px solid rgba(255, 122, 26, 0.35);
+      color: #FFB074;
+      font-size: 11px;
+      font-weight: 700;
       padding: 4px 10px;
       border-radius: 999px;
       text-transform: uppercase;
+      letter-spacing: 0.4px;
     }
 
     .business-title {
-      font-size: 22px;
+      font-size: 24px;
       font-weight: 800;
-      color: var(--text);
-      line-height: 1.25;
+      color: #FFFFFF;
+      line-height: 1.2;
+      margin-top: 4px;
     }
 
     .business-subtitle {
       font-size: 13.5px;
-      color: var(--text-soft);
-      line-height: 1.4;
+      color: #D0D0DA;
+      line-height: 1.45;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 540px;
+      padding: 0 14px;
+      margin-top: -22px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
     }
 
     .card {
       background: var(--card);
       border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 16px;
+      border-radius: 20px;
+      padding: 18px;
+      box-shadow: 0 8px 24px rgba(15, 15, 18, 0.05);
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 14px;
+    }
+
+    /* Stepper */
+    .stepper {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid #EFEFF4;
+    }
+
+    .step-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      flex: 1;
+      background: none;
+      border: none;
+      cursor: default;
+      padding: 2px 0;
+      font-family: inherit;
+    }
+
+    .step-item.clickable {
+      cursor: pointer;
+    }
+
+    .step-dot {
+      width: 28px;
+      height: 28px;
+      border-radius: 999px;
+      border: 2px solid var(--border);
+      background: #FFFFFF;
+      color: var(--text-soft);
+      font-size: 12px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.15s ease;
+    }
+
+    .step-item.active .step-dot {
+      background: var(--orange);
+      border-color: var(--orange);
+      color: #FFFFFF;
+      box-shadow: 0 0 0 4px var(--orange-ring);
+    }
+
+    .step-item.done .step-dot {
+      background: var(--orange-soft);
+      border-color: var(--orange);
+      color: var(--orange-deep);
+    }
+
+    .step-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      text-align: center;
+      line-height: 1.2;
+    }
+
+    .step-item.active .step-label {
+      color: var(--orange-deep);
+      font-weight: 700;
+    }
+
+    .step-item.done .step-label {
+      color: var(--text);
+    }
+
+    .step-heading {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
     }
 
     .section-title {
-      font-size: 14px;
+      font-size: 17px;
       font-weight: 800;
       color: var(--text);
-      text-transform: uppercase;
-      letter-spacing: 0.4px;
     }
 
+    .section-hint {
+      font-size: 13px;
+      color: var(--text-soft);
+      line-height: 1.4;
+    }
+
+    /* Services multi-select */
     .service-list {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 9px;
     }
 
     .service-item {
@@ -108,11 +240,17 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 10px;
       cursor: pointer;
-      background: #fff;
+      background: #FFFFFF;
       transition: all 0.15s ease;
       text-align: left;
       width: 100%;
+      font-family: inherit;
+    }
+
+    .service-item:hover {
+      border-color: #FFB680;
     }
 
     .service-item.selected {
@@ -120,44 +258,109 @@
       background: var(--orange-soft);
     }
 
+    .service-info {
+      flex: 1;
+      min-width: 0;
+    }
+
     .service-name {
-      font-size: 15px;
+      font-size: 14.5px;
       font-weight: 700;
       color: var(--text);
+      line-height: 1.3;
     }
 
     .service-meta {
       font-size: 12px;
       color: var(--text-soft);
-      margin-top: 2px;
+      margin-top: 3px;
+    }
+
+    .service-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
     }
 
     .service-price {
-      font-size: 15px;
+      font-size: 14.5px;
       font-weight: 800;
       color: var(--orange-deep);
-      margin-left: 12px;
       white-space: nowrap;
     }
 
+    .service-check {
+      width: 22px;
+      height: 22px;
+      border-radius: 7px;
+      border: 1.8px solid #BDBDCA;
+      background: #FFFFFF;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      font-weight: 800;
+      color: #FFFFFF;
+      transition: all 0.15s ease;
+    }
+
+    .service-item.selected .service-check {
+      border-color: var(--orange);
+      background: var(--orange);
+    }
+
+    .selection-bar {
+      background: var(--orange-soft);
+      border: 1px solid rgba(255, 122, 26, 0.3);
+      border-radius: 14px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .selection-count {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .selection-duration {
+      font-size: 11.5px;
+      color: var(--text-soft);
+      margin-top: 2px;
+    }
+
+    .selection-total {
+      font-size: 17px;
+      font-weight: 800;
+      color: var(--orange-deep);
+      white-space: nowrap;
+    }
+
+    /* Professionals */
     .prof-list {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 9px;
     }
 
     .prof-item {
       border: 1.5px solid var(--border);
       border-radius: 14px;
-      padding: 11px 14px;
+      padding: 12px 14px;
       display: flex;
       align-items: center;
+      justify-content: space-between;
       gap: 12px;
       cursor: pointer;
-      background: #fff;
+      background: #FFFFFF;
       transition: all 0.15s ease;
       text-align: left;
       width: 100%;
+      font-family: inherit;
     }
 
     .prof-item.selected {
@@ -165,12 +368,25 @@
       background: var(--orange-soft);
     }
 
-    .prof-dot {
-      width: 14px;
-      height: 14px;
+    .prof-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .prof-avatar {
+      width: 38px;
+      height: 38px;
       border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      font-weight: 800;
+      color: #FFFFFF;
       flex-shrink: 0;
-      border: 2px solid rgba(0, 0, 0, 0.08);
     }
 
     .prof-info {
@@ -191,68 +407,265 @@
       margin-top: 2px;
     }
 
-    .days-scroll {
-      display: flex;
-      gap: 8px;
-      overflow-x: auto;
-      padding-bottom: 4px;
-    }
-
-    .day-chip {
-      min-width: 72px;
-      padding: 10px 8px;
-      border-radius: 12px;
-      border: 1.5px solid var(--border);
-      background: #fff;
-      cursor: pointer;
-      display: flex;
-      flex-direction: column;
+    .prof-radio {
+      width: 20px;
+      height: 20px;
+      border-radius: 999px;
+      border: 2px solid #BDBDCA;
+      background: #FFFFFF;
+      display: inline-flex;
       align-items: center;
-      gap: 2px;
+      justify-content: center;
       flex-shrink: 0;
     }
 
-    .day-chip.selected {
-      background: var(--orange);
+    .prof-item.selected .prof-radio {
       border-color: var(--orange);
-      color: #fff;
     }
 
-    .day-chip-week {
+    .prof-item.selected .prof-radio::after {
+      content: "";
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--orange);
+    }
+
+    /* Calendar */
+    .calendar-box {
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 12px;
+      background: #FAFAFC;
+    }
+
+    .calendar-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+
+    .calendar-month {
+      font-size: 14.5px;
+      font-weight: 800;
+      color: var(--text);
+      text-transform: capitalize;
+    }
+
+    .calendar-nav {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #FFFFFF;
+      color: var(--text);
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .calendar-nav:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+
+    .calendar-weekdays {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 4px;
+      margin-bottom: 6px;
+    }
+
+    .calendar-weekday {
+      text-align: center;
       font-size: 11px;
       font-weight: 700;
-      text-transform: uppercase;
-      opacity: 0.8;
+      color: var(--muted);
+      padding: 4px 0;
     }
 
-    .day-chip-num {
-      font-size: 15px;
-      font-weight: 800;
+    .calendar-grid {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 4px;
+    }
+
+    .cal-day {
+      height: 38px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      background: transparent;
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.12s ease;
+    }
+
+    .cal-day:hover:not(:disabled) {
+      background: var(--orange-soft);
+      border-color: rgba(255, 122, 26, 0.4);
+    }
+
+    .cal-day.selected {
+      background: var(--orange) !important;
+      color: #FFFFFF !important;
+      border-color: var(--orange) !important;
+    }
+
+    .cal-day.today:not(.selected) {
+      border-color: var(--orange);
+      color: var(--orange-deep);
+    }
+
+    .cal-day:disabled {
+      color: #C2C2CE;
+      font-weight: 500;
+      cursor: not-allowed;
+    }
+
+    /* Slots */
+    .slots-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .slots-sub {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .slots-legend {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 11px;
+      color: var(--text-soft);
+    }
+
+    .legend-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      margin-right: 4px;
     }
 
     .slots-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
       gap: 8px;
     }
 
     .slot-btn {
-      padding: 11px 6px;
-      border-radius: 10px;
+      padding: 10px 6px;
+      border-radius: 12px;
       border: 1.5px solid var(--border);
-      background: #fff;
+      background: #FFFFFF;
+      font-family: inherit;
       font-size: 14px;
       font-weight: 700;
       color: var(--text);
       cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      transition: all 0.12s ease;
+    }
+
+    .slot-btn:hover:not(:disabled) {
+      border-color: var(--orange);
+      background: var(--orange-soft);
     }
 
     .slot-btn.selected {
       background: var(--orange);
       border-color: var(--orange);
-      color: #fff;
+      color: #FFFFFF;
     }
 
+    .slot-btn.busy {
+      background: #F1F1F5;
+      border-color: #E2E2EA;
+      color: #9A9AA8;
+      cursor: not-allowed;
+    }
+
+    .slot-btn.busy .slot-time {
+      text-decoration: line-through;
+    }
+
+    .slot-busy-tag {
+      font-size: 9.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+      color: #9A9AA8;
+    }
+
+    /* Summary card in Step 4 */
+    .summary-box {
+      border: 1px solid var(--border);
+      background: #FAFAFC;
+      border-radius: 14px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .summary-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--text);
+    }
+
+    .summary-label {
+      color: var(--text-soft);
+      font-weight: 500;
+    }
+
+    .summary-value {
+      font-weight: 700;
+      text-align: right;
+    }
+
+    .summary-divider {
+      height: 1px;
+      background: #E7E7EE;
+    }
+
+    .summary-total-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 15px;
+      font-weight: 800;
+    }
+
+    .summary-total-price {
+      font-size: 19px;
+      color: var(--orange-deep);
+    }
+
+    /* Form */
     .field-group {
       display: flex;
       flex-direction: column;
@@ -270,15 +683,16 @@
       border: 1.5px solid var(--border);
       border-radius: 12px;
       padding: 12px;
-      font-size: 15px;
+      font-size: 14.5px;
       font-family: inherit;
       color: var(--text);
-      background: #fff;
+      background: #FFFFFF;
     }
 
     input:focus, textarea:focus {
       outline: none;
       border-color: var(--orange);
+      box-shadow: 0 0 0 3px var(--orange-ring);
     }
 
     .hp-field {
@@ -289,22 +703,47 @@
       opacity: 0;
     }
 
+    .actions-row {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+
     .primary-btn {
+      flex: 1;
       width: 100%;
-      padding: 15px 18px;
+      padding: 14px 16px;
       border: none;
       border-radius: 14px;
       background: var(--orange);
-      color: #fff;
-      font-size: 16px;
+      color: #FFFFFF;
+      font-family: inherit;
+      font-size: 15px;
       font-weight: 800;
       cursor: pointer;
-      transition: opacity 0.15s ease;
+      transition: opacity 0.15s ease, transform 0.08s ease;
+    }
+
+    .primary-btn:hover:not(:disabled) {
+      background: #F06D0D;
     }
 
     .primary-btn:disabled {
-      opacity: 0.55;
+      opacity: 0.5;
       cursor: not-allowed;
+    }
+
+    .back-btn {
+      padding: 14px 16px;
+      border-radius: 14px;
+      border: 1.5px solid var(--border);
+      background: #FFFFFF;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
     }
 
     .secondary-btn {
@@ -312,8 +751,9 @@
       padding: 13px 16px;
       border-radius: 14px;
       border: 1.5px solid var(--orange);
-      background: #fff;
+      background: #FFFFFF;
       color: var(--orange-deep);
+      font-family: inherit;
       font-size: 14px;
       font-weight: 700;
       cursor: pointer;
@@ -321,7 +761,7 @@
 
     .status-box {
       border-radius: 14px;
-      padding: 14px;
+      padding: 13px 14px;
       font-size: 13.5px;
       line-height: 1.45;
     }
@@ -338,26 +778,69 @@
       border: 1px solid rgba(15, 120, 56, 0.25);
     }
 
+    .success-hero {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 10px;
+      padding: 8px 0;
+    }
+
+    .success-badge {
+      width: 56px;
+      height: 56px;
+      border-radius: 999px;
+      background: var(--green-soft);
+      color: var(--green);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 28px;
+      font-weight: 800;
+    }
+
     .empty-msg {
       text-align: center;
-      padding: 18px 8px;
+      padding: 16px 8px;
       font-size: 13.5px;
       color: var(--text-soft);
+    }
+
+    .footer-note {
+      text-align: center;
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 6px;
+    }
+
+    .step-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
     }
 
     .hidden { display: none !important; }
   </style>
 </head>
 <body>
-  <main class="container">
-    <section class="brand-bar">
-      <span class="brand-badge">Agendamento Online</span>
+  <header class="hero-banner">
+    <div class="hero-inner">
+      <div class="hero-top">
+        <div class="brand-logo">
+          <span class="brand-mark">M</span>
+          <span>MARQEI</span>
+        </div>
+        <span class="brand-pill">Agendamento Online</span>
+      </div>
       <h1 id="businessName" class="business-title">Carregando agenda...</h1>
       <p id="businessSubtitle" class="business-subtitle">Aguarde um instante.</p>
-    </section>
+    </div>
+  </header>
 
+  <main class="container">
     <div id="loadingBox" class="card">
-      <p class="empty-msg">Buscando horários disponíveis...</p>
+      <p class="empty-msg">Buscando serviços e horários disponíveis...</p>
     </div>
 
     <section id="unavailableBox" class="card hidden">
@@ -367,36 +850,91 @@
       </div>
     </section>
 
-    <section id="bookingFlow" class="hidden" style="display:flex; flex-direction:column; gap:14px;">
-      <!-- 1. Serviço -->
-      <div class="card">
-        <h2 id="stepServiceTitle" class="section-title">1. Escolha o serviço</h2>
+    <section id="bookingFlow" class="card hidden">
+      <nav id="stepperNav" class="stepper" aria-label="Etapas do agendamento"></nav>
+
+      <!-- Etapa 1: Serviços (múltipla seleção) -->
+      <div id="stepPanelServices" class="step-panel">
+        <div class="step-heading">
+          <h2 class="section-title">Escolha os serviços</h2>
+          <p class="section-hint">Selecione um ou mais serviços desejados para este atendimento.</p>
+        </div>
         <div id="servicesContainer" class="service-list"></div>
+        <div id="servicesSummaryBar" class="selection-bar hidden">
+          <div>
+            <div id="selectionCountText" class="selection-count">0 serviços selecionados</div>
+            <div id="selectionDurationText" class="selection-duration">Duração total: 0 min</div>
+          </div>
+          <div id="selectionTotalPrice" class="selection-total">R$ 0,00</div>
+        </div>
+        <button id="servicesContinueBtn" class="primary-btn" type="button" disabled>Continuar →</button>
       </div>
 
-      <!-- 2. Profissional (opcional — apenas Plano Business com equipe cadastrada) -->
-      <div id="professionalCard" class="card hidden">
-        <h2 id="stepProfTitle" class="section-title">2. Escolha o profissional</h2>
+      <!-- Etapa 2: Profissional (apenas se houver equipe online) -->
+      <div id="stepPanelProfessional" class="step-panel hidden">
+        <div class="step-heading">
+          <h2 class="section-title">Escolha o profissional</h2>
+          <p class="section-hint">Selecione quem deve realizar o atendimento ou deixe sem preferência.</p>
+        </div>
         <div id="professionalsContainer" class="prof-list"></div>
+        <div class="actions-row">
+          <button id="profBackBtn" class="back-btn" type="button">← Voltar</button>
+          <button id="profContinueBtn" class="primary-btn" type="button">Continuar →</button>
+        </div>
       </div>
 
-      <!-- 2/3. Dia -->
-      <div class="card">
-        <h2 id="stepDateTitle" class="section-title">2. Escolha a data</h2>
-        <div id="daysContainer" class="days-scroll"></div>
-      </div>
+      <!-- Etapa 3: Data e Hora -->
+      <div id="stepPanelDateTime" class="step-panel hidden">
+        <div class="step-heading">
+          <h2 class="section-title">Escolha a data e o horário</h2>
+          <p id="dateTimeContextHint" class="section-hint">Horários já ocupados aparecem bloqueados automaticamente.</p>
+        </div>
 
-      <!-- 3/4. Horário -->
-      <div class="card">
-        <h2 id="stepTimeTitle" class="section-title">3. Horários disponíveis</h2>
+        <div class="calendar-box">
+          <div class="calendar-header">
+            <button id="prevMonthBtn" class="calendar-nav" type="button" aria-label="Mês anterior">‹</button>
+            <div id="calendarMonthLabel" class="calendar-month"></div>
+            <button id="nextMonthBtn" class="calendar-nav" type="button" aria-label="Próximo mês">›</button>
+          </div>
+          <div class="calendar-weekdays">
+            <span class="calendar-weekday">Dom</span>
+            <span class="calendar-weekday">Seg</span>
+            <span class="calendar-weekday">Ter</span>
+            <span class="calendar-weekday">Qua</span>
+            <span class="calendar-weekday">Qui</span>
+            <span class="calendar-weekday">Sex</span>
+            <span class="calendar-weekday">Sáb</span>
+          </div>
+          <div id="calendarGrid" class="calendar-grid"></div>
+        </div>
+
+        <div class="slots-header-row">
+          <div id="slotsDayTitle" class="slots-sub">Horários</div>
+          <div class="slots-legend">
+            <span><span class="legend-dot" style="background:var(--orange);"></span>Livre</span>
+            <span><span class="legend-dot" style="background:#B8B8C6;"></span>Ocupado</span>
+          </div>
+        </div>
+        <div id="slotsLiveAlert" class="status-box status-error hidden"></div>
         <div id="slotsContainer"></div>
+
+        <div class="actions-row">
+          <button id="dateTimeBackBtn" class="back-btn" type="button">← Voltar</button>
+          <button id="dateTimeContinueBtn" class="primary-btn" type="button" disabled>Continuar →</button>
+        </div>
       </div>
 
-      <!-- 4/5. Seus dados -->
-      <form id="bookingForm" class="card" novalidate>
-        <h2 id="stepFormTitle" class="section-title">4. Seus dados</h2>
+      <!-- Etapa 4: Resumo e Confirmação -->
+      <form id="stepPanelConfirm" class="step-panel hidden" novalidate>
+        <div class="step-heading">
+          <h2 class="section-title">Resumo do seu agendamento</h2>
+          <p class="section-hint">Confira os detalhes abaixo e preencha seus dados para enviar o pedido.</p>
+        </div>
+
+        <div id="summaryBox" class="summary-box"></div>
+
         <div class="field-group">
-          <label for="clientName">Seu nome completo *</label>
+          <label for="clientName">Nome completo *</label>
           <input id="clientName" type="text" maxlength="80" placeholder="Ex: Maria Clara" required />
         </div>
         <div class="field-group">
@@ -407,23 +945,28 @@
           <label for="clientNotes">Observações (opcional)</label>
           <textarea id="clientNotes" rows="2" maxlength="300" placeholder="Algum detalhe ou preferência?"></textarea>
         </div>
-        <!-- Honeypot anti-bot -->
         <input id="honeypotWebsite" class="hp-field" type="text" tabindex="-1" autocomplete="off" />
 
         <div id="formError" class="status-box status-error hidden"></div>
 
-        <button id="submitBtn" class="primary-btn" type="submit">Enviar solicitação de horário</button>
+        <div class="actions-row">
+          <button id="confirmBackBtn" class="back-btn" type="button">← Voltar</button>
+          <button id="submitBtn" class="primary-btn" type="submit">Confirmar solicitação →</button>
+        </div>
       </form>
     </section>
 
     <section id="successBox" class="card hidden">
-      <div class="status-box status-success">
-        <strong>Solicitação enviada! ✅</strong><br />
-        <span id="successSummary"></span><br /><br />
-        Seu pedido foi enviado diretamente para o painel do estabelecimento e aguarda confirmação.
+      <div class="success-hero">
+        <div class="success-badge">✓</div>
+        <h2 class="section-title" style="font-size:20px;">Solicitação enviada!</h2>
+        <p class="section-hint">Seu pedido foi enviado para a agenda do estabelecimento e aguarda confirmação.</p>
       </div>
+      <div id="successSummaryCard" class="summary-box"></div>
       <button id="newRequestBtn" class="secondary-btn" type="button">Fazer outra solicitação</button>
     </section>
+
+    <p class="footer-note">Agendamento online seguro · MARQEI</p>
   </main>
 
   <script type="module">
@@ -432,6 +975,7 @@
       getFirestore,
       doc,
       getDoc,
+      onSnapshot,
       collection,
       addDoc,
       serverTimestamp
@@ -456,28 +1000,62 @@
     const successBox = document.getElementById("successBox");
     const businessNameEl = document.getElementById("businessName");
     const businessSubtitleEl = document.getElementById("businessSubtitle");
+    const stepperNav = document.getElementById("stepperNav");
+
+    const stepPanelServices = document.getElementById("stepPanelServices");
+    const stepPanelProfessional = document.getElementById("stepPanelProfessional");
+    const stepPanelDateTime = document.getElementById("stepPanelDateTime");
+    const stepPanelConfirm = document.getElementById("stepPanelConfirm");
+
     const servicesContainer = document.getElementById("servicesContainer");
-    const professionalCard = document.getElementById("professionalCard");
+    const servicesSummaryBar = document.getElementById("servicesSummaryBar");
+    const selectionCountText = document.getElementById("selectionCountText");
+    const selectionDurationText = document.getElementById("selectionDurationText");
+    const selectionTotalPrice = document.getElementById("selectionTotalPrice");
+    const servicesContinueBtn = document.getElementById("servicesContinueBtn");
+
     const professionalsContainer = document.getElementById("professionalsContainer");
-    const stepServiceTitle = document.getElementById("stepServiceTitle");
-    const stepProfTitle = document.getElementById("stepProfTitle");
-    const stepDateTitle = document.getElementById("stepDateTitle");
-    const stepTimeTitle = document.getElementById("stepTimeTitle");
-    const stepFormTitle = document.getElementById("stepFormTitle");
-    const daysContainer = document.getElementById("daysContainer");
+    const profBackBtn = document.getElementById("profBackBtn");
+    const profContinueBtn = document.getElementById("profContinueBtn");
+
+    const dateTimeContextHint = document.getElementById("dateTimeContextHint");
+    const prevMonthBtn = document.getElementById("prevMonthBtn");
+    const nextMonthBtn = document.getElementById("nextMonthBtn");
+    const calendarMonthLabel = document.getElementById("calendarMonthLabel");
+    const calendarGrid = document.getElementById("calendarGrid");
+    const slotsDayTitle = document.getElementById("slotsDayTitle");
+    const slotsLiveAlert = document.getElementById("slotsLiveAlert");
     const slotsContainer = document.getElementById("slotsContainer");
-    const bookingForm = document.getElementById("bookingForm");
+    const dateTimeBackBtn = document.getElementById("dateTimeBackBtn");
+    const dateTimeContinueBtn = document.getElementById("dateTimeContinueBtn");
+
+    const summaryBox = document.getElementById("summaryBox");
     const formError = document.getElementById("formError");
+    const confirmBackBtn = document.getElementById("confirmBackBtn");
     const submitBtn = document.getElementById("submitBtn");
-    const successSummary = document.getElementById("successSummary");
+    const successSummaryCard = document.getElementById("successSummaryCard");
     const newRequestBtn = document.getElementById("newRequestBtn");
 
     let profile = null;
     let slug = "";
-    let selectedService = null;
+    let currentStepKey = "services"; // "services" | "professional" | "datetime" | "confirm"
+    let selectedServices = []; // Array of service objects
     let selectedProfessional = null; // null = Sem preferência
     let selectedDate = "";
     let selectedTime = "";
+    let viewYear = new Date().getFullYear();
+    let viewMonth = new Date().getMonth();
+    let localOptimisticBusy = []; // { date, startTime, durationMinutes, professionalId }
+    let unsubscribeSnapshot = null;
+
+    const monthNames = [
+      "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+      "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"
+    ];
+    const weekdayNamesFull = [
+      "Domingo", "Segunda-feira", "Terça-feira", "Quarta-feira",
+      "Quinta-feira", "Sexta-feira", "Sábado"
+    ];
 
     function resolveSlugFromUrl() {
       const params = new URLSearchParams(window.location.search);
@@ -515,50 +1093,14 @@
       return `${y}-${m}-${d}`;
     }
 
+    function parseIsoDate(iso) {
+      const [y, m, d] = String(iso || "").split("-").map(Number);
+      return new Date(y, (m || 1) - 1, d || 1);
+    }
+
     function isoWeekday(dateObj) {
-      const d = dateObj.getDay(); // 0 Sun..6 Sat
+      const d = dateObj.getDay();
       return d === 0 ? 7 : d;
-    }
-
-    const weekdayShort = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
-
-    function showUnavailable(subtitle = "Verifique o link com o estabelecimento.") {
-      loadingBox.classList.add("hidden");
-      bookingFlow.classList.add("hidden");
-      unavailableBox.classList.remove("hidden");
-      businessNameEl.textContent = "Agenda indisponível";
-      businessSubtitleEl.textContent = subtitle;
-    }
-
-    function renderServices() {
-      servicesContainer.innerHTML = "";
-      const list = Array.isArray(profile.services) ? profile.services : [];
-      if (list.length === 0) {
-        servicesContainer.innerHTML = `<p class="empty-msg">Nenhum serviço disponível para agendamento online.</p>`;
-        return;
-      }
-      if (!selectedService) selectedService = list[0];
-
-      list.forEach((svc) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "service-item" + (selectedService && selectedService.id === svc.id ? " selected" : "");
-        btn.innerHTML = `
-          <div>
-            <div class="service-name"></div>
-            <div class="service-meta">Duração: ${Number(svc.durationMinutes || 30)} min</div>
-          </div>
-          <div class="service-price">${formatBRL(svc.price)}</div>
-        `;
-        btn.querySelector(".service-name").textContent = svc.name || "Serviço";
-        btn.addEventListener("click", () => {
-          selectedService = svc;
-          selectedTime = "";
-          renderServices();
-          renderSlots();
-        });
-        servicesContainer.appendChild(btn);
-      });
     }
 
     function getOnlineProfessionals() {
@@ -570,62 +1112,161 @@
       return typeof hex === "string" && /^#[0-9a-fA-F]{6}$/.test(hex.trim()) ? hex.trim() : "#FF7A1A";
     }
 
-    function updateStepHeadings(hasProfessionals) {
-      stepServiceTitle.textContent = "1. Escolha o serviço";
-      if (hasProfessionals) {
-        stepProfTitle.textContent = "2. Escolha o profissional";
-        stepDateTitle.textContent = "3. Escolha a data";
-        stepTimeTitle.textContent = "4. Horários disponíveis";
-        stepFormTitle.textContent = "5. Seus dados";
+    function getServiceTotals() {
+      const count = selectedServices.length;
+      const totalDuration = selectedServices.reduce(
+        (acc, svc) => acc + Math.max(5, Math.min(720, Math.round(Number(svc.durationMinutes || 30)))),
+        0
+      );
+      const totalPrice = selectedServices.reduce((acc, svc) => acc + Math.max(0, Number(svc.price || 0)), 0);
+      return {
+        count,
+        totalDuration: Math.min(720, totalDuration),
+        totalPrice
+      };
+    }
+
+    function getVisibleSteps() {
+      const hasProfs = getOnlineProfessionals().length > 0;
+      return hasProfs
+        ? [
+            { key: "services", label: "Serviços" },
+            { key: "professional", label: "Profissional" },
+            { key: "datetime", label: "Data e Hora" },
+            { key: "confirm", label: "Confirmação" }
+          ]
+        : [
+            { key: "services", label: "Serviços" },
+            { key: "datetime", label: "Data e Hora" },
+            { key: "confirm", label: "Confirmação" }
+          ];
+    }
+
+    function showUnavailable(subtitle = "Verifique o link com o estabelecimento.") {
+      loadingBox.classList.add("hidden");
+      bookingFlow.classList.add("hidden");
+      successBox.classList.add("hidden");
+      unavailableBox.classList.remove("hidden");
+      businessNameEl.textContent = "Agenda indisponível";
+      businessSubtitleEl.textContent = subtitle;
+    }
+
+    function goToStep(stepKey, shouldScroll = true) {
+      const steps = getVisibleSteps();
+      if (!steps.some((s) => s.key === stepKey)) {
+        stepKey = steps[0].key;
+      }
+      currentStepKey = stepKey;
+      renderStepper();
+
+      stepPanelServices.classList.toggle("hidden", stepKey !== "services");
+      stepPanelProfessional.classList.toggle("hidden", stepKey !== "professional");
+      stepPanelDateTime.classList.toggle("hidden", stepKey !== "datetime");
+      stepPanelConfirm.classList.toggle("hidden", stepKey !== "confirm");
+
+      if (stepKey === "services") renderServices();
+      if (stepKey === "professional") renderProfessionals();
+      if (stepKey === "datetime") {
+        renderCalendar();
+        renderSlots();
+      }
+      if (stepKey === "confirm") renderConfirmSummary();
+      if (shouldScroll) {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    }
+
+    function renderStepper() {
+      const steps = getVisibleSteps();
+      const activeIdx = steps.findIndex((s) => s.key === currentStepKey);
+      stepperNav.innerHTML = "";
+      steps.forEach((step, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const isDone = idx < activeIdx;
+        const isActive = idx === activeIdx;
+        btn.className = "step-item" + (isActive ? " active" : "") + (isDone ? " done clickable" : "");
+        btn.innerHTML = `
+          <span class="step-dot">${isDone ? "✓" : idx + 1}</span>
+          <span class="step-label">${step.label}</span>
+        `;
+        if (isDone) {
+          btn.addEventListener("click", () => goToStep(step.key));
+        }
+        stepperNav.appendChild(btn);
+      });
+    }
+
+    function renderServices() {
+      servicesContainer.innerHTML = "";
+      const list = Array.isArray(profile && profile.services) ? profile.services : [];
+      if (list.length === 0) {
+        servicesContainer.innerHTML = `<p class="empty-msg">Nenhum serviço disponível para agendamento online.</p>`;
+        servicesSummaryBar.classList.add("hidden");
+        servicesContinueBtn.disabled = true;
+        return;
+      }
+
+      // Sync selectedServices with latest catalog definitions
+      const validIds = new Set(list.map((s) => String(s.id)));
+      selectedServices = selectedServices
+        .filter((sel) => validIds.has(String(sel.id)))
+        .map((sel) => list.find((s) => String(s.id) === String(sel.id)) || sel);
+
+      if (selectedServices.length === 0 && list.length === 1) {
+        selectedServices = [list[0]];
+      }
+
+      list.forEach((svc) => {
+        const isSelected = selectedServices.some((s) => String(s.id) === String(svc.id));
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "service-item" + (isSelected ? " selected" : "");
+        btn.setAttribute("aria-pressed", isSelected ? "true" : "false");
+        btn.innerHTML = `
+          <div class="service-info">
+            <div class="service-name"></div>
+            <div class="service-meta">Duração: ${Number(svc.durationMinutes || 30)} min</div>
+          </div>
+          <div class="service-right">
+            <div class="service-price">${formatBRL(svc.price)}</div>
+            <span class="service-check" aria-hidden="true">${isSelected ? "✓" : ""}</span>
+          </div>
+        `;
+        btn.querySelector(".service-name").textContent = svc.name || "Serviço";
+        btn.addEventListener("click", () => {
+          const exists = selectedServices.some((s) => String(s.id) === String(svc.id));
+          if (exists) {
+            selectedServices = selectedServices.filter((s) => String(s.id) !== String(svc.id));
+          } else {
+            if (selectedServices.length >= 20) return;
+            selectedServices = [...selectedServices, svc];
+          }
+          selectedTime = "";
+          renderServices();
+        });
+        servicesContainer.appendChild(btn);
+      });
+
+      const { count, totalDuration, totalPrice } = getServiceTotals();
+      if (count > 0) {
+        servicesSummaryBar.classList.remove("hidden");
+        selectionCountText.textContent = count === 1 ? "1 serviço selecionado" : `${count} serviços selecionados`;
+        selectionDurationText.textContent = `Duração total: ${totalDuration} min`;
+        selectionTotalPrice.textContent = formatBRL(totalPrice);
+        servicesContinueBtn.disabled = false;
       } else {
-        stepDateTitle.textContent = "2. Escolha a data";
-        stepTimeTitle.textContent = "3. Horários disponíveis";
-        stepFormTitle.textContent = "4. Seus dados";
+        servicesSummaryBar.classList.add("hidden");
+        servicesContinueBtn.disabled = true;
       }
     }
 
     function renderProfessionals() {
       professionalsContainer.innerHTML = "";
       const list = getOnlineProfessionals();
-      if (list.length === 0) {
-        professionalCard.classList.add("hidden");
-        selectedProfessional = null;
-        updateStepHeadings(false);
-        return;
-      }
-
-      professionalCard.classList.remove("hidden");
-      updateStepHeadings(true);
-
       if (selectedProfessional && !list.some((p) => p.id === selectedProfessional.id)) {
         selectedProfessional = null;
       }
-
-      const anyBtn = document.createElement("button");
-      anyBtn.type = "button";
-      anyBtn.className = "prof-item" + (selectedProfessional === null ? " selected" : "");
-      const anyDot = document.createElement("span");
-      anyDot.className = "prof-dot";
-      anyDot.style.background = "#9E9EA9";
-      const anyInfo = document.createElement("div");
-      anyInfo.className = "prof-info";
-      const anyName = document.createElement("div");
-      anyName.className = "prof-name";
-      anyName.textContent = "Sem preferência";
-      const anySpec = document.createElement("div");
-      anySpec.className = "prof-specialty";
-      anySpec.textContent = "Qualquer profissional disponível no horário";
-      anyInfo.appendChild(anyName);
-      anyInfo.appendChild(anySpec);
-      anyBtn.appendChild(anyDot);
-      anyBtn.appendChild(anyInfo);
-      anyBtn.addEventListener("click", () => {
-        selectedProfessional = null;
-        selectedTime = "";
-        renderProfessionals();
-        renderSlots();
-      });
-      professionalsContainer.appendChild(anyBtn);
 
       list.forEach((prof) => {
         const isSelected = selectedProfessional && selectedProfessional.id === prof.id;
@@ -633,9 +1274,13 @@
         btn.type = "button";
         btn.className = "prof-item" + (isSelected ? " selected" : "");
 
-        const dot = document.createElement("span");
-        dot.className = "prof-dot";
-        dot.style.background = safeColorHex(prof.colorHex);
+        const left = document.createElement("div");
+        left.className = "prof-left";
+
+        const avatar = document.createElement("span");
+        avatar.className = "prof-avatar";
+        avatar.style.background = safeColorHex(prof.colorHex);
+        avatar.textContent = prof.name.trim().charAt(0).toUpperCase();
 
         const info = document.createElement("div");
         info.className = "prof-info";
@@ -652,73 +1297,140 @@
           info.appendChild(specEl);
         }
 
-        btn.appendChild(dot);
-        btn.appendChild(info);
+        left.appendChild(avatar);
+        left.appendChild(info);
+
+        const radio = document.createElement("span");
+        radio.className = "prof-radio";
+
+        btn.appendChild(left);
+        btn.appendChild(radio);
         btn.addEventListener("click", () => {
           selectedProfessional = prof;
           selectedTime = "";
           renderProfessionals();
-          renderSlots();
         });
         professionalsContainer.appendChild(btn);
       });
+
+      // Option: "Sem preferência"
+      const anyBtn = document.createElement("button");
+      anyBtn.type = "button";
+      anyBtn.className = "prof-item" + (selectedProfessional === null ? " selected" : "");
+      anyBtn.innerHTML = `
+        <div class="prof-left">
+          <span class="prof-avatar" style="background:#7A7A88;">⇄</span>
+          <div class="prof-info">
+            <div class="prof-name">Sem preferência</div>
+            <div class="prof-specialty">Qualquer profissional disponível no horário</div>
+          </div>
+        </div>
+        <span class="prof-radio"></span>
+      `;
+      anyBtn.addEventListener("click", () => {
+        selectedProfessional = null;
+        selectedTime = "";
+        renderProfessionals();
+      });
+      professionalsContainer.appendChild(anyBtn);
     }
 
-    function buildAvailableDays() {
-      const allowedWeekdays = new Set(Array.isArray(profile.workingDays) ? profile.workingDays : [1, 2, 3, 4, 5, 6]);
-      const maxDays = Math.min(90, Math.max(1, Number(profile.maxDaysAhead || 30)));
+    function getDateBounds() {
       const now = new Date();
-      const result = [];
-      for (let i = 0; i <= maxDays; i++) {
-        const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
-        if (allowedWeekdays.has(isoWeekday(d))) {
-          result.push({
-            iso: toIsoDate(d),
-            weekLabel: weekdayShort[d.getDay()],
-            dayMonth: `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`
-          });
-        }
-      }
-      return result;
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const maxDays = Math.min(90, Math.max(1, Number((profile && profile.maxDaysAhead) || 30)));
+      const maxDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() + maxDays);
+      const allowedWeekdays = new Set(
+        Array.isArray(profile && profile.workingDays) ? profile.workingDays : [1, 2, 3, 4, 5, 6]
+      );
+      return { today, maxDate, allowedWeekdays };
     }
 
-    function renderDays() {
-      daysContainer.innerHTML = "";
-      const days = buildAvailableDays();
-      if (days.length === 0) {
-        daysContainer.innerHTML = `<p class="empty-msg">Nenhum dia configurado.</p>`;
-        return;
+    function isDaySelectable(dateObj, bounds) {
+      if (dateObj < bounds.today || dateObj > bounds.maxDate) return false;
+      return bounds.allowedWeekdays.has(isoWeekday(dateObj));
+    }
+
+    function findFirstAvailableDate(bounds) {
+      let firstWorkingIso = "";
+      const cursor = new Date(bounds.today);
+      while (cursor <= bounds.maxDate) {
+        if (isDaySelectable(cursor, bounds)) {
+          const iso = toIsoDate(cursor);
+          if (!firstWorkingIso) firstWorkingIso = iso;
+          const states = computeSlotStatesForDate(iso);
+          if (states.some((s) => !s.busy)) {
+            return iso;
+          }
+        }
+        cursor.setDate(cursor.getDate() + 1);
       }
-      if (!selectedDate || !days.some((d) => d.iso === selectedDate)) {
-        selectedDate = days[0].iso;
+      return firstWorkingIso;
+    }
+
+    function ensureValidSelectedDate() {
+      const bounds = getDateBounds();
+      if (selectedDate) {
+        const parsed = parseIsoDate(selectedDate);
+        if (isDaySelectable(parsed, bounds)) return;
+      }
+      selectedDate = findFirstAvailableDate(bounds);
+      if (selectedDate) {
+        const d = parseIsoDate(selectedDate);
+        viewYear = d.getFullYear();
+        viewMonth = d.getMonth();
+      }
+    }
+
+    function renderCalendar() {
+      ensureValidSelectedDate();
+      const bounds = getDateBounds();
+      calendarMonthLabel.textContent = `${monthNames[viewMonth]} de ${viewYear}`;
+
+      const minYM = bounds.today.getFullYear() * 12 + bounds.today.getMonth();
+      const maxYM = bounds.maxDate.getFullYear() * 12 + bounds.maxDate.getMonth();
+      const curYM = viewYear * 12 + viewMonth;
+      prevMonthBtn.disabled = curYM <= minYM;
+      nextMonthBtn.disabled = curYM >= maxYM;
+
+      calendarGrid.innerHTML = "";
+      const firstOfMonth = new Date(viewYear, viewMonth, 1);
+      const leadingBlanks = firstOfMonth.getDay();
+      const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+      const todayIso = toIsoDate(bounds.today);
+
+      for (let i = 0; i < leadingBlanks; i++) {
+        const blank = document.createElement("span");
+        calendarGrid.appendChild(blank);
       }
 
-      days.forEach((day) => {
+      for (let dayNum = 1; dayNum <= daysInMonth; dayNum++) {
+        const dateObj = new Date(viewYear, viewMonth, dayNum);
+        const iso = toIsoDate(dateObj);
+        const selectable = isDaySelectable(dateObj, bounds);
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "day-chip" + (selectedDate === day.iso ? " selected" : "");
-        btn.innerHTML = `<span class="day-chip-week">${day.weekLabel}</span><span class="day-chip-num">${day.dayMonth}</span>`;
-        btn.addEventListener("click", () => {
-          selectedDate = day.iso;
-          selectedTime = "";
-          renderDays();
-          renderSlots();
-        });
-        daysContainer.appendChild(btn);
-      });
+        btn.className = "cal-day" + (iso === todayIso ? " today" : "") + (iso === selectedDate ? " selected" : "");
+        btn.textContent = String(dayNum);
+        btn.disabled = !selectable;
+        if (selectable) {
+          btn.addEventListener("click", () => {
+            selectedDate = iso;
+            selectedTime = "";
+            slotsLiveAlert.classList.add("hidden");
+            renderCalendar();
+            renderSlots();
+          });
+        }
+        calendarGrid.appendChild(btn);
+      }
     }
 
-    function computeSlotsForSelectedDate() {
-      if (!selectedService || !selectedDate) return [];
-      const startMins = timeToMinutes(profile.startHour || "08:00");
-      const endMins = timeToMinutes(profile.endHour || "19:00");
-      const step = Math.max(15, Number(profile.slotStepMinutes || 30));
-      const duration = Math.max(5, Number(selectedService.durationMinutes || 30));
-      const minAdvanceMs = Math.max(0, Number(profile.minAdvanceHours || 2)) * 3600 * 1000;
-      const earliestEpoch = Date.now() + minAdvanceMs;
-
-      const busyToday = (Array.isArray(profile.busySlots) ? profile.busySlots : [])
-        .filter((b) => b.date === selectedDate)
+    function getBusyIntervalsForDate(dateIso) {
+      const serverBusy = Array.isArray(profile && profile.busySlots) ? profile.busySlots : [];
+      const merged = [...serverBusy, ...localOptimisticBusy];
+      return merged
+        .filter((b) => b && b.date === dateIso)
         .map((b) => {
           const s = timeToMinutes(b.startTime);
           return {
@@ -727,66 +1439,199 @@
             professionalId: typeof b.professionalId === "string" ? b.professionalId.trim() : ""
           };
         });
+    }
 
+    function computeSlotStatesForDate(dateIso, durationOverride = null, profOverride = undefined) {
+      const { count, totalDuration } = getServiceTotals();
+      const duration = durationOverride !== null ? durationOverride : totalDuration;
+      if ((count === 0 && durationOverride === null) || !dateIso || duration <= 0) return [];
+
+      const startMins = timeToMinutes((profile && profile.startHour) || "08:00");
+      const endMins = timeToMinutes((profile && profile.endHour) || "19:00");
+      const step = Math.max(15, Number((profile && profile.slotStepMinutes) || 30));
+      const rawMinAdvance = profile && profile.minAdvanceHours !== undefined && profile.minAdvanceHours !== null
+        ? Number(profile.minAdvanceHours)
+        : 2;
+      const minAdvanceMs = Math.max(0, isNaN(rawMinAdvance) ? 2 : rawMinAdvance) * 3600 * 1000;
+      const earliestEpoch = Date.now() + minAdvanceMs;
+
+      const busyToday = getBusyIntervalsForDate(dateIso);
       const onlineProfessionals = getOnlineProfessionals();
-      const [y, m, d] = selectedDate.split("-").map(Number);
-      const free = [];
+      const targetProf = profOverride !== undefined ? profOverride : selectedProfessional;
+      const [y, m, d] = dateIso.split("-").map(Number);
+
+      const slots = [];
       for (let t = startMins; t + duration <= endMins; t += step) {
         const slotDateObj = new Date(y, m - 1, d, Math.floor(t / 60), t % 60, 0, 0);
         if (slotDateObj.getTime() < earliestEpoch) continue;
 
         const slotEnd = t + duration;
-        const studioWideOverlap = busyToday.some((b) => b.professionalId === "" && t < b.end && slotEnd > b.start);
-        if (studioWideOverlap) continue;
+        const studioWideOverlap = busyToday.some(
+          (b) => b.professionalId === "" && t < b.end && slotEnd > b.start
+        );
 
-        let overlaps = false;
-        if (onlineProfessionals.length === 0) {
-          overlaps = busyToday.some((b) => t < b.end && slotEnd > b.start);
-        } else if (selectedProfessional) {
-          overlaps = busyToday.some(
-            (b) => b.professionalId === selectedProfessional.id && t < b.end && slotEnd > b.start
+        let isBusy = false;
+        if (studioWideOverlap) {
+          isBusy = true;
+        } else if (onlineProfessionals.length === 0) {
+          isBusy = busyToday.some((b) => t < b.end && slotEnd > b.start);
+        } else if (targetProf) {
+          isBusy = busyToday.some(
+            (b) => b.professionalId === targetProf.id && t < b.end && slotEnd > b.start
           );
         } else {
-          // "Sem preferência": livre se pelo menos um profissional da equipe estiver desocupado no intervalo
-          const anyProfFree = onlineProfessionals.some((prof) =>
-            !busyToday.some((b) => b.professionalId === prof.id && t < b.end && slotEnd > b.start)
+          // "Sem preferência": livre somente se ao menos 1 profissional da equipe estiver livre em todo o intervalo
+          const anyProfFree = onlineProfessionals.some(
+            (prof) => !busyToday.some((b) => b.professionalId === prof.id && t < b.end && slotEnd > b.start)
           );
-          overlaps = !anyProfFree;
+          isBusy = !anyProfFree;
         }
 
-        if (!overlaps) {
-          free.push(minutesToTime(t));
-        }
+        slots.push({
+          time: minutesToTime(t),
+          busy: isBusy
+        });
       }
-      return free;
+      return slots;
+    }
+
+    function isSpecificSlotFree(dateIso, timeStr, duration, targetProf) {
+      const states = computeSlotStatesForDate(dateIso, duration, targetProf);
+      const found = states.find((s) => s.time === timeStr);
+      return Boolean(found && !found.busy);
     }
 
     function renderSlots() {
       slotsContainer.innerHTML = "";
-      const freeSlots = computeSlotsForSelectedDate();
-      if (freeSlots.length === 0) {
-        selectedTime = "";
-        slotsContainer.innerHTML = `<p class="empty-msg">Sem horários livres nesta data. Tente outro dia.</p>`;
+      if (!selectedDate) {
+        slotsDayTitle.textContent = "Horários";
+        slotsContainer.innerHTML = `<p class="empty-msg">Nenhuma data disponível configurada.</p>`;
+        dateTimeContinueBtn.disabled = true;
         return;
       }
-      if (!selectedTime || !freeSlots.includes(selectedTime)) {
-        selectedTime = freeSlots[0];
+
+      const dObj = parseIsoDate(selectedDate);
+      const dd = String(dObj.getDate()).padStart(2, "0");
+      const mm = String(dObj.getMonth() + 1).padStart(2, "0");
+      const week = weekdayNamesFull[dObj.getDay()].slice(0, 3);
+      slotsDayTitle.textContent = `Horários — ${dd}/${mm} (${week})`;
+
+      if (selectedProfessional) {
+        dateTimeContextHint.textContent = `Agenda de ${selectedProfessional.name.trim()} · horários ocupados ficam bloqueados.`;
+      } else if (getOnlineProfessionals().length > 0) {
+        dateTimeContextHint.textContent = "Sem preferência · exibindo horários com pelo menos um profissional livre.";
+      } else {
+        dateTimeContextHint.textContent = "Horários já ocupados ficam bloqueados automaticamente.";
+      }
+
+      const slotStates = computeSlotStatesForDate(selectedDate);
+      const freeSlots = slotStates.filter((s) => !s.busy);
+
+      if (selectedTime && !freeSlots.some((s) => s.time === selectedTime)) {
+        if (slotStates.some((s) => s.time === selectedTime && s.busy)) {
+          slotsLiveAlert.textContent = `O horário das ${selectedTime} acabou de ser ocupado. Escolha outro horário livre.`;
+          slotsLiveAlert.classList.remove("hidden");
+        }
+        selectedTime = "";
+      }
+
+      if (slotStates.length === 0) {
+        selectedTime = "";
+        slotsContainer.innerHTML = `<p class="empty-msg">Nenhum horário restante disponível para este dia. Selecione outra data no calendário.</p>`;
+        dateTimeContinueBtn.disabled = true;
+        return;
       }
 
       const grid = document.createElement("div");
       grid.className = "slots-grid";
-      freeSlots.forEach((timeStr) => {
+      slotStates.forEach((slot) => {
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "slot-btn" + (selectedTime === timeStr ? " selected" : "");
-        btn.textContent = timeStr;
-        btn.addEventListener("click", () => {
-          selectedTime = timeStr;
-          renderSlots();
-        });
+        if (slot.busy) {
+          btn.className = "slot-btn busy";
+          btn.disabled = true;
+          btn.title = "Horário já ocupado";
+          btn.innerHTML = `<span class="slot-time">${slot.time}</span><span class="slot-busy-tag">Ocupado</span>`;
+        } else {
+          btn.className = "slot-btn" + (selectedTime === slot.time ? " selected" : "");
+          btn.innerHTML = `<span class="slot-time">${slot.time}</span>`;
+          btn.addEventListener("click", () => {
+            slotsLiveAlert.classList.add("hidden");
+            selectedTime = slot.time;
+            renderSlots();
+          });
+        }
         grid.appendChild(btn);
       });
       slotsContainer.appendChild(grid);
+
+      if (freeSlots.length === 0) {
+        const note = document.createElement("p");
+        note.className = "empty-msg";
+        note.style.paddingTop = "8px";
+        note.textContent = "Todos os horários deste dia estão ocupados para a duração selecionada.";
+        slotsContainer.appendChild(note);
+      }
+
+      dateTimeContinueBtn.disabled = !selectedTime;
+    }
+
+    function buildSummaryHtml() {
+      const { totalDuration, totalPrice } = getServiceTotals();
+      const [y, m, d] = selectedDate.split("-");
+      const dateObj = parseIsoDate(selectedDate);
+      const dayLabel = `${weekdayNamesFull[dateObj.getDay()]}, ${d}/${m}/${y}`;
+      const profLabel = selectedProfessional
+        ? selectedProfessional.name.trim()
+        : (getOnlineProfessionals().length > 0 ? "Sem preferência" : "");
+
+      const wrapper = document.createElement("div");
+      wrapper.style.display = "flex";
+      wrapper.style.flexDirection = "column";
+      wrapper.style.gap = "8px";
+
+      if (profLabel) {
+        const row = document.createElement("div");
+        row.className = "summary-row";
+        row.innerHTML = `<span class="summary-label">Profissional</span><span class="summary-value"></span>`;
+        row.querySelector(".summary-value").textContent = profLabel;
+        wrapper.appendChild(row);
+      }
+
+      const dateRow = document.createElement("div");
+      dateRow.className = "summary-row";
+      dateRow.innerHTML = `<span class="summary-label">Data e horário</span><span class="summary-value"></span>`;
+      dateRow.querySelector(".summary-value").textContent = `${dayLabel} às ${selectedTime} (${totalDuration} min)`;
+      wrapper.appendChild(dateRow);
+
+      const div1 = document.createElement("div");
+      div1.className = "summary-divider";
+      wrapper.appendChild(div1);
+
+      selectedServices.forEach((svc) => {
+        const sRow = document.createElement("div");
+        sRow.className = "summary-row";
+        sRow.innerHTML = `<span class="summary-label"></span><span class="summary-value"></span>`;
+        sRow.querySelector(".summary-label").textContent = `${svc.name || "Serviço"} (${Number(svc.durationMinutes || 30)} min)`;
+        sRow.querySelector(".summary-value").textContent = formatBRL(svc.price);
+        wrapper.appendChild(sRow);
+      });
+
+      const div2 = document.createElement("div");
+      div2.className = "summary-divider";
+      wrapper.appendChild(div2);
+
+      const totRow = document.createElement("div");
+      totRow.className = "summary-total-row";
+      totRow.innerHTML = `<span>Valor total</span><span class="summary-total-price">${formatBRL(totalPrice)}</span>`;
+      wrapper.appendChild(totRow);
+
+      return wrapper;
+    }
+
+    function renderConfirmSummary() {
+      summaryBox.innerHTML = "";
+      summaryBox.appendChild(buildSummaryHtml());
     }
 
     function showError(msg) {
@@ -798,7 +1643,56 @@
       formError.classList.add("hidden");
     }
 
-    bookingForm.addEventListener("submit", async (e) => {
+    // Navigation bindings
+    servicesContinueBtn.addEventListener("click", () => {
+      if (selectedServices.length === 0) return;
+      if (getOnlineProfessionals().length > 0) {
+        goToStep("professional");
+      } else {
+        goToStep("datetime");
+      }
+    });
+
+    profBackBtn.addEventListener("click", () => goToStep("services"));
+    profContinueBtn.addEventListener("click", () => goToStep("datetime"));
+
+    prevMonthBtn.addEventListener("click", () => {
+      if (prevMonthBtn.disabled) return;
+      viewMonth -= 1;
+      if (viewMonth < 0) {
+        viewMonth = 11;
+        viewYear -= 1;
+      }
+      renderCalendar();
+    });
+
+    nextMonthBtn.addEventListener("click", () => {
+      if (nextMonthBtn.disabled) return;
+      viewMonth += 1;
+      if (viewMonth > 11) {
+        viewMonth = 0;
+        viewYear += 1;
+      }
+      renderCalendar();
+    });
+
+    dateTimeBackBtn.addEventListener("click", () => {
+      if (getOnlineProfessionals().length > 0) {
+        goToStep("professional");
+      } else {
+        goToStep("services");
+      }
+    });
+
+    dateTimeContinueBtn.addEventListener("click", () => {
+      if (!selectedDate || !selectedTime) return;
+      clearError();
+      goToStep("confirm");
+    });
+
+    confirmBackBtn.addEventListener("click", () => goToStep("datetime"));
+
+    stepPanelConfirm.addEventListener("submit", async (e) => {
       e.preventDefault();
       clearError();
 
@@ -813,8 +1707,8 @@
         return;
       }
 
-      if (!selectedService || !selectedDate || !selectedTime) {
-        showError("Escolha um serviço, data e horário disponível.");
+      if (selectedServices.length === 0 || !selectedDate || !selectedTime) {
+        showError("Selecione pelo menos um serviço, data e horário disponível.");
         return;
       }
 
@@ -823,7 +1717,7 @@
       const notes = document.getElementById("clientNotes").value.trim();
 
       if (clientName.length < 2 || clientName.length > 80) {
-        showError("Informe seu nome (mínimo de 2 caracteres).");
+        showError("Informe seu nome completo (mínimo de 2 caracteres).");
         return;
       }
       if (!/^[0-9+()\-\s]{8,20}$/.test(clientPhone)) {
@@ -832,18 +1726,48 @@
       }
 
       submitBtn.disabled = true;
-      submitBtn.textContent = "Enviando solicitação...";
+      submitBtn.textContent = "Verificando disponibilidade...";
 
       try {
+        // Re-fetch public profile right before creating request to avoid race-condition double booking
+        const freshSnap = await getDoc(doc(db, "public_booking", slug));
+        if (!freshSnap.exists() || !freshSnap.data() || freshSnap.data().enabled !== true) {
+          showUnavailable("O estabelecimento desativou temporariamente este link.");
+          return;
+        }
+        profile = freshSnap.data();
+
+        const { totalDuration, totalPrice } = getServiceTotals();
+        if (!isSpecificSlotFree(selectedDate, selectedTime, totalDuration, selectedProfessional)) {
+          selectedTime = "";
+          slotsLiveAlert.textContent = "Este horário acabou de ser ocupado. Por favor, escolha outro horário livre.";
+          slotsLiveAlert.classList.remove("hidden");
+          goToStep("datetime");
+          return;
+        }
+
+        submitBtn.textContent = "Enviando solicitação...";
+
+        const normalizedItems = selectedServices.slice(0, 20).map((svc) => ({
+          serviceId: String(svc.id || "custom").slice(0, 80),
+          name: String(svc.name || "Serviço").trim().slice(0, 80),
+          price: Math.max(0, Number(svc.price || 0)),
+          durationMinutes: Math.max(5, Math.min(720, Math.round(Number(svc.durationMinutes || 30))))
+        }));
+
+        const joinedServiceId = (normalizedItems.map((s) => s.serviceId).filter(Boolean).join(",") || "custom").slice(0, 240);
+        const joinedServiceName = (normalizedItems.map((s) => s.name).filter(Boolean).join(" + ") || "Atendimento").slice(0, 240);
+
         const payload = {
           slug,
           ownerUid: profile.ownerUid,
           clientName,
           clientPhone,
-          serviceId: String(selectedService.id || "custom"),
-          serviceName: String(selectedService.name || "Atendimento").slice(0, 100),
-          servicePrice: Number(selectedService.price || 0),
-          durationMinutes: Math.max(5, Math.min(720, Math.round(Number(selectedService.durationMinutes || 30)))),
+          serviceId: joinedServiceId,
+          serviceName: joinedServiceName,
+          servicePrice: Math.min(100000, Number(totalPrice.toFixed(2))),
+          durationMinutes: Math.max(5, Math.min(720, Math.round(totalDuration))),
+          services: normalizedItems,
           date: selectedDate,
           time: selectedTime,
           notes: notes.slice(0, 300),
@@ -852,69 +1776,107 @@
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
         };
+
         if (selectedProfessional) {
           payload.professionalId = String(selectedProfessional.id).slice(0, 128);
           payload.professionalName = String(selectedProfessional.name).trim().slice(0, 80);
         }
+
         await addDoc(collection(db, "public_booking", slug, "requests"), payload);
 
+        // Immediately block this slot locally too
+        localOptimisticBusy.push({
+          date: selectedDate,
+          startTime: selectedTime,
+          durationMinutes: payload.durationMinutes,
+          professionalId: selectedProfessional ? String(selectedProfessional.id).trim() : ""
+        });
         localStorage.setItem(cooldownKey, String(Date.now()));
-        const [y, m, d] = selectedDate.split("-");
-        const profSuffix = selectedProfessional ? ` com ${selectedProfessional.name.trim()}` : "";
-        successSummary.textContent = `${selectedService.name}${profSuffix} em ${d}/${m}/${y} às ${selectedTime}.`;
+
+        successSummaryCard.innerHTML = "";
+        successSummaryCard.appendChild(buildSummaryHtml());
+
         bookingFlow.classList.add("hidden");
         successBox.classList.remove("hidden");
+        window.scrollTo({ top: 0, behavior: "smooth" });
       } catch (err) {
         console.error(err);
-        showError("Não foi possível enviar sua solicitação. Tente novamente ou chame no WhatsApp.");
+        showError("Não foi possível enviar sua solicitação. Tente novamente em instantes.");
       } finally {
         submitBtn.disabled = false;
-        submitBtn.textContent = "Enviar solicitação de horário";
+        submitBtn.textContent = "Confirmar solicitação →";
       }
     });
 
     newRequestBtn.addEventListener("click", () => {
       successBox.classList.add("hidden");
       bookingFlow.classList.remove("hidden");
-      bookingForm.reset();
+      stepPanelConfirm.reset();
       selectedTime = "";
-      renderSlots();
+      slotsLiveAlert.classList.add("hidden");
+      goToStep("services");
     });
 
-    async function init() {
+    function applyProfileSnapshot(snapData) {
+      profile = snapData;
+      if (!profile || profile.enabled !== true) {
+        showUnavailable("O estabelecimento desativou temporariamente este link de agendamento.");
+        return;
+      }
+
+      businessNameEl.textContent = profile.businessName || "Agendamento Online";
+      businessSubtitleEl.textContent = profile.businessSubtitle || "Escolha os serviços e horário disponível";
+      document.title = `${businessNameEl.textContent} — Agendamento Online`;
+
+      loadingBox.classList.add("hidden");
+      unavailableBox.classList.add("hidden");
+      if (successBox.classList.contains("hidden")) {
+        bookingFlow.classList.remove("hidden");
+      }
+
+      const steps = getVisibleSteps();
+      if (!steps.some((s) => s.key === currentStepKey)) {
+        currentStepKey = steps[0].key;
+      }
+
+      if (currentStepKey === "confirm") {
+        const { totalDuration } = getServiceTotals();
+        if (!isSpecificSlotFree(selectedDate, selectedTime, totalDuration, selectedProfessional)) {
+          selectedTime = "";
+          slotsLiveAlert.textContent = "Este horário acabou de ficar ocupado. Escolha outro horário disponível.";
+          slotsLiveAlert.classList.remove("hidden");
+          goToStep("datetime", false);
+          return;
+        }
+      }
+
+      goToStep(currentStepKey, false);
+    }
+
+    function init() {
       slug = resolveSlugFromUrl();
       if (!isValidSlug(slug)) {
         showUnavailable("O link informado é inválido ou está incompleto.");
         return;
       }
 
-      try {
-        const snap = await getDoc(doc(db, "public_booking", slug));
-        if (!snap.exists()) {
-          showUnavailable();
-          return;
+      const docRef = doc(db, "public_booking", slug);
+      unsubscribeSnapshot = onSnapshot(
+        docRef,
+        (snap) => {
+          if (!snap.exists()) {
+            showUnavailable();
+            return;
+          }
+          applyProfileSnapshot(snap.data());
+        },
+        (err) => {
+          console.error(err);
+          if (!profile) {
+            showUnavailable("Não foi possível carregar os horários agora.");
+          }
         }
-        profile = snap.data();
-        if (!profile || profile.enabled !== true) {
-          showUnavailable("O profissional desativou temporariamente este link de agendamento.");
-          return;
-        }
-
-        businessNameEl.textContent = profile.businessName || "Agendamento Online";
-        businessSubtitleEl.textContent = profile.businessSubtitle || "Escolha um serviço e horário disponível";
-        document.title = `${businessNameEl.textContent} — Agendamento`;
-
-        loadingBox.classList.add("hidden");
-        bookingFlow.classList.remove("hidden");
-
-        renderServices();
-        renderProfessionals();
-        renderDays();
-        renderSlots();
-      } catch (err) {
-        console.error(err);
-        showUnavailable("Não foi possível carregar os horários agora.");
-      }
+      );
     }
 
     init();

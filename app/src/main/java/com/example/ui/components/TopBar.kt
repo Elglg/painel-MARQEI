@@ -21,12 +21,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +46,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.ui.onboarding.TourTargetId
+import com.example.ui.onboarding.TourTargetRegistry
+import com.example.ui.onboarding.tourTarget
 import com.example.ui.theme.GreenSuccess
 import com.example.ui.theme.OrangeDeep
 import com.example.ui.theme.OrangePrimary
@@ -70,7 +73,9 @@ fun TopBar(
     onSwitchToStaffMode: () -> Unit = {},
     onEditBusinessNameClick: () -> Unit,
     onNotificationsClick: () -> Unit,
-    onBackupClick: () -> Unit
+    onBackupClick: () -> Unit,
+    onHelpClick: (() -> Unit)? = null,
+    tourTargetRegistry: TourTargetRegistry? = null
 ) {
     val avatarBitmap = remember(businessLogoBase64) {
         BusinessLogoUtils.decodeBase64ToImageBitmap(businessLogoBase64)
@@ -89,9 +94,9 @@ fun TopBar(
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
         ) {
             val isNarrow = maxWidth < 360.dp
-            val horizontalPad = if (isNarrow) 12.dp else 16.dp
-            val actionSpacing = if (isNarrow) 5.dp else 8.dp
-            val actionButtonSize = if (isNarrow) 34.dp else 38.dp
+            val horizontalPad = if (isNarrow) 10.dp else 16.dp
+            val actionSpacing = if (isNarrow) 4.dp else 8.dp
+            val actionButtonSize = if (isNarrow) 32.dp else 38.dp
 
             Row(
                 modifier = Modifier
@@ -137,6 +142,7 @@ fun TopBar(
                     modifier = Modifier
                         .weight(1f)
                         .padding(end = 4.dp)
+                        .tourTarget(tourTargetRegistry, TourTargetId.TOPBAR_SERVICES_OR_BUSINESS)
                         .clickable { onEditBusinessNameClick() }
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -227,6 +233,27 @@ fun TopBar(
                             color = OrangeDeep,
                             maxLines = 1,
                             softWrap = false
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(actionSpacing))
+                }
+
+                // Central de Ajuda e Guia
+                if (onHelpClick != null) {
+                    IconButton(
+                        onClick = onHelpClick,
+                        modifier = Modifier
+                            .size(actionButtonSize)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFFF6F6F8))
+                            .tourTarget(tourTargetRegistry, TourTargetId.TOPBAR_HELP)
+                            .testTag("help_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                            contentDescription = "Central de Ajuda e Guia",
+                            tint = OrangeDeep,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     Spacer(modifier = Modifier.width(actionSpacing))

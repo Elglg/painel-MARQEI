@@ -182,18 +182,20 @@ class BugFixesRegressionTest {
     }
 
     @Test
-    fun serviceDialog_normalizesCommaPriceAndSavesTrimmedName() {
+    fun serviceDialog_normalizesCommaPriceAndSavesTrimmedNameAndDuration() {
         var savedName = ""
         var savedPrice = 0.0
+        var savedDuration = 0
 
         composeRule.setContent {
             PainelClientesTheme {
                 ServiceDialog(
                     service = null,
                     onDismiss = {},
-                    onSave = { _, name, price ->
+                    onSave = { _, name, price, durationMinutes ->
                         savedName = name
                         savedPrice = price
+                        savedDuration = durationMinutes
                     }
                 )
             }
@@ -202,6 +204,9 @@ class BugFixesRegressionTest {
 
         composeRule.onNodeWithTag("service_name_input").performTextReplacement("  Manicure Completa  ")
         composeRule.onNodeWithTag("service_price_input").performTextReplacement("45,50")
+        composeRule.onNodeWithTag("service_duration_chip_90")
+            .performScrollTo()
+            .performClick()
         composeRule.onNodeWithTag("save_service_button")
             .performScrollTo()
             .performClick()
@@ -209,6 +214,40 @@ class BugFixesRegressionTest {
 
         assertEquals("Manicure Completa", savedName)
         assertEquals(45.50, savedPrice, 0.001)
+        assertEquals(90, savedDuration)
+    }
+
+    @Test
+    fun serviceDialog_editExisting_preloadsAndUpdatesDurationHoursAndMinutes() {
+        var savedDuration = 0
+        val existing = ServiceItem(
+            id = "srv_edit",
+            name = "Alongamento",
+            price = 120.0,
+            durationMinutes = 90
+        )
+
+        composeRule.setContent {
+            PainelClientesTheme {
+                ServiceDialog(
+                    service = existing,
+                    onDismiss = {},
+                    onSave = { _, _, _, durationMinutes ->
+                        savedDuration = durationMinutes
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("service_duration_hours_input").performScrollTo().performTextReplacement("2")
+        composeRule.onNodeWithTag("service_duration_minutes_input").performScrollTo().performTextReplacement("15")
+        composeRule.onNodeWithTag("save_service_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(135, savedDuration)
     }
 
     @Test
