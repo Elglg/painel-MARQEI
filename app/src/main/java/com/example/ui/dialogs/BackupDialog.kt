@@ -338,6 +338,7 @@ fun BackupDialog(
 
                         val statusLabel = when {
                             subscription?.isActive() == true -> "Ativo"
+                            subscription?.isBusinessTrialActive() == true -> "${subscription.remainingTrialDays()}d Teste Business"
                             subscription?.isTrialActive() == true -> "${subscription.remainingTrialDays()}d de Teste"
                             subscription?.isSuspended() == true -> "Suspenso"
                             else -> "Expirado"
@@ -345,7 +346,13 @@ fun BackupDialog(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(if (subscription?.isActive() == true) Color(0xFF22C55E) else OrangePrimary)
+                                .background(
+                                    when {
+                                        subscription?.isActive() == true -> Color(0xFF22C55E)
+                                        subscription?.isBusinessTrialActive() == true -> Color(0xFF1D4ED8)
+                                        else -> OrangePrimary
+                                    }
+                                )
                                 .padding(horizontal = 7.dp, vertical = 3.dp)
                         ) {
                             Text(
@@ -360,12 +367,15 @@ fun BackupDialog(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     Text(
-                        text = if (subscription?.isActive() == true) {
-                            "${subscription.formattedPlanName()} ativo até ${subscription.formattedExpiration()}."
-                        } else if (subscription?.isTrialActive() == true) {
-                            "Você está no período de demonstração gratuita de 7 dias (termina em ${subscription.formattedExpiration()})."
-                        } else {
-                            "Sua licença precisa ser renovada via Pix para liberar novos agendamentos."
+                        text = when {
+                            subscription?.isActive() == true ->
+                                "${subscription.formattedPlanName()} ativo até ${subscription.formattedExpiration()}."
+                            subscription?.isBusinessTrialActive() == true ->
+                                "Você está no Teste Business liberado pelo Dono (termina em ${subscription.formattedExpiration()})."
+                            subscription?.isTrialActive() == true ->
+                                "Você está no período de demonstração gratuita (termina em ${subscription.formattedExpiration()})."
+                            else ->
+                                "Sua licença precisa ser renovada via Pix para liberar novos agendamentos."
                         },
                         fontSize = 12.sp,
                         color = TextPrimary,

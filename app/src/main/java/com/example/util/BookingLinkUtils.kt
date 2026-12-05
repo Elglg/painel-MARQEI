@@ -252,6 +252,94 @@ object BookingLinkUtils {
         }
     }
 
+    fun normalizeOptionalHexColor(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val withHash = if (trimmed.startsWith("#")) trimmed else "#$trimmed"
+        return if (Regex("^#[0-9a-fA-F]{6}$").matches(withHash)) {
+            withHash.uppercase(Locale.ROOT)
+        } else {
+            ""
+        }
+    }
+
+    fun normalizeInstagramHandleOrUrl(raw: String): String {
+        val trimmed = raw.trim().take(80)
+        if (trimmed.isEmpty()) return ""
+        return if (trimmed.startsWith("https://", ignoreCase = true) ||
+            trimmed.startsWith("http://", ignoreCase = true)
+        ) {
+            trimmed
+        } else {
+            val handle = trimmed.removePrefix("@").replace(Regex("\\s+"), "")
+            if (handle.isEmpty()) "" else "@$handle"
+        }
+    }
+
+    /**
+     * Ensures the public_booking/{slug} payload safely stays below Firestore's 1 MiB (1,048,576 B) limit
+     * by progressively trimming optional heavy media fields while always preserving core schedule,
+     * busySlots, services, and professionals metadata.
+     */
+    fun fitPublicBookingPayloadToBudget(
+        payload: MutableMap<String, Any>,
+        maxBytes: Int = 820_000
+    ): MutableMap<String, Any> {
+        fun estimateSize(): Int = estimateAnyUtf8Size(payload)
+        if (estimateSize() <= maxBytes) return payload
+
+        // Step 1: drop optional service thumbnails if needed
+        @Suppress("UNCHECKED_CAST")
+        val services = (payload["services"] as? List<Map<String, Any>>)?.map { it.toMutableMap() }
+        if (services != null) {
+            services.forEach { it.remove("photoDataUrl") }
+            payload["services"] = services
+            if (estimateSize() <= maxBytes) return payload
+        }
+
+        // Step 2: drop optional professional thumbnails if still large
+        @Suppress("UNCHECKED_CAST")
+        val profs = (payload["professionals"] as? List<Map<String, Any>>)?.map { it.toMutableMap() }
+        if (profs != null) {
+            profs.forEach { it.remove("photoDataUrl") }
+            payload["professionals"] = profs
+            if (estimateSize() <= maxBytes) return payload
+        }
+
+        // Step 3: shrink gallery photos one by one
+        @Suppress("UNCHECKED_CAST")
+        val gallery = (payload["galleryPhotos"] as? List<String>)?.toMutableList()
+        if (gallery != null) {
+            while (gallery.isNotEmpty() && estimateSize() > maxBytes) {
+                gallery.removeAt(gallery.lastIndex)
+                payload["galleryPhotos"] = gallery.toList()
+            }
+            if (estimateSize() <= maxBytes) return payload
+        }
+
+        // Step 4: drop cover photo as last resort before shrinking logo
+        if (estimateSize() > maxBytes) {
+            payload["coverPhotoDataUrl"] = ""
+        }
+        if (estimateSize() > maxBytes) {
+            payload["logoDataUrl"] = ""
+        }
+        return payload
+    }
+
+    internal fun estimateAnyUtf8Size(value: Any?): Int {
+        return when (value) {
+            null -> 4
+            is String -> value.toByteArray(Charsets.UTF_8).size + 2
+            is Number, is Boolean -> 8
+            is Map<*, *> -> value.entries.sumOf { (k, v) ->
+                (k?.toString()?.toByteArray(Charsets.UTF_8)?.size ?: 0) + estimateAnyUtf8Size(v) + 16
+            }
+            is Collection<*> -> value.sumOf { estimateAnyUtf8Size(it) + 8 }
+            else -> 32
+        }
+    }
+
     private fun parseDateOrNull(raw: String): LocalDate? {
         return try {
             LocalDate.parse(raw.trim(), DATE_FORMATTER)

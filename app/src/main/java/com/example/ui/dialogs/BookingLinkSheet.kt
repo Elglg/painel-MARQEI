@@ -101,7 +101,8 @@ fun BookingLinkSheet(
         closeOnSuccess: Boolean
     ) -> Unit,
     onRotateSlug: () -> Unit,
-    onLinkShared: () -> Unit = {}
+    onLinkShared: () -> Unit = {},
+    onCustomizeStorefront: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -320,6 +321,28 @@ fun BookingLinkSheet(
                     color = TextSoft,
                     lineHeight = 16.sp
                 )
+            }
+
+            if (onCustomizeStorefront != null) {
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onCustomizeStorefront()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("booking_customize_storefront_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, OrangePrimary)
+                ) {
+                    Text(
+                        text = "Personalizar vitrine (capa, cores, fotos e contatos)",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = OrangeDeep
+                    )
+                }
             }
 
             if (servicesCount == 0) {

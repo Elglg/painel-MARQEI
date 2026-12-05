@@ -710,6 +710,188 @@ test("Plan enforcement: expired Business subscription revokes public reads, staf
   await assertSucceeds(aliceDb.collection("public_booking").doc("studio-alice").delete());
 });
 
+test("Public booking 2.0 storefront: validates theme colors, images, contacts, gallery <= 4, blocks XSS and Individual plan", async () => {
+  await grantBusinessSubscription(ALICE_UID);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
 
+  const validJpegData = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD=";
 
+  // Valid 2.0 storefront payload succeeds (including custom backgroundColorHex)
+  await assertSucceeds(
+    aliceDb.collection("public_booking").doc("studio-alice").set({
+      ...buildValidPublicBooking(ALICE_UID, "studio-alice", true),
+      businessSubtitle: "Espaco especializado em unhas, cabelo e cuidados personalizados com horario marcado.".repeat(3),
+      primaryColorHex: "#0F766E",
+      secondaryColorHex: "#18181D",
+      backgroundColorHex: "#121218",
+      logoDataUrl: validJpegData,
+      coverPhotoDataUrl: validJpegData,
+      address: "Rua das Flores, 240 - Centro",
+      whatsapp: "(11) 98888-7766",
+      instagram: "@studio_alice",
+      galleryPhotos: [validJpegData, validJpegData]
+    })
+  );
+
+  // Visitor can read 2.0 storefront metadata when enabled
+  const snap = await assertSucceeds(unauthDb.collection("public_booking").doc("studio-alice").get());
+  assertSucceeds(Promise.resolve(snap));
+
+  // Invalid hex colors rejected
+  await assertFails(
+    aliceDb.collection("public_booking").doc("studio-alice").set({
+      ...buildValidPublicBooking(ALICE_UID, "studio-alice", true),
+      primaryColorHex: "rgb(255,0,0)"
+    })
+  );
+  await assertFails(
+    aliceDb.collection("public_booking").doc("studio-alice").set({
+      ...buildValidPublicBooking(ALICE_UID, "studio-alice", true),
+      backgroundColorHex: "black"
+    })
+  );
+  await assertFails(
+    aliceDb.collection("public_booking").doc("studio-alice").set({
+      ...buildValidPublicBooking(ALICE_UID, "studio-alice", true),
+      backgroundColorHex: "#12"
+    })
+  );
+
+  // XSS URL in logoDataUrl or galleryPhotos[1] rejected
+  await assertFails(
+    aliceDb.collection("public_booking").doc("studio-alice").set({
+      ...buildValidPublicBooking(ALICE_UID, "studio-alice", true),
+      logoDataUrl: "javascript:alert(1)"
+    })
+  );
+  await assertFails(
+    aliceDb.collection("public_booking").doc("studio-alice").set({
+      ...buildValidPublicBooking(ALICE_UID, "studio-alice", true),
+      galleryPhotos: [validJpegData, "javascript:alert(1)"]
+    })
+  );
+
+  // More than 4 gallery photos rejected
+  await assertFails(
+    aliceDb.collection("public_booking").doc("studio-alice").set({
+      ...buildValidPublicBooking(ALICE_UID, "studio-alice", true),
+      galleryPhotos: [validJpegData, validJpegData, validJpegData, validJpegData, validJpegData]
+    })
+  );
+
+  // Individual plan CANNOT publish 2.0 storefront
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("subscriptions").doc(BOB_UID).set({
+      userId: BOB_UID,
+      status: "active",
+      planType: "mensal",
+      validUntil: 0
+    });
+  });
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertFails(
+    bobDb.collection("public_booking").doc("studio-bob").set({
+      ...buildValidPublicBooking(BOB_UID, "studio-bob", true),
+      primaryColorHex: "#FF7A1A",
+      backgroundColorHex: "#121218",
+      address: "Rua B"
+    })
+  );
+});
+
+test("Business trial security: only Admin can grant trial_business, unlocks Business features, and revokes on expiry or suspension", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext("admin_uid", { email: "becca2julia@gmail.com" }).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  // Regular user CANNOT self-create trial_business
+  await assertFails(
+    aliceDb.collection("subscriptions").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      status: "trial_business",
+      planType: "business_trial",
+      trialEndDate: Date.now() + 7 * 24 * 60 * 60 * 1000
+    })
+  );
+
+  // Regular user starts with standard Individual trial and CANNOT self-upgrade to trial_business
+  await assertSucceeds(
+    aliceDb.collection("subscriptions").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      status: "trial",
+      planType: "trial",
+      trialEndDate: Date.now() + 7 * 24 * 60 * 60 * 1000
+    })
+  );
+  await assertFails(
+    aliceDb.collection("subscriptions").doc(ALICE_UID).update({
+      status: "trial_business",
+      planType: "business_trial"
+    })
+  );
+
+  // Admin grants 7-day Business Trial
+  await assertSucceeds(
+    adminDb.collection("subscriptions").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      status: "trial_business",
+      planType: "business_trial",
+      trialStartDate: Date.now(),
+      trialEndDate: Date.now() + 7 * 24 * 60 * 60 * 1000,
+      validUntil: 0,
+      paymentReported: false,
+      notes: "Teste Business 7 dias"
+    })
+  );
+
+  // Alice now has Business access: can publish public_booking & create professionals
+  await assertSucceeds(
+    aliceDb.collection("public_booking").doc("studio-alice").set(buildValidPublicBooking(ALICE_UID, "studio-alice", true))
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("professionals").doc("prof_1").set({
+      name: "Camila",
+      active: true
+    })
+  );
+  await assertSucceeds(unauthDb.collection("public_booking").doc("studio-alice").get());
+  await assertSucceeds(
+    unauthDb.collection("public_booking").doc("studio-alice").collection("requests").doc("req_trial").set(
+      buildValidBookingRequest(ALICE_UID, "studio-alice")
+    )
+  );
+
+  // When Admin suspends Alice, Business access is immediately revoked
+  await assertSucceeds(
+    adminDb.collection("subscriptions").doc(ALICE_UID).update({
+      status: "suspended",
+      validUntil: 0,
+      trialEndDate: 0,
+      notes: "Suspenso pelo Dono"
+    })
+  );
+  await assertFails(unauthDb.collection("public_booking").doc("studio-alice").get());
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("professionals").doc("prof_2").set({ name: "Bloqueado" })
+  );
+
+  // When trial_business is expired, Business access is immediately revoked
+  await assertSucceeds(
+    adminDb.collection("subscriptions").doc(ALICE_UID).update({
+      status: "trial_business",
+      planType: "business_trial",
+      trialEndDate: Date.now() - 10_000
+    })
+  );
+  await assertFails(unauthDb.collection("public_booking").doc("studio-alice").get());
+  await assertFails(
+    unauthDb.collection("public_booking").doc("studio-alice").collection("requests").doc("req_after_exp").set(
+      buildValidBookingRequest(ALICE_UID, "studio-alice")
+    )
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("professionals").doc("prof_3").set({ name: "Expirado" })
+  );
+});
 

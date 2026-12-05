@@ -39,7 +39,16 @@ data class AppSettings(
     val bookingLinkShared: Boolean = false,
     val tourStatus: String = TOUR_NOT_STARTED,
     val tourStepIndex: Int = 0,
-    val checklistDismissed: Boolean = false
+    val checklistDismissed: Boolean = false,
+    // Identidade visual e vitrine pública (Agendamento 2.0)
+    val primaryColorHex: String = "",
+    val secondaryColorHex: String = "",
+    val backgroundColorHex: String = "",
+    val coverPhotoBase64: String = "",
+    val businessAddress: String = "",
+    val businessWhatsapp: String = "",
+    val businessInstagram: String = "",
+    val galleryPhotosJson: String = ""
 ) {
     val companyName: String get() = businessName
     val subtitle: String get() = businessSubtitle

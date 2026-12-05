@@ -1,0 +1,444 @@
+package com.example
+
+import android.content.Context
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.AppDatabase
+import com.example.data.model.AppSettings
+import com.example.data.model.Client
+import com.example.data.model.OnlineBookingRequest
+import com.example.data.model.ServiceItem
+import com.example.data.model.UserSubscription
+import com.example.data.repository.AppRepository
+import com.example.ui.dialogs.BookingLinkSheet
+import com.example.ui.dialogs.EditBusinessNameDialog
+import com.example.ui.dialogs.ServiceDialog
+import com.example.ui.theme.MyApplicationTheme
+import com.example.util.BookingLinkUtils
+import com.example.util.BusinessLogoUtils
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class PublicBooking20Test {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private lateinit var context: Context
+    private lateinit var db: AppDatabase
+    private lateinit var repository: AppRepository
+
+    private val uidOwner = "pub20_owner_uid"
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        repository = AppRepository(db.appDao())
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun bookingLinkUtils_normalizesColorsInstagramAndEnforcesPayloadBudget() {
+        assertEquals("#FF7A1A", BookingLinkUtils.normalizeOptionalHexColor("ff7a1a"))
+        assertEquals("#0F766E", BookingLinkUtils.normalizeOptionalHexColor(" #0f766e "))
+        assertEquals("", BookingLinkUtils.normalizeOptionalHexColor("javascript:alert(1)"))
+
+        assertEquals("https://instagram.com/studio_marqei/", BookingLinkUtils.normalizeInstagramHandleOrUrl("https://instagram.com/studio_marqei/"))
+        assertEquals("@studiomarqei", BookingLinkUtils.normalizeInstagramHandleOrUrl("studiomarqei"))
+
+        val hugePhoto = "data:image/jpeg;base64," + "A".repeat(320_000)
+        val payload = hashMapOf<String, Any>(
+            "slug" to "studio-budget",
+            "ownerUid" to uidOwner,
+            "enabled" to true,
+            "businessName" to "Studio Teste",
+            "coverPhotoDataUrl" to hugePhoto,
+            "logoDataUrl" to hugePhoto,
+            "galleryPhotos" to listOf(hugePhoto, hugePhoto, hugePhoto),
+            "services" to listOf(
+                mapOf("id" to "s1", "name" to "Corte", "price" to 60.0, "durationMinutes" to 45, "photoDataUrl" to hugePhoto)
+            ),
+            "professionals" to listOf(
+                mapOf("id" to "p1", "name" to "Ana", "photoDataUrl" to hugePhoto)
+            )
+        )
+
+        val fitted = BookingLinkUtils.fitPublicBookingPayloadToBudget(payload, maxBytes = 820_000)
+        val totalJsonChars = fitted.toString().length
+        assertTrue("Fitted payload must strip oversized media ($totalJsonChars)", totalJsonChars <= 820_000)
+        assertEquals("Studio Teste", fitted["businessName"])
+    }
+
+    @Test
+    fun businessLogoUtils_galleryJsonCapsAtMaxAndFormatsDataUrl() {
+        val raw = listOf("a", "b", "c", "d", "e")
+        val encoded = BusinessLogoUtils.encodeGalleryJson(raw)
+        val decoded = BusinessLogoUtils.decodeGalleryJson(encoded)
+        assertEquals(listOf("a", "b", "c", "d"), decoded)
+
+        assertEquals("data:image/jpeg;base64,YWJj", BusinessLogoUtils.toJpegDataUrl("YWJj"))
+        assertNull(BusinessLogoUtils.decodeBase64ToBitmap("data:image/jpeg;base64,not_valid_image"))
+    }
+
+    @Test
+    fun roomMigration11To12_preservesExistingDataAndAddsStorefrontColumns() {
+        val dbName = "migration_11_12_test.db"
+        context.deleteDatabase(dbName)
+
+        val callback = object : SupportSQLiteOpenHelper.Callback(11) {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS app_settings (
+                        id INTEGER NOT NULL,
+                        ownerUid TEXT NOT NULL,
+                        businessName TEXT NOT NULL,
+                        businessSubtitle TEXT NOT NULL,
+                        businessLogoBase64 TEXT NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY(ownerUid, id)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS services (
+                        id TEXT NOT NULL,
+                        ownerUid TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        price REAL NOT NULL,
+                        durationMinutes INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY(ownerUid, id)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS professionals (
+                        id TEXT NOT NULL,
+                        ownerUid TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        specialty TEXT NOT NULL,
+                        phone TEXT NOT NULL,
+                        email TEXT NOT NULL,
+                        colorHex TEXT NOT NULL,
+                        commissionPercent REAL NOT NULL,
+                        active INTEGER NOT NULL,
+                        availableOnline INTEGER NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY(ownerUid, id)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("INSERT INTO app_settings VALUES (1, '$uidOwner', 'Salão Real', 'Sub antigo', '', 1000)")
+                db.execSQL("INSERT INTO services VALUES ('s_old', '$uidOwner', 'Corte Clássico', 55.0, 45, 1000)")
+                db.execSQL("INSERT INTO professionals VALUES ('p_old', '$uidOwner', 'Fernanda', 'Cabelo', '11999990000', 'fer@test.com', '#FF6B00', 40.0, 1, 1, 1000, 1000)")
+            }
+
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+        }
+
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(callback)
+                .build()
+        )
+        val sqlite = helper.writableDatabase
+        AppDatabase.MIGRATION_11_12.migrate(sqlite)
+
+        val settingsCursor = sqlite.query("SELECT businessName, primaryColorHex, businessAddress FROM app_settings WHERE id = 1")
+        assertTrue(settingsCursor.moveToFirst())
+        assertEquals("Salão Real", settingsCursor.getString(0))
+        assertEquals("", settingsCursor.getString(1))
+        assertEquals("", settingsCursor.getString(2))
+        settingsCursor.close()
+
+        val svcCursor = sqlite.query("SELECT name, category, description, photoBase64 FROM services WHERE id = 's_old'")
+        assertTrue(svcCursor.moveToFirst())
+        assertEquals("Corte Clássico", svcCursor.getString(0))
+        assertEquals("", svcCursor.getString(1))
+        assertEquals("", svcCursor.getString(2))
+        assertEquals("", svcCursor.getString(3))
+        svcCursor.close()
+
+        val profCursor = sqlite.query("SELECT name, photoBase64 FROM professionals WHERE id = 'p_old'")
+        assertTrue(profCursor.moveToFirst())
+        assertEquals("Fernanda", profCursor.getString(0))
+        assertEquals("", profCursor.getString(1))
+        profCursor.close()
+
+        helper.close()
+        context.deleteDatabase(dbName)
+    }
+
+    @Test
+    fun approveBookingRequest_reusesExistingClientAndCreatesMultiServiceAppointment(): Unit = runBlocking {
+        repository.setActiveUser(uidOwner)
+        val existingClient = Client(
+            id = "cli_existing_1",
+            ownerUid = uidOwner,
+            name = "Maria Silva",
+            phone = "(11) 98888-7777"
+        )
+        repository.insertClient(existingClient)
+
+        val req = OnlineBookingRequest(
+            id = "req_20_multi",
+            ownerUid = uidOwner,
+            slug = "studio-real",
+            clientName = "Maria Silva",
+            clientPhone = "11988887777",
+            serviceId = "s1,s2",
+            serviceName = "Corte + Escova",
+            servicePrice = 130.0,
+            durationMinutes = 90,
+            date = "2026-12-22",
+            time = "15:00",
+            notes = "Prefiro água morna",
+            status = OnlineBookingRequest.STATUS_PENDING,
+            professionalId = "p1",
+            professionalName = "Camila",
+            servicesJson = """[{"serviceId":"s1","name":"Corte","price":70.0,"durationMinutes":45},{"serviceId":"s2","name":"Escova","price":60.0,"durationMinutes":45}]"""
+        )
+        repository.insertOnlineBookingRequest(req)
+
+        val result = repository.approveBookingRequest(req.id)
+        assertTrue(result.success)
+
+        val clients = repository.clients.first()
+        assertEquals(1, clients.size)
+        assertEquals("cli_existing_1", clients.first().id)
+
+        val appts = repository.appointments.first()
+        assertEquals(1, appts.size)
+        val created = appts.first()
+        assertEquals("cli_existing_1", created.clientId)
+        assertEquals("p1", created.professionalId)
+        assertEquals(90, created.duration)
+        assertEquals(130.0, created.value, 0.01)
+    }
+
+    @Test
+    fun composeDialogs_saveExtendedServiceAndStorefrontFieldsAndCustomizeButtonInBookingSheet() {
+        var savedCat = ""
+        var savedDesc = ""
+        composeRule.setContent {
+            MyApplicationTheme {
+                ServiceDialog(
+                    service = ServiceItem(id = "s1", name = "Manicure", price = 50.0, durationMinutes = 45),
+                    onDismiss = {},
+                    onSave = { _, _, _, _ -> },
+                    onSaveWithDetails = { _, _, _, _, desc, cat, _ ->
+                        savedDesc = desc
+                        savedCat = cat
+                    }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("service_category_input").performScrollTo().performTextInput("Unhas")
+        composeRule.onNodeWithTag("service_description_input").performScrollTo().performTextInput("Cutilagem e esmaltação completa")
+        composeRule.onNodeWithTag("save_service_button").performScrollTo().performClick()
+
+        assertEquals("Unhas", savedCat)
+        assertEquals("Cutilagem e esmaltação completa", savedDesc)
+    }
+
+    @Test
+    fun editBusinessNameDialog_savesStorefrontBrandingAndContacts() {
+        var capturedName = ""
+        var capturedPrimary = ""
+        var capturedAddress = ""
+        var capturedWhatsapp = ""
+        var capturedInstagram = ""
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                EditBusinessNameDialog(
+                    currentName = "Studio Original",
+                    currentSubtitle = "Desc",
+                    onDismiss = {},
+                    onSave = { _, _, _ -> },
+                    onSaveExtended = { name, _, _, primary, _, _, addr, wa, ig, _ ->
+                        capturedName = name
+                        capturedPrimary = primary
+                        capturedAddress = addr
+                        capturedWhatsapp = wa
+                        capturedInstagram = ig
+                    }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("brand_primary_hex_input").performScrollTo()
+        composeRule.onNodeWithTag("brand_primary_swatch_2").performClick()
+        composeRule.onNodeWithTag("business_address_input").performScrollTo().performTextInput("Av. Paulista, 1000")
+        composeRule.onNodeWithTag("business_whatsapp_input").performScrollTo().performTextInput("11999998888")
+        composeRule.onNodeWithTag("business_instagram_input").performScrollTo().performTextInput("@studio_novo")
+        composeRule.onNodeWithTag("save_business_profile_button").performScrollTo().performClick()
+
+        assertEquals("Studio Original", capturedName)
+        assertEquals("#0F766E", capturedPrimary)
+        assertEquals("Av. Paulista, 1000", capturedAddress)
+        assertEquals("11999998888", capturedWhatsapp)
+        assertEquals("@studio_novo", capturedInstagram)
+    }
+
+    @Test
+    fun bookingLinkSheet_displaysCustomizeStorefrontAction() {
+        var clicked = false
+        composeRule.setContent {
+            MyApplicationTheme {
+                BookingLinkSheet(
+                    settings = AppSettings(ownerUid = uidOwner, businessName = "Studio Marqei", bookingSlug = "studio-marqei"),
+                    userUid = uidOwner,
+                    servicesCount = 2,
+                    pendingRequestsCount = 0,
+                    onDismiss = {},
+                    onOpenRequests = {},
+                    onSaveConfig = { _, _, _, _, _, _, _, _, _, _ -> },
+                    onRotateSlug = {},
+                    onCustomizeStorefront = { clicked = true }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("booking_customize_storefront_button").performScrollTo().performClick()
+        assertTrue(clicked)
+    }
+
+    @Test
+    fun individualAndTrialPlans_neverGainBusinessAccessForStorefront() {
+        val trial = UserSubscription(status = "trial", planType = "trial", trialEndDate = System.currentTimeMillis() + 86_400_000L)
+        val individual = UserSubscription(status = "active", planType = "mensal", validUntil = 0L)
+        val business = UserSubscription(status = "active", planType = "business_mensal", validUntil = 0L)
+
+        assertFalse(trial.hasBusinessAccess(isAdmin = false))
+        assertFalse(individual.hasBusinessAccess(isAdmin = false))
+        assertTrue(business.hasBusinessAccess(isAdmin = false))
+    }
+
+    @Test
+    fun roomMigration12To13_preservesExistingDataAndAddsBackgroundColorColumn() {
+        val dbName = "migration_12_13_test.db"
+        context.deleteDatabase(dbName)
+
+        val callback = object : SupportSQLiteOpenHelper.Callback(12) {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS app_settings (
+                        id INTEGER NOT NULL,
+                        ownerUid TEXT NOT NULL,
+                        businessName TEXT NOT NULL,
+                        businessSubtitle TEXT NOT NULL,
+                        businessLogoBase64 TEXT NOT NULL,
+                        primaryColorHex TEXT NOT NULL,
+                        secondaryColorHex TEXT NOT NULL,
+                        coverPhotoBase64 TEXT NOT NULL,
+                        businessAddress TEXT NOT NULL,
+                        businessWhatsapp TEXT NOT NULL,
+                        businessInstagram TEXT NOT NULL,
+                        galleryPhotosJson TEXT NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY(ownerUid, id)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO app_settings VALUES (
+                        1, '$uidOwner', 'Salão Real', 'Sub', '', '#0F766E', '#18181D', '',
+                        'Av. Paulista, 1000', '11999998888', '@salaoreal', '[]', 2000
+                    )
+                    """.trimIndent()
+                )
+            }
+
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+        }
+
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(callback)
+                .build()
+        )
+        val sqlite = helper.writableDatabase
+        AppDatabase.MIGRATION_12_13.migrate(sqlite)
+
+        val cursor = sqlite.query("SELECT businessName, primaryColorHex, backgroundColorHex, businessAddress FROM app_settings WHERE id = 1")
+        assertTrue(cursor.moveToFirst())
+        assertEquals("Salão Real", cursor.getString(0))
+        assertEquals("#0F766E", cursor.getString(1))
+        assertEquals("", cursor.getString(2))
+        assertEquals("Av. Paulista, 1000", cursor.getString(3))
+        cursor.close()
+
+        helper.close()
+        context.deleteDatabase(dbName)
+    }
+
+    @Test
+    fun editBusinessNameDialog_savesCustomBackgroundColorViaOnSaveStorefront() {
+        var capturedBg = ""
+        var capturedPrimary = ""
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                EditBusinessNameDialog(
+                    currentName = "Studio Noturno",
+                    currentSubtitle = "Desc",
+                    onDismiss = {},
+                    onSave = { _, _, _ -> },
+                    onSaveStorefront = { _, _, _, primary, _, bgColor, _, _, _, _, _ ->
+                        capturedPrimary = primary
+                        capturedBg = bgColor
+                    }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("brand_primary_hex_input").performScrollTo()
+        composeRule.onNodeWithTag("brand_primary_swatch_0").performClick()
+        composeRule.onNodeWithTag("brand_background_hex_input").performScrollTo()
+        composeRule.onNodeWithTag("brand_background_swatch_5").performClick()
+        composeRule.onNodeWithTag("save_business_profile_button").performScrollTo().performClick()
+
+        assertEquals("#FF7A1A", capturedPrimary)
+        assertEquals("#121218", capturedBg)
+    }
+}

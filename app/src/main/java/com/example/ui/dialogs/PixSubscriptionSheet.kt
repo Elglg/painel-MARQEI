@@ -225,7 +225,43 @@ fun PixSubscriptionSheet(
 
             // Status atual do usuário
             val remainingDays = subscription?.remainingTrialDays() ?: 0
-            if (subscription?.isTrialActive() == true) {
+            if (subscription?.isBusinessTrialActive() == true) {
+                Surface(
+                    color = Color(0xFFEFF6FF),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, Color(0xFFBFDBFE)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pix_business_trial_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = Color(0xFF1D4ED8),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Você está no Teste Business liberado pelo Dono",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = Color(0xFF1D4ED8)
+                            )
+                            Text(
+                                text = "Restam $remainingDays dias com Equipe e Link Público liberados. Assine o Plano Business antes do término para continuar!",
+                                fontSize = 12.sp,
+                                color = TextPrimary
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+            } else if (subscription?.isTrialActive() == true) {
                 Surface(
                     color = Color(0xFFFFF7ED),
                     shape = RoundedCornerShape(12.dp),
@@ -245,7 +281,7 @@ fun PixSubscriptionSheet(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = "Você está na demonstração gratuita de 7 dias",
+                                text = "Você está na demonstração gratuita (${subscription.formattedPlanName()})",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
                                 color = OrangeDeep

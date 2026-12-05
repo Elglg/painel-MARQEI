@@ -211,10 +211,13 @@ fun BlockedAccessScreen(
             Spacer(modifier = Modifier.height(6.dp))
 
             Text(
-                text = if (isSuspended) {
-                    "O acesso ao aplicativo foi pausado pelo proprietário até a confirmação da mensalidade."
-                } else {
-                    "Seus 7 dias gratuitos de teste chegaram ao fim. Para continuar usando todos os recursos, ative seu plano via Pix."
+                text = when {
+                    isSuspended ->
+                        "O acesso ao aplicativo foi pausado pelo proprietário até a confirmação da mensalidade."
+                    subscription?.status == "trial_business" ->
+                        "Seu período de Teste Business chegou ao fim. Para continuar usando os recursos Business, ative seu plano via Pix."
+                    else ->
+                        "Seu período gratuito de demonstração chegou ao fim. Para continuar usando todos os recursos, ative seu plano via Pix."
                 },
                 fontSize = 13.5.sp,
                 color = TextSoft,

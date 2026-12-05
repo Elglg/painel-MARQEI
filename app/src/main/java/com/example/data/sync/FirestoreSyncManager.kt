@@ -18,6 +18,7 @@ import com.example.data.model.SyncTombstone
 import com.example.data.model.Transaction
 import com.example.notifications.NotificationHelper
 import com.example.util.BookingLinkUtils
+import com.example.util.BusinessLogoUtils
 import com.example.util.ClientVisitUtils
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentChange
@@ -310,6 +311,9 @@ class FirestoreSyncManager(
                                     val name = doc.getString("name") ?: ""
                                     val duration = doc.getLong("durationMinutes")?.toInt() ?: 30
                                     val price = doc.getDouble("price") ?: 0.0
+                                    val description = doc.getString("description") ?: ""
+                                    val category = doc.getString("category") ?: ""
+                                    val photoBase64 = doc.getString("photoBase64") ?: ""
                                     val updatedAt = doc.getLong("updatedAt") ?: 0L
 
                                     val local = dao.getServiceById(id, userId)
@@ -320,7 +324,10 @@ class FirestoreSyncManager(
                                                 name = name,
                                                 durationMinutes = duration,
                                                 price = price,
-                                                ownerUid = userId
+                                                ownerUid = userId,
+                                                description = description,
+                                                category = category,
+                                                photoBase64 = photoBase64
                                             )
                                         )
                                     }
@@ -725,7 +732,8 @@ class FirestoreSyncManager(
                                                 availableOnline = doc.getBoolean("availableOnline") ?: true,
                                                 createdAt = createdAt,
                                                 updatedAt = updatedAt,
-                                                ownerUid = userId
+                                                ownerUid = userId,
+                                                photoBase64 = doc.getString("photoBase64") ?: ""
                                             )
                                         )
                                     }
@@ -882,7 +890,10 @@ class FirestoreSyncManager(
                     name = doc.getString("name") ?: "",
                     durationMinutes = doc.getLong("durationMinutes")?.toInt() ?: 30,
                     price = doc.getDouble("price") ?: 0.0,
-                    ownerUid = userId
+                    ownerUid = userId,
+                    description = doc.getString("description") ?: "",
+                    category = doc.getString("category") ?: "",
+                    photoBase64 = doc.getString("photoBase64") ?: ""
                 )
                 remoteServiceMap[id] = s
             }
@@ -1130,7 +1141,8 @@ class FirestoreSyncManager(
                     availableOnline = doc.getBoolean("availableOnline") ?: true,
                     createdAt = createdAt,
                     updatedAt = updatedAt,
-                    ownerUid = userId
+                    ownerUid = userId,
+                    photoBase64 = doc.getString("photoBase64") ?: ""
                 )
                 remoteProfMap[id] = prof
             }
@@ -1604,7 +1616,15 @@ class FirestoreSyncManager(
             snapshot.contains("bookingLinkShared") ||
             snapshot.contains("tourStatus") ||
             snapshot.contains("tourStepIndex") ||
-            snapshot.contains("checklistDismissed")
+            snapshot.contains("checklistDismissed") ||
+            snapshot.contains("primaryColorHex") ||
+            snapshot.contains("secondaryColorHex") ||
+            snapshot.contains("backgroundColorHex") ||
+            snapshot.contains("coverPhotoBase64") ||
+            snapshot.contains("businessAddress") ||
+            snapshot.contains("businessWhatsapp") ||
+            snapshot.contains("businessInstagram") ||
+            snapshot.contains("galleryPhotosJson")
     }
 
     private fun mergeSettingsFromSnapshot(
@@ -1647,6 +1667,14 @@ class FirestoreSyncManager(
             tourStatus = snapshot.getString("tourStatus")?.takeIf { it.isNotBlank() } ?: base.tourStatus,
             tourStepIndex = snapshot.getLong("tourStepIndex")?.toInt() ?: base.tourStepIndex,
             checklistDismissed = snapshot.getBoolean("checklistDismissed") ?: base.checklistDismissed,
+            primaryColorHex = snapshot.getString("primaryColorHex") ?: base.primaryColorHex,
+            secondaryColorHex = snapshot.getString("secondaryColorHex") ?: base.secondaryColorHex,
+            backgroundColorHex = snapshot.getString("backgroundColorHex") ?: base.backgroundColorHex,
+            coverPhotoBase64 = snapshot.getString("coverPhotoBase64") ?: base.coverPhotoBase64,
+            businessAddress = snapshot.getString("businessAddress") ?: base.businessAddress,
+            businessWhatsapp = snapshot.getString("businessWhatsapp") ?: base.businessWhatsapp,
+            businessInstagram = snapshot.getString("businessInstagram") ?: base.businessInstagram,
+            galleryPhotosJson = snapshot.getString("galleryPhotosJson") ?: base.galleryPhotosJson,
             updatedAt = updatedAt,
             ownerUid = userId
         )
@@ -1656,6 +1684,14 @@ class FirestoreSyncManager(
         return settings.businessName != "Meu Negócio" ||
             settings.businessSubtitle != "Você está no seu painel de clientes" ||
             settings.businessLogoBase64.isNotBlank() ||
+            settings.primaryColorHex.isNotBlank() ||
+            settings.secondaryColorHex.isNotBlank() ||
+            settings.backgroundColorHex.isNotBlank() ||
+            settings.coverPhotoBase64.isNotBlank() ||
+            settings.businessAddress.isNotBlank() ||
+            settings.businessWhatsapp.isNotBlank() ||
+            settings.businessInstagram.isNotBlank() ||
+            settings.galleryPhotosJson.isNotBlank() ||
             settings.onlineBookingEnabled ||
             settings.bookingSlug.isNotBlank() ||
             settings.bookingBaseUrl.isNotBlank() ||
@@ -1878,12 +1914,18 @@ class FirestoreSyncManager(
             val enabled = settings.onlineBookingEnabled && (confirmedBusinessPlanAccess != false)
             val servicesPayload = if (enabled) {
                 dao.getAllServicesSync(userId).take(50).map { service ->
-                    mapOf(
-                        "id" to service.id,
-                        "name" to service.name.take(80),
-                        "price" to service.price,
-                        "durationMinutes" to service.durationMinutes.coerceIn(5, 720)
-                    )
+                    buildMap<String, Any> {
+                        put("id", service.id)
+                        put("name", service.name.trim().take(80))
+                        put("price", service.price)
+                        put("durationMinutes", service.durationMinutes.coerceIn(5, 720))
+                        val desc = service.description.trim().take(240)
+                        if (desc.isNotEmpty()) put("description", desc)
+                        val cat = service.category.trim().take(40)
+                        if (cat.isNotEmpty()) put("category", cat)
+                        val photoUrl = BusinessLogoUtils.toJpegDataUrl(service.photoBase64, 80_000)
+                        if (photoUrl.isNotEmpty()) put("photoDataUrl", photoUrl)
+                    }
                 }
             } else {
                 emptyList()
@@ -1913,12 +1955,14 @@ class FirestoreSyncManager(
                     .filter { it.active && it.availableOnline }
                     .take(50)
                     .map { prof ->
-                        mapOf(
-                            "id" to prof.id,
-                            "name" to prof.name.trim().take(80),
-                            "specialty" to prof.specialty.trim().take(80),
-                            "colorHex" to prof.colorHex.trim().ifBlank { "#FF6B00" }.take(16)
-                        )
+                        buildMap<String, Any> {
+                            put("id", prof.id)
+                            put("name", prof.name.trim().take(80))
+                            put("specialty", prof.specialty.trim().take(80))
+                            put("colorHex", prof.colorHex.trim().ifBlank { "#FF6B00" }.take(16))
+                            val photoUrl = BusinessLogoUtils.toJpegDataUrl(prof.photoBase64, 80_000)
+                            if (photoUrl.isNotEmpty()) put("photoDataUrl", photoUrl)
+                        }
                     }
             } else {
                 emptyList()
@@ -1928,12 +1972,20 @@ class FirestoreSyncManager(
             val endHour = settings.bookingEndHour.takeIf { BookingLinkUtils.isValidHourMinute(it) } ?: "19:00"
             val workingDays = BookingLinkUtils.parseWorkingDays(settings.bookingWorkingDays)
 
+            val galleryDataUrls = if (enabled) {
+                BusinessLogoUtils.decodeGalleryJson(settings.galleryPhotosJson)
+                    .mapNotNull { raw -> BusinessLogoUtils.toJpegDataUrl(raw, 135_000).takeIf { it.isNotEmpty() } }
+                    .take(BusinessLogoUtils.MAX_GALLERY_PHOTOS)
+            } else {
+                emptyList()
+            }
+
             val payload = hashMapOf<String, Any>(
                 "slug" to slug,
                 "ownerUid" to userId,
                 "enabled" to enabled,
                 "businessName" to settings.businessName.trim().ifBlank { "Meu Negócio" }.take(80),
-                "businessSubtitle" to settings.businessSubtitle.trim().take(140),
+                "businessSubtitle" to settings.businessSubtitle.trim().take(500),
                 "workingDays" to workingDays,
                 "startHour" to startHour,
                 "endHour" to endHour,
@@ -1943,8 +1995,18 @@ class FirestoreSyncManager(
                 "services" to servicesPayload,
                 "busySlots" to busySlotsPayload,
                 "professionals" to professionalsPayload,
+                "primaryColorHex" to BookingLinkUtils.normalizeOptionalHexColor(settings.primaryColorHex),
+                "secondaryColorHex" to BookingLinkUtils.normalizeOptionalHexColor(settings.secondaryColorHex),
+                "backgroundColorHex" to BookingLinkUtils.normalizeOptionalHexColor(settings.backgroundColorHex),
+                "logoDataUrl" to if (enabled) BusinessLogoUtils.toJpegDataUrl(settings.businessLogoBase64, 155_000) else "",
+                "coverPhotoDataUrl" to if (enabled) BusinessLogoUtils.toJpegDataUrl(settings.coverPhotoBase64, 175_000) else "",
+                "address" to if (enabled) settings.businessAddress.trim().take(160) else "",
+                "whatsapp" to if (enabled) settings.businessWhatsapp.trim().take(32) else "",
+                "instagram" to if (enabled) BookingLinkUtils.normalizeInstagramHandleOrUrl(settings.businessInstagram) else "",
+                "galleryPhotos" to galleryDataUrls,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            BookingLinkUtils.fitPublicBookingPayloadToBudget(payload)
 
             firestore.collection("public_booking").document(slug).set(payload).await()
         } catch (e: Throwable) {

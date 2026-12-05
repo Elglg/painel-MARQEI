@@ -12,7 +12,10 @@ data class ServiceItem(
     val name: String,
     val price: Double = 0.0,
     val durationMinutes: Int = 30,
-    val ownerUid: String = ""
+    val ownerUid: String = "",
+    val description: String = "",
+    val category: String = "",
+    val photoBase64: String = ""
 ) {
     val createdAt: Long get() = 0L
     val updatedAt: Long get() = 0L

@@ -1,0 +1,227 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+
+const htmlPath = path.resolve("./public/booking/index.html");
+const htmlContent = fs.readFileSync(htmlPath, "utf8");
+
+const startMarker = "// === PURE_BOOKING_CORE_START ===";
+const endMarker = "// === PURE_BOOKING_CORE_END ===";
+const startIdx = htmlContent.indexOf(startMarker);
+const endIdx = htmlContent.indexOf(endMarker);
+assert.ok(startIdx !== -1 && endIdx > startIdx, "PURE_BOOKING_CORE markers must exist in index.html");
+
+const coreSource = htmlContent.slice(startIdx, endIdx + endMarker.length);
+const context = {};
+vm.createContext(context);
+vm.runInContext(
+  `${coreSource}
+  this.__CORE__ = {
+    sanitizeHexColor,
+    parseHexToRgb,
+    contrastRatio,
+    computeThemeTokens,
+    sanitizeImageSrc,
+    buildMapsHref,
+    buildWhatsappHref,
+    buildInstagramInfo,
+    formatWorkingSchedule,
+    resolveSlugFromLocation,
+    isValidSlug,
+    formatBRL,
+    getOnlineProfessionals,
+    shouldAutoSkipProfessionalStep,
+    getBookingStepSequence,
+    getServiceCategories,
+    groupServicesByCategory,
+    getServiceTotals,
+    getDateBounds,
+    isDaySelectable,
+    computeSlotStatesForDate,
+    isSpecificSlotFree,
+    findFirstAvailableDate,
+    formatPhoneBr,
+    isValidPhoneBr,
+    buildBookingRequestPayload
+  };`,
+  context
+);
+
+const core = context.__CORE__;
+
+test("Static security & UX audit: zero innerHTML, zero fake media, fresh server revalidation present", () => {
+  const scriptBlock = htmlContent.slice(htmlContent.indexOf("<script type=\"module\">"));
+  assert.equal(scriptBlock.includes(".innerHTML"), false, "Script must NOT use innerHTML (XSS guard)");
+  assert.equal(scriptBlock.includes("insertAdjacentHTML"), false, "Script must NOT use insertAdjacentHTML");
+  assert.ok(scriptBlock.includes("getDocFromServer"), "Must re-validate availability directly from server before submit");
+  assert.equal(/unsplash|picsum|placeholder\.com|lorem/i.test(htmlContent), false, "Must NOT include stock/placeholder images");
+});
+
+test("Theme contrast & color engine guarantees accessible foreground, surface, and background ink in light and dark modes", () => {
+  const cases = [
+    ["#FFFFFF", "#000000", "#F6F6F9"],
+    ["#000000", "#FFFFFF", "#FAF6F0"],
+    ["#FFEE00", "#121212", "#FFFFFF"],
+    ["#FF7A1A", "#18181D", "#121218"],
+    ["#18181D", "#0F172A", "#0F172A"],
+    ["#0F766E", "#1F1218", "#1F1218"],
+    ["#000000", "#18181D", "#000000"],
+    ["invalid", "bad-color", "also-bad"]
+  ];
+
+  for (const [primary, secondary, bg] of cases) {
+    const tokens = core.computeThemeTokens(primary, secondary, bg);
+    const brandRgb = core.parseHexToRgb(tokens.brand);
+    const fgRgb = core.parseHexToRgb(tokens.brandFg);
+    const bgRgb = core.parseHexToRgb(tokens.bg);
+    const surfaceRgb = core.parseHexToRgb(tokens.surface);
+    const textRgb = core.parseHexToRgb(tokens.text);
+    const bgTextRgb = core.parseHexToRgb(tokens.bgText);
+    const inkRgb = core.parseHexToRgb(tokens.brandInk);
+    const inkBgRgb = core.parseHexToRgb(tokens.brandInkBg);
+
+    assert.ok(core.contrastRatio(brandRgb, fgRgb) >= 4.5, `Button fg contrast failed for ${primary} on ${bg}`);
+    assert.ok(core.contrastRatio(textRgb, surfaceRgb) >= 4.5, `Card text contrast failed on surface for bg=${bg}`);
+    assert.ok(core.contrastRatio(bgTextRgb, bgRgb) >= 4.5, `Page bg text contrast failed for bg=${bg}`);
+    assert.ok(core.contrastRatio(inkRgb, surfaceRgb) >= 4.5, `Surface brand ink contrast failed for ${primary} on ${bg}`);
+    assert.ok(core.contrastRatio(inkBgRgb, bgRgb) >= 4.5, `Page bg brand ink contrast failed for ${primary} on ${bg}`);
+  }
+});
+
+test("Sanitizers and Maps builder block XSS schemes & preserve safe image/contact/maps URLs", () => {
+  assert.equal(core.sanitizeImageSrc("javascript:alert(1)"), "");
+  assert.equal(core.sanitizeImageSrc("data:text/html,<script>alert(1)</script>"), "");
+  assert.equal(core.sanitizeImageSrc("http://insecure.example.com/a.jpg"), "");
+  assert.equal(core.sanitizeImageSrc("data:image/jpeg;base64,/9j/4AAQSkZJRg=="), "data:image/jpeg;base64,/9j/4AAQSkZJRg==");
+  assert.equal(core.sanitizeImageSrc("https://cdn.example.com/logo.webp"), "https://cdn.example.com/logo.webp");
+
+  assert.equal(
+    core.buildMapsHref("  Av. Paulista,\n1000 - São Paulo/SP  "),
+    "https://www.google.com/maps/search/?api=1&query=Av.%20Paulista%2C%201000%20-%20S%C3%A3o%20Paulo%2FSP"
+  );
+  assert.equal(core.buildMapsHref("ab"), "");
+  assert.equal(core.buildMapsHref("   "), "");
+  assert.equal(core.buildMapsHref("javascript:alert(1)"), "");
+
+  assert.equal(core.buildWhatsappHref("(11) 99988-7766"), "https://wa.me/5511999887766");
+  assert.equal(core.buildWhatsappHref("123"), "");
+
+  const plain = (v) => JSON.parse(JSON.stringify(v));
+  assert.deepEqual(plain(core.buildInstagramInfo("@studio_marqei")), {
+    label: "@studio_marqei",
+    href: "https://instagram.com/studio_marqei"
+  });
+  assert.deepEqual(plain(core.buildInstagramInfo("javascript:alert(1)")), {
+    label: "@javascriptalert1",
+    href: "https://instagram.com/javascriptalert1"
+  });
+});
+
+test("Service catalog categories, filtering, and multi-select totals", () => {
+  const services = [
+    { id: "s1", name: "Corte", price: 60, durationMinutes: 45, category: "Cabelo" },
+    { id: "s2", name: "Barba", price: 40, durationMinutes: 30, category: "Barba" },
+    { id: "s3", name: "Hidratação", price: 80, durationMinutes: 45, category: "Cabelo" }
+  ];
+
+  const plain = (v) => JSON.parse(JSON.stringify(v));
+  assert.deepEqual(plain(core.getServiceCategories(services)), ["Cabelo", "Barba"]);
+  const filtered = core.groupServicesByCategory(services, "Cabelo");
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].items.length, 2);
+
+  const totals = core.getServiceTotals(services);
+  assert.equal(totals.count, 3);
+  assert.equal(totals.totalDuration, 120);
+  assert.equal(totals.totalPrice, 180);
+});
+
+test("Professionals step skips cleanly for 0 or 1 online prof, shows 5 steps for 2+", () => {
+  const plain = (v) => JSON.parse(JSON.stringify(v));
+  const zeroProf = { professionals: [] };
+  assert.equal(core.shouldAutoSkipProfessionalStep(zeroProf), true);
+  assert.deepEqual(plain(Array.from(core.getBookingStepSequence(zeroProf), (s) => s.key)), ["services", "datetime", "details", "review"]);
+
+  const oneProf = { professionals: [{ id: "p1", name: "Ana" }] };
+  assert.equal(core.shouldAutoSkipProfessionalStep(oneProf), true);
+  assert.deepEqual(plain(Array.from(core.getBookingStepSequence(oneProf), (s) => s.key)), ["services", "datetime", "details", "review"]);
+
+  const twoProfs = { professionals: [{ id: "p1", name: "Ana" }, { id: "p2", name: "Bia" }] };
+  assert.equal(core.shouldAutoSkipProfessionalStep(twoProfs), false);
+  assert.deepEqual(plain(Array.from(core.getBookingStepSequence(twoProfs), (s) => s.key)), ["services", "professional", "datetime", "details", "review"]);
+});
+
+test("Slot availability blocks busy intervals, respects 'Sem preferência', and catches race condition before submit", () => {
+  const profile = {
+    ownerUid: "owner_1",
+    workingDays: [1, 2, 3, 4, 5, 6],
+    startHour: "09:00",
+    endHour: "12:00",
+    slotStepMinutes: 30,
+    minAdvanceHours: 0,
+    maxDaysAhead: 30,
+    professionals: [
+      { id: "p1", name: "Ana" },
+      { id: "p2", name: "Bia" }
+    ],
+    busySlots: [
+      { date: "2026-12-21", startTime: "09:30", durationMinutes: 60, professionalId: "p1" },
+      { date: "2026-12-21", startTime: "10:00", durationMinutes: 30, professionalId: "p2" },
+      { date: "2026-12-21", startTime: "11:00", durationMinutes: 60, professionalId: "" }
+    ]
+  };
+  const nowMorning = new Date(2026, 11, 21, 7, 0, 0).getTime();
+
+  // Specific prof p1 blocked from 09:00..10:30 for a 60m service overlapping 09:30
+  assert.equal(core.isSpecificSlotFree(profile, "2026-12-21", "09:00", 60, profile.professionals[0], [], nowMorning), false);
+  // Same 09:00 for p2 (who is only busy at 10:00..10:30) works for 60m!
+  assert.equal(core.isSpecificSlotFree(profile, "2026-12-21", "09:00", 60, profile.professionals[1], [], nowMorning), true);
+  // Studio-wide block at 11:00 blocks everyone including "Sem preferência"
+  assert.equal(core.isSpecificSlotFree(profile, "2026-12-21", "11:00", 30, null, [], nowMorning), false);
+  // 10:00 with "Sem preferência" is busy because BOTH p1 (09:30-10:30) and p2 (10:00-10:30) are busy
+  assert.equal(core.isSpecificSlotFree(profile, "2026-12-21", "10:00", 30, null, [], nowMorning), false);
+
+  // Fresh server snapshot adds a new busySlot at 09:00 for p2 -> pre-submit check must catch conflict!
+  const updatedServerProfile = {
+    ...profile,
+    busySlots: [
+      ...profile.busySlots,
+      { date: "2026-12-21", startTime: "09:00", durationMinutes: 30, professionalId: "p2" }
+    ]
+  };
+  assert.equal(core.isSpecificSlotFree(updatedServerProfile, "2026-12-21", "09:00", 60, profile.professionals[1], [], nowMorning), false);
+});
+
+test("Payload builder produces exact schema compatible with firestore.rules and Android", () => {
+  const payload = core.buildBookingRequestPayload({
+    slug: "studio-marqei",
+    profile: { ownerUid: "uid_123" },
+    selectedServices: [
+      { id: "s1", name: "Manicure", price: 50, durationMinutes: 45 },
+      { id: "s2", name: "Pedicure", price: 60, durationMinutes: 45 }
+    ],
+    selectedProfessional: { id: "p1", name: "Camila" },
+    selectedDate: "2026-12-21",
+    selectedTime: "14:00",
+    clientName: "  Julia Lima  ",
+    clientPhone: "(11) 98888-7777",
+    notes: "Alergia a acetona",
+    createdAtValue: "SERVER_TS",
+    updatedAtValue: "SERVER_TS"
+  });
+
+  assert.equal(payload.slug, "studio-marqei");
+  assert.equal(payload.ownerUid, "uid_123");
+  assert.equal(payload.clientName, "Julia Lima");
+  assert.equal(payload.serviceId, "s1,s2");
+  assert.equal(payload.serviceName, "Manicure + Pedicure");
+  assert.equal(payload.servicePrice, 110);
+  assert.equal(payload.durationMinutes, 90);
+  assert.equal(payload.services.length, 2);
+  assert.equal(payload.professionalId, "p1");
+  assert.equal(payload.professionalName, "Camila");
+  assert.equal(payload.status, "pendente");
+  assert.equal(payload.source, "web_link");
+});

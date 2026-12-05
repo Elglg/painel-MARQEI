@@ -18,11 +18,20 @@ object BusinessLogoUtils {
     private const val DEFAULT_JPEG_QUALITY = 78
     private const val MAX_ENCODED_BYTES = 90_000
 
+    const val COVER_MAX_DIMENSION = 760
+    const val COVER_MAX_BYTES = 60_000
+    const val GALLERY_MAX_DIMENSION = 560
+    const val GALLERY_MAX_BYTES = 45_000
+    const val THUMBNAIL_MAX_DIMENSION = 320
+    const val THUMBNAIL_MAX_BYTES = 26_000
+    const val MAX_GALLERY_PHOTOS = 4
+
     fun encodeUriToOptimizedBase64(
         context: Context,
         uri: Uri,
         maxDimension: Int = DEFAULT_MAX_DIMENSION,
-        jpegQuality: Int = DEFAULT_JPEG_QUALITY
+        jpegQuality: Int = DEFAULT_JPEG_QUALITY,
+        maxEncodedBytes: Int = MAX_ENCODED_BYTES
     ): Result<String> {
         return try {
             val decoded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -46,7 +55,8 @@ object BusinessLogoUtils {
             val encoded = encodeBitmapToOptimizedBase64(
                 bitmap = decoded,
                 maxDimension = maxDimension,
-                jpegQuality = jpegQuality
+                jpegQuality = jpegQuality,
+                maxEncodedBytes = maxEncodedBytes
             )
             if (!decoded.isRecycled) {
                 decoded.recycle()
@@ -68,7 +78,8 @@ object BusinessLogoUtils {
     fun encodeBitmapToOptimizedBase64(
         bitmap: Bitmap,
         maxDimension: Int = DEFAULT_MAX_DIMENSION,
-        jpegQuality: Int = DEFAULT_JPEG_QUALITY
+        jpegQuality: Int = DEFAULT_JPEG_QUALITY,
+        maxEncodedBytes: Int = MAX_ENCODED_BYTES
     ): String {
         val w = bitmap.width
         val h = bitmap.height
@@ -85,11 +96,14 @@ object BusinessLogoUtils {
 
         return try {
             var bytes = compressToJpegBytes(scaledBitmap, jpegQuality.coerceIn(30, 95))
-            if (bytes.size > MAX_ENCODED_BYTES) {
-                bytes = compressToJpegBytes(scaledBitmap, 58)
+            if (bytes.size > maxEncodedBytes) {
+                bytes = compressToJpegBytes(scaledBitmap, 62)
             }
-            if (bytes.size > MAX_ENCODED_BYTES) {
-                bytes = compressToJpegBytes(scaledBitmap, 42)
+            if (bytes.size > maxEncodedBytes) {
+                bytes = compressToJpegBytes(scaledBitmap, 48)
+            }
+            if (bytes.size > maxEncodedBytes) {
+                bytes = compressToJpegBytes(scaledBitmap, 36)
             }
             if (bytes.isEmpty()) "" else Base64.encodeToString(bytes, Base64.NO_WRAP)
         } finally {
@@ -100,7 +114,7 @@ object BusinessLogoUtils {
     }
 
     fun decodeBase64ToBitmap(base64: String): Bitmap? {
-        val clean = base64.trim()
+        val clean = base64.trim().substringAfter("base64,", base64.trim())
         if (clean.isEmpty()) return null
         return try {
             val bytes = Base64.decode(clean, Base64.DEFAULT)
@@ -114,6 +128,41 @@ object BusinessLogoUtils {
 
     fun decodeBase64ToImageBitmap(base64: String): ImageBitmap? {
         return decodeBase64ToBitmap(base64)?.asImageBitmap()
+    }
+
+    fun toJpegDataUrl(rawOrDataUrl: String, maxChars: Int = 150_000): String {
+        val trimmed = rawOrDataUrl.trim()
+        if (trimmed.isEmpty()) return ""
+        val normalized = if (trimmed.startsWith("data:image/", ignoreCase = true)) {
+            trimmed
+        } else {
+            "data:image/jpeg;base64,$trimmed"
+        }
+        return if (normalized.length <= maxChars) normalized else ""
+    }
+
+    fun decodeGalleryJson(rawJson: String): List<String> {
+        if (rawJson.isBlank()) return emptyList()
+        return try {
+            val arr = org.json.JSONArray(rawJson)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optString(i, "").trim()
+                    if (item.isNotEmpty()) add(item)
+                    if (size >= MAX_GALLERY_PHOTOS) break
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun encodeGalleryJson(photos: List<String>): String {
+        val clean = photos.map { it.trim() }.filter { it.isNotEmpty() }.take(MAX_GALLERY_PHOTOS)
+        if (clean.isEmpty()) return ""
+        val arr = org.json.JSONArray()
+        clean.forEach { arr.put(it) }
+        return arr.toString()
     }
 
     private fun compressToJpegBytes(bitmap: Bitmap, quality: Int): ByteArray {

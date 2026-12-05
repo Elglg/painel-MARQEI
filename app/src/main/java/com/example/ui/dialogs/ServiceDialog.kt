@@ -1,20 +1,29 @@
 package com.example.ui.dialogs
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -23,11 +32,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Spa
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -37,11 +53,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -55,7 +74,11 @@ import com.example.ui.theme.OrangeSoft
 import com.example.ui.theme.RedDanger
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSoft
+import com.example.util.BusinessLogoUtils
 import com.example.util.parseFiniteDoubleOrDefault
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,8 +86,19 @@ fun ServiceDialog(
     service: ServiceItem? = null,
     onDismiss: () -> Unit,
     onSave: (id: String?, name: String, price: Double, durationMinutes: Int) -> Unit,
-    onDelete: ((String) -> Unit)? = null
+    onDelete: ((String) -> Unit)? = null,
+    onSaveWithDetails: ((
+        id: String?,
+        name: String,
+        price: Double,
+        durationMinutes: Int,
+        description: String,
+        category: String,
+        photoBase64: String
+    ) -> Unit)? = null
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val initialDuration = (service?.durationMinutes ?: 30).coerceIn(5, 720)
     var name by remember(service) { mutableStateOf(service?.name ?: "") }
@@ -72,6 +106,35 @@ fun ServiceDialog(
         mutableStateOf(
             if (service != null && service.price > 0.0) String.format(java.util.Locale.US, "%.2f", service.price) else ""
         )
+    }
+    var description by remember(service) { mutableStateOf(service?.description.orEmpty()) }
+    var category by remember(service) { mutableStateOf(service?.category.orEmpty()) }
+    var photoBase64 by remember(service) { mutableStateOf(service?.photoBase64.orEmpty()) }
+    var isProcessingPhoto by remember { mutableStateOf(false) }
+    var photoError by remember { mutableStateOf<String?>(null) }
+
+    val photoPreview = remember(photoBase64) {
+        BusinessLogoUtils.decodeBase64ToImageBitmap(photoBase64)
+    }
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isProcessingPhoto = true
+            photoError = null
+            val res = withContext(Dispatchers.IO) {
+                BusinessLogoUtils.encodeUriToOptimizedBase64(
+                    context = context,
+                    uri = uri,
+                    maxDimension = BusinessLogoUtils.THUMBNAIL_MAX_DIMENSION,
+                    maxEncodedBytes = BusinessLogoUtils.THUMBNAIL_MAX_BYTES
+                )
+            }
+            isProcessingPhoto = false
+            res.onSuccess { photoBase64 = it }
+                .onFailure { photoError = it.message ?: "Erro ao carregar foto do serviço." }
+        }
     }
     var durationHours by remember(service) { mutableStateOf((initialDuration / 60).toString()) }
     var durationMinutes by remember(service) { mutableStateOf((initialDuration % 60).toString()) }
@@ -287,17 +350,168 @@ fun ServiceDialog(
                     .padding(horizontal = 10.dp, vertical = 6.dp)
             )
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            OutlinedTextField(
+                value = category,
+                onValueChange = { category = it.take(40) },
+                label = { Text("Categoria (opcional)") },
+                placeholder = { Text("Ex: Unhas, Cabelo, Estética") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("service_category_input"),
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = OrangePrimary,
+                    unfocusedBorderColor = AppBorder
+                )
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            OutlinedTextField(
+                value = description,
+                onValueChange = { description = it.take(240) },
+                label = { Text("Descrição para o cliente (opcional)") },
+                placeholder = { Text("O que está incluso neste serviço?") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("service_description_input"),
+                singleLine = false,
+                minLines = 2,
+                maxLines = 3,
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = OrangePrimary,
+                    unfocusedBorderColor = AppBorder
+                )
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Foto opcional do serviço
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, AppBorder, RoundedCornerShape(12.dp))
+                    .background(Color(0xFFFAFAFC))
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(OrangeSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    when {
+                        isProcessingPhoto -> CircularProgressIndicator(
+                            color = OrangePrimary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        photoPreview != null -> Image(
+                            bitmap = photoPreview,
+                            contentDescription = "Foto do serviço",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        else -> Icon(
+                            imageVector = Icons.Default.Spa,
+                            contentDescription = null,
+                            tint = OrangeDeep,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Foto do serviço (opcional)",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "Exibida nos cards da página pública",
+                        fontSize = 11.5.sp,
+                        color = TextSoft
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                if (!isProcessingPhoto) {
+                                    photoError = null
+                                    try {
+                                        photoPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    } catch (_: Exception) {
+                                        photoError = "Não foi possível abrir a galeria."
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, OrangePrimary),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .testTag("pick_service_photo_button")
+                        ) {
+                            Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, tint = OrangeDeep, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (photoBase64.isNotBlank()) "Alterar" else "Escolher", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = OrangeDeep)
+                        }
+                        if (photoBase64.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = { photoBase64 = ""; photoError = null },
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, RedDanger.copy(alpha = 0.5f)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("remove_service_photo_button")
+                            ) {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = "Remover foto", tint = RedDanger, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Remover", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = RedDanger)
+                            }
+                        }
+                    }
+                    photoError?.let {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(text = it, fontSize = 11.sp, color = RedDanger)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
 
             Button(
                 onClick = {
                     val price = priceText.parseFiniteDoubleOrDefault(0.0).coerceAtLeast(0.0)
                     if (name.isNotBlank() && rawTotalMinutes >= 5) {
-                        onSave(service?.id, name.trim(), price, clampedTotalMinutes)
+                        if (onSaveWithDetails != null) {
+                            onSaveWithDetails(
+                                service?.id,
+                                name.trim(),
+                                price,
+                                clampedTotalMinutes,
+                                description.trim(),
+                                category.trim(),
+                                photoBase64
+                            )
+                        } else {
+                            onSave(service?.id, name.trim(), price, clampedTotalMinutes)
+                        }
                         onDismiss()
                     }
                 },
-                enabled = name.isNotBlank() && rawTotalMinutes >= 5,
+                enabled = !isProcessingPhoto && name.isNotBlank() && rawTotalMinutes >= 5,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)

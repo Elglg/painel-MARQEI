@@ -552,13 +552,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun adminGrantPlanAccess(
+        userId: String,
+        tier: String,
+        isTrial: Boolean,
+        days: Int,
+        isLifetime: Boolean,
+        notes: String
+    ) {
+        safeLaunch {
+            val ok = subscriptionRepository.grantPlanAccess(userId, tier, isTrial, days, isLifetime, notes)
+            if (ok) {
+                val label = when {
+                    isTrial && tier == "business" -> "Teste Business ($days dias)"
+                    isTrial -> "Teste Individual ($days dias)"
+                    tier == "business" && isLifetime -> "Business Vitalício"
+                    isLifetime -> "Individual Vitalício"
+                    tier == "business" -> "Business ($days dias)"
+                    else -> "Individual ($days dias)"
+                }
+                showToast("$label definido com sucesso!")
+            } else {
+                showToast("Erro ao atualizar plano do assinante.")
+            }
+        }
+    }
+
+    fun adminSuspendSubscription(userId: String, notes: String) {
+        safeLaunch {
+            val ok = subscriptionRepository.suspendSubscription(userId, notes)
+            if (ok) {
+                showToast("Acesso suspenso com segurança. Os dados do cliente foram preservados.")
+            } else {
+                showToast("Erro ao suspender acesso.")
+            }
+        }
+    }
+
+    fun adminUpdateSubscriptionNotes(userId: String, notes: String) {
+        safeLaunch {
+            val ok = subscriptionRepository.updateSubscriptionNotes(userId, notes)
+            if (ok) {
+                showToast("Observação salva com sucesso!")
+            } else {
+                showToast("Erro ao salvar observação.")
+            }
+        }
+    }
+
+    fun adminDeleteSubscriptionRecord(userId: String) {
+        safeLaunch {
+            val ok = subscriptionRepository.deleteSubscriptionRecord(userId)
+            if (ok) {
+                showToast("Registro de assinatura removido da lista.")
+            } else {
+                showToast("Erro ao remover registro de assinatura.")
+            }
+        }
+    }
+
     fun adminExtendTrial(userId: String, extraDays: Int) {
         safeLaunch {
             val ok = subscriptionRepository.extendTrial(userId, extraDays)
             if (ok) {
-                showToast("Teste prorrogado por +$extraDays dias!")
+                showToast("Teste de $extraDays dias liberado a partir de hoje!")
             } else {
-                showToast("Erro ao prorrogar teste.")
+                showToast("Erro ao liberar teste.")
             }
         }
     }
@@ -1580,7 +1639,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Services
-    fun saveService(id: String?, name: String, price: Double, durationMinutes: Int = 30) {
+    fun saveService(
+        id: String?,
+        name: String,
+        price: Double,
+        durationMinutes: Int = 30,
+        description: String = "",
+        category: String = "",
+        photoBase64: String = ""
+    ) {
         if (name.isBlank()) {
             showToast("Digite o nome do serviço")
             return
@@ -1588,11 +1655,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val safePrice = if (price.isFinite()) price.coerceAtLeast(0.0) else 0.0
         val safeDuration = durationMinutes.coerceIn(5, 720)
         safeLaunch {
+            val resolvedDesc = description.trim().take(240)
+            val resolvedCat = category.trim().take(40)
+            val resolvedPhoto = photoBase64.ifBlank { "" }
             val item = ServiceItem(
                 id = id ?: UUID.randomUUID().toString(),
                 name = name.trim(),
                 price = safePrice,
-                durationMinutes = safeDuration
+                durationMinutes = safeDuration,
+                description = resolvedDesc,
+                category = resolvedCat,
+                photoBase64 = resolvedPhoto
             )
             repository.insertService(item)
             showServiceDialog.value = false
@@ -1676,13 +1749,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateBusinessName(
         name: String,
         subtitle: String,
-        logoBase64: String = settings.value.businessLogoBase64
+        logoBase64: String = settings.value.businessLogoBase64,
+        primaryColorHex: String = settings.value.primaryColorHex,
+        secondaryColorHex: String = settings.value.secondaryColorHex,
+        coverPhotoBase64: String = settings.value.coverPhotoBase64,
+        businessAddress: String = settings.value.businessAddress,
+        businessWhatsapp: String = settings.value.businessWhatsapp,
+        businessInstagram: String = settings.value.businessInstagram,
+        galleryPhotosJson: String = settings.value.galleryPhotosJson,
+        backgroundColorHex: String = settings.value.backgroundColorHex
     ) {
         safeLaunch {
             val updated = settings.value.copy(
                 businessName = name.trim().ifBlank { "Meu Negócio" },
                 businessSubtitle = subtitle.trim().ifBlank { "Você está no seu painel de clientes" },
                 businessLogoBase64 = logoBase64,
+                primaryColorHex = BookingLinkUtils.normalizeOptionalHexColor(primaryColorHex),
+                secondaryColorHex = BookingLinkUtils.normalizeOptionalHexColor(secondaryColorHex),
+                backgroundColorHex = BookingLinkUtils.normalizeOptionalHexColor(backgroundColorHex),
+                coverPhotoBase64 = coverPhotoBase64,
+                businessAddress = businessAddress.trim().take(160),
+                businessWhatsapp = businessWhatsapp.trim().take(32),
+                businessInstagram = BookingLinkUtils.normalizeInstagramHandleOrUrl(businessInstagram),
+                galleryPhotosJson = galleryPhotosJson,
                 updatedAt = System.currentTimeMillis()
             )
             repository.updateSettings(updated)
@@ -1822,7 +1911,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         commissionPercent: Double,
         active: Boolean,
         availableOnline: Boolean,
-        email: String = ""
+        email: String = "",
+        photoBase64: String = ""
     ) {
         if (!hasBusinessAccess.value) {
             triggerBusinessUpgrade("Equipe e Comissões")
@@ -1856,7 +1946,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 active = active,
                 availableOnline = availableOnline,
                 createdAt = existing?.createdAt ?: now,
-                updatedAt = now
+                updatedAt = now,
+                photoBase64 = photoBase64
             )
             repository.saveProfessional(prof)
             showProfessionalDialog.value = false

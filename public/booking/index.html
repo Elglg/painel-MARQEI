@@ -2,173 +2,862 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Agendamento Online — MARQEI</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     :root {
-      --orange: #FF7A1A;
-      --orange-deep: #D95500;
-      --orange-soft: #FFF0E2;
-      --orange-ring: rgba(255, 122, 26, 0.22);
-      --dark: #0F0F12;
-      --dark-surface: #18181E;
-      --green: #0F7838;
-      --green-soft: #E5F7EC;
+      --brand: #FF7A1A;
+      --brand-fg: #FFFFFF;
+      --brand-ink: #C94D00;
+      --brand-ink-bg: #C94D00;
+      --brand-soft: rgba(255, 122, 26, 0.10);
+      --brand-border: rgba(255, 122, 26, 0.34);
+      --brand-ring: rgba(255, 122, 26, 0.22);
+      --accent2: #18181D;
+      --accent2-fg: #FFFFFF;
+      --bg: #F6F6F9;
+      --bg-text: #111116;
+      --bg-text-soft: #4B4B58;
+      --bg-muted: #6E6E7E;
+      --surface: #FFFFFF;
+      --surface-subtle: #FAFAFC;
+      --header-bg: rgba(255, 255, 255, 0.88);
+      --header-border: rgba(226, 226, 234, 0.9);
+      --mobile-bar-bg: rgba(255, 255, 255, 0.96);
+      --border: #E2E2EA;
+      --border-strong: #CECEDB;
+      --divider-subtle: #F0F0F5;
+      --text: #111116;
+      --text-soft: #4B4B58;
+      --muted: #6E6E7E;
+      --busy-bg: #F1F1F6;
+      --busy-border: #E4E4ED;
+      --busy-text: #767686;
+      --disabled-day: #B8B8C6;
+      --skeleton-a: #ECECF2;
+      --skeleton-b: #F6F6FA;
+      --green: #0E7A3A;
+      --green-soft: #E6F7ED;
       --red: #C62828;
-      --red-soft: #FDE8E8;
-      --bg: #F6F6F8;
-      --card: #FFFFFF;
-      --border: #DCDCE3;
-      --text: #0F0F12;
-      --text-soft: #4A4A56;
-      --muted: #8C8C9A;
+      --red-soft: #FEECEC;
+      --wa-bg: #E8F8EE;
+      --wa-border: #B4E6C6;
+      --wa-fg: #0B6E34;
+      --shadow-sm: 0 2px 8px rgba(15, 15, 22, 0.04);
+      --shadow-md: 0 10px 30px rgba(15, 15, 22, 0.06);
+      --shadow-lg: 0 20px 44px rgba(15, 15, 22, 0.10);
+      --radius-sm: 10px;
+      --radius-md: 14px;
+      --radius-lg: 20px;
+      --radius-xl: 24px;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
 
     body {
-      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
-      color: var(--text);
+      color: var(--bg-text);
       min-height: 100vh;
-      padding: 0 0 40px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
+      line-height: 1.5;
       -webkit-font-smoothing: antialiased;
+      padding-bottom: 92px;
+      transition: background-color 0.2s ease;
     }
 
-    .hero-banner {
+    @media (min-width: 960px) {
+      body { padding-bottom: 48px; }
+    }
+
+    img { display: block; max-width: 100%; }
+    button, input, textarea { font-family: inherit; }
+
+    .container {
       width: 100%;
-      background: linear-gradient(145deg, #0F0F12 0%, #1C1B22 65%, #2B1A10 100%);
-      color: #FFFFFF;
-      padding: 20px 16px 38px;
-      display: flex;
-      justify-content: center;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 16px;
     }
 
-    .hero-inner {
+    @media (min-width: 720px) {
+      .container { padding: 0 24px; }
+    }
+
+    .hidden { display: none !important; }
+
+    /* ================= SEÇÃO 1: HEADER ================= */
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
       width: 100%;
-      max-width: 540px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
+      background: var(--header-bg);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--header-border);
     }
 
-    .hero-top {
+    .header-inner {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
+      min-height: 62px;
+      padding: 8px 0;
     }
 
-    .brand-logo {
-      display: inline-flex;
+    .header-brand {
+      display: flex;
       align-items: center;
-      gap: 8px;
-      font-weight: 800;
-      font-size: 14px;
-      letter-spacing: 0.7px;
-      color: #FFFFFF;
+      gap: 10px;
+      min-width: 0;
+      text-decoration: none;
+      color: var(--text);
     }
 
-    .brand-mark {
-      width: 28px;
-      height: 28px;
-      border-radius: 8px;
-      background: var(--orange);
-      color: #FFFFFF;
+    .header-logo-img {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      object-fit: cover;
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .header-logo-fallback {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: var(--brand);
+      color: var(--brand-fg);
       display: inline-flex;
       align-items: center;
       justify-content: center;
       font-weight: 800;
+      font-size: 16px;
+      flex-shrink: 0;
+    }
+
+    .header-title {
       font-size: 15px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
-    .brand-pill {
-      display: inline-flex;
-      background: rgba(255, 122, 26, 0.16);
-      border: 1px solid rgba(255, 122, 26, 0.35);
-      color: #FFB074;
-      font-size: 11px;
+    .header-nav {
+      display: none;
+      align-items: center;
+      gap: 20px;
+    }
+
+    @media (min-width: 720px) {
+      .header-nav { display: flex; }
+    }
+
+    .nav-link {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-soft);
+      text-decoration: none;
+      padding: 6px 2px;
+      transition: color 0.15s ease;
+    }
+
+    .nav-link:hover { color: var(--brand-ink); }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .header-mobile-links {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 8px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .header-mobile-links::-webkit-scrollbar { display: none; }
+    @media (min-width: 720px) {
+      .header-mobile-links { display: none; }
+    }
+
+    .mobile-nav-pill {
+      font-size: 12px;
       font-weight: 700;
-      padding: 4px 10px;
+      color: var(--text-soft);
+      text-decoration: none;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      padding: 5px 12px;
       border-radius: 999px;
-      text-transform: uppercase;
-      letter-spacing: 0.4px;
+      white-space: nowrap;
     }
 
-    .business-title {
+    .header-cta {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 9px 16px;
+      border-radius: 999px;
+      background: var(--brand);
+      color: var(--brand-fg);
+      font-size: 13px;
+      font-weight: 800;
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+      min-height: 38px;
+      transition: transform 0.12s ease, opacity 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .header-cta:hover { opacity: 0.92; transform: translateY(-1px); }
+
+    /* ================= SKELETON & STATES ================= */
+    .skeleton-wrap {
+      padding: 28px 0 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .skeleton-box {
+      background: linear-gradient(90deg, var(--skeleton-a) 25%, var(--skeleton-b) 50%, var(--skeleton-a) 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.4s infinite;
+      border-radius: var(--radius-lg);
+    }
+
+    @keyframes shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+
+    .state-panel {
+      max-width: 560px;
+      margin: 48px auto;
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-xl);
+      padding: 32px 24px;
+      text-align: center;
+      box-shadow: var(--shadow-md);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .state-icon {
+      width: 56px;
+      height: 56px;
+      border-radius: 16px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
       font-size: 24px;
       font-weight: 800;
-      color: #FFFFFF;
-      line-height: 1.2;
-      margin-top: 4px;
+      color: var(--brand-ink);
     }
 
-    .business-subtitle {
-      font-size: 13.5px;
-      color: #D0D0DA;
-      line-height: 1.45;
+    /* ================= SEÇÃO 2: HERO / APRESENTAÇÃO ================= */
+    .hero-section {
+      padding-top: 20px;
+      padding-bottom: 12px;
     }
 
-    .container {
-      width: 100%;
-      max-width: 540px;
-      padding: 0 14px;
-      margin-top: -22px;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-    }
-
-    .card {
-      background: var(--card);
+    .hero-card {
+      background: var(--surface);
+      color: var(--text);
       border: 1px solid var(--border);
-      border-radius: 20px;
-      padding: 18px;
-      box-shadow: 0 8px 24px rgba(15, 15, 18, 0.05);
+      border-radius: var(--radius-xl);
+      overflow: hidden;
+      box-shadow: var(--shadow-md);
+    }
+
+    .hero-cover-wrap {
+      position: relative;
+      width: 100%;
+      height: 200px;
+      background: var(--accent2);
+      overflow: hidden;
+    }
+
+    @media (min-width: 720px) {
+      .hero-cover-wrap { height: 290px; }
+    }
+
+    .hero-cover-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center;
+    }
+
+    .hero-cover-scrim {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(15, 15, 22, 0.12) 0%, rgba(15, 15, 22, 0.45) 100%);
+    }
+
+    .hero-body {
+      padding: 24px 20px;
       display: flex;
       flex-direction: column;
+      gap: 18px;
+    }
+
+    @media (min-width: 720px) {
+      .hero-body {
+        padding: 30px 32px;
+        flex-direction: row;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 28px;
+      }
+    }
+
+    .hero-no-cover-band {
+      background:
+        radial-gradient(circle at 90% 10%, var(--brand-soft), transparent 45%),
+        linear-gradient(135deg, var(--surface) 0%, var(--surface-subtle) 100%);
+    }
+
+    .hero-identity {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .hero-logo-row {
+      display: flex;
+      align-items: center;
       gap: 14px;
     }
 
-    /* Stepper */
-    .stepper {
+    .hero-logo-wrap {
+      width: 64px;
+      height: 64px;
+      border-radius: 16px;
+      overflow: hidden;
+      border: 2px solid var(--surface);
+      box-shadow: var(--shadow-sm);
+      flex-shrink: 0;
+      background: var(--brand);
+      color: var(--brand-fg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 24px;
+      font-weight: 800;
+    }
+
+    .hero-card.has-cover .hero-logo-wrap {
+      margin-top: -54px;
+      position: relative;
+      z-index: 2;
+      width: 76px;
+      height: 76px;
+      border-width: 3px;
+      box-shadow: var(--shadow-md);
+    }
+
+    .hero-logo-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .hero-status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--green-soft);
+      color: var(--green);
+      font-size: 11.5px;
+      font-weight: 700;
+      width: fit-content;
+    }
+
+    .hero-status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--green);
+    }
+
+    .hero-title {
+      font-size: clamp(24px, 3.6vw, 34px);
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      line-height: 1.15;
+      color: var(--text);
+    }
+
+    .hero-description {
+      font-size: 14.5px;
+      color: var(--text-soft);
+      line-height: 1.55;
+      max-width: 66ch;
+    }
+
+    .hero-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 2px;
+    }
+
+    .meta-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-soft);
+    }
+
+    .meta-chip-link {
+      text-decoration: none;
+      cursor: pointer;
+      transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .meta-chip-link:hover {
+      border-color: var(--brand-border);
+      background: var(--brand-soft);
+      color: var(--text);
+    }
+
+    .meta-chip-map-badge {
+      font-weight: 800;
+      color: var(--brand-ink);
+    }
+
+    .hero-cta-col {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .hero-primary-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 50px;
+      padding: 14px 26px;
+      border-radius: 14px;
+      background: var(--brand);
+      color: var(--brand-fg);
+      font-size: 15px;
+      font-weight: 800;
+      border: none;
+      cursor: pointer;
+      text-decoration: none;
+      box-shadow: 0 6px 18px var(--brand-ring);
+      transition: transform 0.12s ease, opacity 0.15s ease;
+    }
+
+    .hero-primary-btn:hover { opacity: 0.94; transform: translateY(-1px); }
+
+    /* ================= SECTION HEADINGS ================= */
+    .store-section {
+      padding-top: 32px;
+    }
+
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .section-kicker {
+      font-size: 11.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--brand-ink-bg);
+      margin-bottom: 4px;
+    }
+
+    .section-title-lg {
+      font-size: clamp(20px, 2.5vw, 24px);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--bg-text);
+    }
+
+    .section-sub {
+      font-size: 13.5px;
+      color: var(--bg-text-soft);
+      margin-top: 2px;
+    }
+
+    .info-footer-card .section-sub {
+      color: var(--text-soft);
+    }
+
+    /* ================= SEÇÃO 3: CATÁLOGO DE SERVIÇOS ================= */
+    .cat-filter-row {
+      display: flex;
+      flex-wrap: nowrap;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 8px;
+      margin-bottom: 12px;
+      scrollbar-width: none;
+    }
+    .cat-filter-row::-webkit-scrollbar { display: none; }
+
+    .cat-pill {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-soft);
+      font-size: 13px;
+      font-weight: 700;
+      padding: 8px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+
+    .cat-pill.active {
+      background: var(--accent2);
+      border-color: var(--accent2);
+      color: var(--accent2-fg);
+    }
+
+    .category-group-title {
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--bg-text);
+      margin: 18px 0 10px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .category-group-title::after {
+      content: "";
+      height: 1px;
+      flex: 1;
+      background: var(--border);
+    }
+
+    .services-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+
+    @media (min-width: 680px) {
+      .services-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    @media (min-width: 1020px) {
+      .services-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+
+    .catalog-card {
+      background: var(--surface);
+      color: var(--text);
+      border: 1.5px solid var(--border);
+      border-radius: 18px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      box-shadow: var(--shadow-sm);
+      transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .catalog-card:hover {
+      border-color: var(--brand-border);
+      transform: translateY(-1px);
+    }
+
+    .catalog-card.selected {
+      border-color: var(--brand);
+      background: linear-gradient(180deg, var(--surface) 0%, var(--brand-soft) 100%);
+      box-shadow: 0 0 0 3px var(--brand-ring);
+    }
+
+    .catalog-media {
+      width: 100%;
+      height: 148px;
+      background: var(--surface-subtle);
+      overflow: hidden;
+      position: relative;
+    }
+
+    .catalog-media img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .catalog-no-photo-strip {
+      height: 6px;
+      width: 100%;
+      background: var(--surface-subtle);
+    }
+
+    .catalog-card.selected .catalog-no-photo-strip {
+      background: var(--brand);
+    }
+
+    .catalog-body {
+      padding: 15px 16px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex: 1;
+    }
+
+    .catalog-top-meta {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 8px;
+    }
+
+    .catalog-cat-tag {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--brand-ink);
+      background: var(--brand-soft);
+      padding: 3px 9px;
+      border-radius: 999px;
+    }
+
+    .catalog-dur-tag {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .catalog-name {
+      font-size: 15.5px;
+      font-weight: 800;
+      color: var(--text);
+      line-height: 1.3;
+    }
+
+    .catalog-desc {
+      font-size: 12.5px;
+      color: var(--text-soft);
+      line-height: 1.45;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .catalog-footer {
+      margin-top: auto;
+      padding-top: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-top: 1px solid var(--divider-subtle);
+    }
+
+    .catalog-price {
+      font-size: 16px;
+      font-weight: 800;
+      color: var(--brand-ink);
+    }
+
+    .catalog-select-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 7px 13px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 800;
+      border: 1.5px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      transition: all 0.15s ease;
+    }
+
+    .catalog-card.selected .catalog-select-pill {
+      background: var(--brand);
+      border-color: var(--brand);
+      color: var(--brand-fg);
+    }
+
+    /* ================= SEÇÃO 4: PROFISSIONAIS ================= */
+    .team-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 12px;
+    }
+
+    .team-card {
+      background: var(--surface);
+      color: var(--text);
+      border: 1.5px solid var(--border);
+      border-radius: 18px;
+      padding: 16px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      text-align: left;
+    }
+
+    .team-card:hover { border-color: var(--brand-border); }
+
+    .team-card.selected {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+      box-shadow: 0 0 0 3px var(--brand-ring);
+    }
+
+    .team-avatar {
+      width: 54px;
+      height: 54px;
+      border-radius: 999px;
+      overflow: hidden;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+      font-weight: 800;
+      color: #FFFFFF;
+      border: 2px solid var(--surface);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .team-avatar img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .team-info {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .team-name {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .team-spec {
+      font-size: 12.5px;
+      color: var(--text-soft);
+      margin-top: 2px;
+    }
+
+    .team-badge {
+      display: inline-block;
+      margin-top: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--brand-ink);
+    }
+
+    /* ================= SEÇÃO 5: AGENDAMENTO INTEGRADO ================= */
+    .booking-layout {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+
+    @media (min-width: 960px) {
+      .booking-layout {
+        grid-template-columns: minmax(0, 1fr) 350px;
+        gap: 24px;
+      }
+    }
+
+    .card {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-xl);
+      padding: 20px;
+      box-shadow: var(--shadow-md);
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    @media (min-width: 720px) {
+      .card { padding: 26px; }
+    }
+
+    /* 5-Step Stepper */
+    .stepper {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
       gap: 4px;
-      padding-bottom: 6px;
-      border-bottom: 1px solid #EFEFF4;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--divider-subtle);
     }
 
     .step-item {
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 4px;
+      gap: 5px;
       flex: 1;
       background: none;
       border: none;
       cursor: default;
-      padding: 2px 0;
-      font-family: inherit;
+      padding: 2px;
     }
 
-    .step-item.clickable {
-      cursor: pointer;
-    }
+    .step-item.clickable { cursor: pointer; }
 
     .step-dot {
-      width: 28px;
-      height: 28px;
+      width: 30px;
+      height: 30px;
       border-radius: 999px;
-      border: 2px solid var(--border);
-      background: #FFFFFF;
+      border: 2px solid var(--border-strong);
+      background: var(--surface);
       color: var(--text-soft);
       font-size: 12px;
       font-weight: 800;
@@ -179,16 +868,16 @@
     }
 
     .step-item.active .step-dot {
-      background: var(--orange);
-      border-color: var(--orange);
-      color: #FFFFFF;
-      box-shadow: 0 0 0 4px var(--orange-ring);
+      background: var(--brand);
+      border-color: var(--brand);
+      color: var(--brand-fg);
+      box-shadow: 0 0 0 4px var(--brand-ring);
     }
 
     .step-item.done .step-dot {
-      background: var(--orange-soft);
-      border-color: var(--orange);
-      color: var(--orange-deep);
+      background: var(--brand-soft);
+      border-color: var(--brand);
+      color: var(--brand-ink);
     }
 
     .step-label {
@@ -200,154 +889,30 @@
     }
 
     .step-item.active .step-label {
-      color: var(--orange-deep);
-      font-weight: 700;
+      color: var(--brand-ink);
+      font-weight: 800;
     }
 
-    .step-item.done .step-label {
-      color: var(--text);
-    }
+    .step-item.done .step-label { color: var(--text); }
 
-    .step-heading {
+    .step-panel {
       display: flex;
       flex-direction: column;
-      gap: 3px;
+      gap: 16px;
     }
 
-    .section-title {
-      font-size: 17px;
-      font-weight: 800;
-      color: var(--text);
-    }
+    .step-heading { display: flex; flex-direction: column; gap: 4px; }
+    .step-title { font-size: 18px; font-weight: 800; color: var(--text); }
+    .step-hint { font-size: 13.5px; color: var(--text-soft); }
 
-    .section-hint {
-      font-size: 13px;
-      color: var(--text-soft);
-      line-height: 1.4;
-    }
-
-    /* Services multi-select */
-    .service-list {
+    /* Compact selected services list inside Step 1 */
+    .wizard-service-list {
       display: flex;
       flex-direction: column;
-      gap: 9px;
+      gap: 8px;
     }
 
-    .service-item {
-      border: 1.5px solid var(--border);
-      border-radius: 14px;
-      padding: 12px 14px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-      cursor: pointer;
-      background: #FFFFFF;
-      transition: all 0.15s ease;
-      text-align: left;
-      width: 100%;
-      font-family: inherit;
-    }
-
-    .service-item:hover {
-      border-color: #FFB680;
-    }
-
-    .service-item.selected {
-      border-color: var(--orange);
-      background: var(--orange-soft);
-    }
-
-    .service-info {
-      flex: 1;
-      min-width: 0;
-    }
-
-    .service-name {
-      font-size: 14.5px;
-      font-weight: 700;
-      color: var(--text);
-      line-height: 1.3;
-    }
-
-    .service-meta {
-      font-size: 12px;
-      color: var(--text-soft);
-      margin-top: 3px;
-    }
-
-    .service-right {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex-shrink: 0;
-    }
-
-    .service-price {
-      font-size: 14.5px;
-      font-weight: 800;
-      color: var(--orange-deep);
-      white-space: nowrap;
-    }
-
-    .service-check {
-      width: 22px;
-      height: 22px;
-      border-radius: 7px;
-      border: 1.8px solid #BDBDCA;
-      background: #FFFFFF;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 13px;
-      font-weight: 800;
-      color: #FFFFFF;
-      transition: all 0.15s ease;
-    }
-
-    .service-item.selected .service-check {
-      border-color: var(--orange);
-      background: var(--orange);
-    }
-
-    .selection-bar {
-      background: var(--orange-soft);
-      border: 1px solid rgba(255, 122, 26, 0.3);
-      border-radius: 14px;
-      padding: 12px 14px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-
-    .selection-count {
-      font-size: 13px;
-      font-weight: 700;
-      color: var(--text);
-    }
-
-    .selection-duration {
-      font-size: 11.5px;
-      color: var(--text-soft);
-      margin-top: 2px;
-    }
-
-    .selection-total {
-      font-size: 17px;
-      font-weight: 800;
-      color: var(--orange-deep);
-      white-space: nowrap;
-    }
-
-    /* Professionals */
-    .prof-list {
-      display: flex;
-      flex-direction: column;
-      gap: 9px;
-    }
-
-    .prof-item {
+    .wizard-service-row {
       border: 1.5px solid var(--border);
       border-radius: 14px;
       padding: 12px 14px;
@@ -355,17 +920,74 @@
       align-items: center;
       justify-content: space-between;
       gap: 12px;
+      background: var(--surface);
+      color: var(--text);
       cursor: pointer;
-      background: #FFFFFF;
-      transition: all 0.15s ease;
       text-align: left;
       width: 100%;
-      font-family: inherit;
+      transition: all 0.14s ease;
+    }
+
+    .wizard-service-row.selected {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+    }
+
+    .wizard-service-thumb {
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+      object-fit: cover;
+      flex-shrink: 0;
+      border: 1px solid var(--border);
+    }
+
+    .wizard-check {
+      width: 22px;
+      height: 22px;
+      border-radius: 7px;
+      border: 2px solid var(--border-strong);
+      background: var(--surface);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--brand-fg);
+      flex-shrink: 0;
+    }
+
+    .wizard-service-row.selected .wizard-check {
+      background: var(--brand);
+      border-color: var(--brand);
+    }
+
+    /* Step 2 Professionals */
+    .prof-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .prof-item {
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
+      padding: 13px 15px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+      width: 100%;
+      text-align: left;
+      transition: all 0.14s ease;
     }
 
     .prof-item.selected {
-      border-color: var(--orange);
-      background: var(--orange-soft);
+      border-color: var(--brand);
+      background: var(--brand-soft);
     }
 
     .prof-left {
@@ -377,66 +999,48 @@
     }
 
     .prof-avatar {
-      width: 38px;
-      height: 38px;
+      width: 44px;
+      height: 44px;
       border-radius: 999px;
+      overflow: hidden;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      font-size: 14px;
+      font-size: 15px;
       font-weight: 800;
       color: #FFFFFF;
       flex-shrink: 0;
     }
 
-    .prof-info {
-      display: flex;
-      flex-direction: column;
-      min-width: 0;
-    }
-
-    .prof-name {
-      font-size: 14.5px;
-      font-weight: 700;
-      color: var(--text);
-    }
-
-    .prof-specialty {
-      font-size: 12px;
-      color: var(--text-soft);
-      margin-top: 2px;
-    }
+    .prof-avatar img { width: 100%; height: 100%; object-fit: cover; }
 
     .prof-radio {
       width: 20px;
       height: 20px;
       border-radius: 999px;
-      border: 2px solid #BDBDCA;
-      background: #FFFFFF;
+      border: 2px solid var(--border-strong);
+      background: var(--surface);
       display: inline-flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
     }
 
-    .prof-item.selected .prof-radio {
-      border-color: var(--orange);
-    }
-
+    .prof-item.selected .prof-radio { border-color: var(--brand); }
     .prof-item.selected .prof-radio::after {
       content: "";
       width: 10px;
       height: 10px;
       border-radius: 999px;
-      background: var(--orange);
+      background: var(--brand);
     }
 
-    /* Calendar */
+    /* Calendar & Slots */
     .calendar-box {
       border: 1px solid var(--border);
       border-radius: 16px;
-      padding: 12px;
-      background: #FAFAFC;
+      padding: 14px;
+      background: var(--surface-subtle);
     }
 
     .calendar-header {
@@ -447,37 +1051,29 @@
     }
 
     .calendar-month {
-      font-size: 14.5px;
+      font-size: 15px;
       font-weight: 800;
-      color: var(--text);
       text-transform: capitalize;
     }
 
     .calendar-nav {
-      width: 34px;
-      height: 34px;
+      width: 38px;
+      height: 38px;
       border-radius: 10px;
       border: 1px solid var(--border);
-      background: #FFFFFF;
+      background: var(--surface);
       color: var(--text);
-      font-size: 16px;
+      font-size: 18px;
       font-weight: 700;
       cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
     }
 
-    .calendar-nav:disabled {
-      opacity: 0.35;
-      cursor: not-allowed;
-    }
+    .calendar-nav:disabled { opacity: 0.35; cursor: not-allowed; }
 
-    .calendar-weekdays {
+    .calendar-weekdays, .calendar-grid {
       display: grid;
       grid-template-columns: repeat(7, 1fr);
       gap: 4px;
-      margin-bottom: 6px;
     }
 
     .calendar-weekday {
@@ -488,51 +1084,39 @@
       padding: 4px 0;
     }
 
-    .calendar-grid {
-      display: grid;
-      grid-template-columns: repeat(7, 1fr);
-      gap: 4px;
-    }
-
     .cal-day {
-      height: 38px;
+      height: 40px;
       border-radius: 10px;
       border: 1px solid transparent;
       background: transparent;
-      font-family: inherit;
       font-size: 13.5px;
       font-weight: 700;
       color: var(--text);
       cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      transition: all 0.12s ease;
     }
 
     .cal-day:hover:not(:disabled) {
-      background: var(--orange-soft);
-      border-color: rgba(255, 122, 26, 0.4);
+      background: var(--brand-soft);
+      border-color: var(--brand-border);
     }
 
     .cal-day.selected {
-      background: var(--orange) !important;
-      color: #FFFFFF !important;
-      border-color: var(--orange) !important;
+      background: var(--brand) !important;
+      color: var(--brand-fg) !important;
+      border-color: var(--brand) !important;
     }
 
     .cal-day.today:not(.selected) {
-      border-color: var(--orange);
-      color: var(--orange-deep);
+      border-color: var(--brand);
+      color: var(--brand-ink);
     }
 
     .cal-day:disabled {
-      color: #C2C2CE;
+      color: var(--disabled-day);
       font-weight: 500;
       cursor: not-allowed;
     }
 
-    /* Slots */
     .slots-header-row {
       display: flex;
       align-items: center;
@@ -541,17 +1125,11 @@
       flex-wrap: wrap;
     }
 
-    .slots-sub {
-      font-size: 13px;
-      font-weight: 700;
-      color: var(--text);
-    }
-
     .slots-legend {
       display: flex;
       align-items: center;
-      gap: 10px;
-      font-size: 11px;
+      gap: 12px;
+      font-size: 11.5px;
       color: var(--text-soft);
     }
 
@@ -560,21 +1138,21 @@
       width: 8px;
       height: 8px;
       border-radius: 999px;
-      margin-right: 4px;
+      margin-right: 5px;
     }
 
     .slots-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
       gap: 8px;
     }
 
     .slot-btn {
-      padding: 10px 6px;
+      min-height: 46px;
+      padding: 8px 6px;
       border-radius: 12px;
       border: 1.5px solid var(--border);
-      background: #FFFFFF;
-      font-family: inherit;
+      background: var(--surface);
       font-size: 14px;
       font-weight: 700;
       color: var(--text);
@@ -588,111 +1166,56 @@
     }
 
     .slot-btn:hover:not(:disabled) {
-      border-color: var(--orange);
-      background: var(--orange-soft);
+      border-color: var(--brand);
+      background: var(--brand-soft);
     }
 
     .slot-btn.selected {
-      background: var(--orange);
-      border-color: var(--orange);
-      color: #FFFFFF;
+      background: var(--brand);
+      border-color: var(--brand);
+      color: var(--brand-fg);
     }
 
     .slot-btn.busy {
-      background: #F1F1F5;
-      border-color: #E2E2EA;
-      color: #9A9AA8;
+      background: var(--busy-bg);
+      border-color: var(--busy-border);
+      color: var(--busy-text);
       cursor: not-allowed;
     }
 
-    .slot-btn.busy .slot-time {
-      text-decoration: line-through;
-    }
+    .slot-btn.busy .slot-time { text-decoration: line-through; }
 
     .slot-busy-tag {
       font-size: 9.5px;
       font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.3px;
-      color: #9A9AA8;
+      color: var(--busy-text);
     }
 
-    /* Summary card in Step 4 */
-    .summary-box {
-      border: 1px solid var(--border);
-      background: #FAFAFC;
-      border-radius: 14px;
-      padding: 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-
-    .summary-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: 10px;
-      font-size: 13px;
-      color: var(--text);
-    }
-
-    .summary-label {
-      color: var(--text-soft);
-      font-weight: 500;
-    }
-
-    .summary-value {
-      font-weight: 700;
-      text-align: right;
-    }
-
-    .summary-divider {
-      height: 1px;
-      background: #E7E7EE;
-    }
-
-    .summary-total-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 15px;
-      font-weight: 800;
-    }
-
-    .summary-total-price {
-      font-size: 19px;
-      color: var(--orange-deep);
-    }
-
-    /* Form */
-    .field-group {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-
-    label {
-      font-size: 13px;
-      font-weight: 700;
-      color: var(--text);
-    }
+    /* Forms & Buttons */
+    .field-group { display: flex; flex-direction: column; gap: 6px; }
+    label { font-size: 13px; font-weight: 700; color: var(--text); }
 
     input, textarea {
       width: 100%;
       border: 1.5px solid var(--border);
       border-radius: 12px;
-      padding: 12px;
-      font-size: 14.5px;
-      font-family: inherit;
+      padding: 12px 14px;
+      font-size: 15px;
       color: var(--text);
-      background: #FFFFFF;
+      background: var(--surface);
+      min-height: 46px;
+    }
+
+    input::placeholder, textarea::placeholder {
+      color: var(--muted);
+      opacity: 1;
     }
 
     input:focus, textarea:focus {
       outline: none;
-      border-color: var(--orange);
-      box-shadow: 0 0 0 3px var(--orange-ring);
+      border-color: var(--brand);
+      box-shadow: 0 0 0 3px var(--brand-ring);
     }
 
     .hp-field {
@@ -712,34 +1235,28 @@
     .primary-btn {
       flex: 1;
       width: 100%;
-      padding: 14px 16px;
+      min-height: 48px;
+      padding: 13px 18px;
       border: none;
       border-radius: 14px;
-      background: var(--orange);
-      color: #FFFFFF;
-      font-family: inherit;
+      background: var(--brand);
+      color: var(--brand-fg);
       font-size: 15px;
       font-weight: 800;
       cursor: pointer;
       transition: opacity 0.15s ease, transform 0.08s ease;
     }
 
-    .primary-btn:hover:not(:disabled) {
-      background: #F06D0D;
-    }
-
-    .primary-btn:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
+    .primary-btn:hover:not(:disabled) { opacity: 0.93; }
+    .primary-btn:disabled { opacity: 0.48; cursor: not-allowed; }
 
     .back-btn {
-      padding: 14px 16px;
+      min-height: 48px;
+      padding: 12px 16px;
       border-radius: 14px;
       border: 1.5px solid var(--border);
-      background: #FFFFFF;
+      background: var(--surface);
       color: var(--text);
-      font-family: inherit;
       font-size: 14px;
       font-weight: 700;
       cursor: pointer;
@@ -748,20 +1265,24 @@
 
     .secondary-btn {
       width: 100%;
-      padding: 13px 16px;
+      min-height: 48px;
+      padding: 12px 16px;
       border-radius: 14px;
-      border: 1.5px solid var(--orange);
-      background: #FFFFFF;
-      color: var(--orange-deep);
-      font-family: inherit;
+      border: 1.5px solid var(--brand);
+      background: var(--surface);
+      color: var(--brand-ink);
       font-size: 14px;
-      font-weight: 700;
+      font-weight: 800;
       cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
     }
 
     .status-box {
       border-radius: 14px;
-      padding: 13px 14px;
+      padding: 13px 15px;
       font-size: 13.5px;
       line-height: 1.45;
     }
@@ -769,15 +1290,131 @@
     .status-error {
       background: var(--red-soft);
       color: var(--red);
-      border: 1px solid rgba(198, 40, 40, 0.25);
+      border: 1px solid rgba(198, 40, 40, 0.24);
     }
 
-    .status-success {
-      background: var(--green-soft);
-      color: var(--green);
-      border: 1px solid rgba(15, 120, 56, 0.25);
+    .summary-box {
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      border-radius: 16px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
     }
 
+    .summary-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      font-size: 13.5px;
+    }
+
+    .summary-label { color: var(--text-soft); font-weight: 500; }
+    .summary-value { font-weight: 700; text-align: right; color: var(--text); }
+    .summary-divider { height: 1px; background: var(--border); }
+
+    .summary-total-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 15px;
+      font-weight: 800;
+    }
+
+    .summary-total-price { font-size: 20px; font-weight: 800; color: var(--brand-ink); }
+
+    /* Desktop Sticky Sidebar Summary */
+    .desktop-sidebar {
+      display: none;
+    }
+
+    @media (min-width: 960px) {
+      .desktop-sidebar {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        position: sticky;
+        top: 82px;
+        background: var(--surface);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-xl);
+        padding: 22px;
+        box-shadow: var(--shadow-md);
+      }
+    }
+
+    .sidebar-title {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--text);
+    }
+
+    /* Mobile Floating Summary Bar */
+    .mobile-summary-bar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 35;
+      background: var(--mobile-bar-bg);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-top: 1px solid var(--border);
+      box-shadow: 0 -8px 24px rgba(15, 15, 22, 0.08);
+      padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    @media (min-width: 960px) {
+      .mobile-summary-bar { display: none !important; }
+    }
+
+    .mobile-bar-main {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .mobile-bar-info {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .mobile-bar-title {
+      font-size: 13px;
+      font-weight: 800;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .mobile-bar-sub {
+      font-size: 11.5px;
+      color: var(--text-soft);
+    }
+
+    .mobile-bar-cta {
+      padding: 10px 16px;
+      border-radius: 12px;
+      border: none;
+      background: var(--brand);
+      color: var(--brand-fg);
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+      white-space: nowrap;
+      min-height: 42px;
+    }
+
+    /* Success Panel */
     .success-hero {
       display: flex;
       flex-direction: column;
@@ -788,8 +1425,8 @@
     }
 
     .success-badge {
-      width: 56px;
-      height: 56px;
+      width: 60px;
+      height: 60px;
       border-radius: 999px;
       background: var(--green-soft);
       color: var(--green);
@@ -800,174 +1437,454 @@
       font-weight: 800;
     }
 
-    .empty-msg {
-      text-align: center;
-      padding: 16px 8px;
-      font-size: 13.5px;
-      color: var(--text-soft);
+    /* ================= SEÇÃO 6: RODAPÉ & GALERIA ================= */
+    .footer-section {
+      margin-top: 40px;
+      padding-top: 28px;
+      border-top: 1px solid var(--border);
     }
 
-    .footer-note {
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 24px;
+    }
+
+    @media (min-width: 720px) {
+      .gallery-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+    }
+
+    .gallery-btn {
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+      aspect-ratio: 4 / 3;
+      background: var(--surface);
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .gallery-btn img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transition: transform 0.2s ease;
+    }
+
+    .gallery-btn:hover img { transform: scale(1.03); }
+
+    .info-footer-card {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-xl);
+      padding: 24px;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 20px;
+    }
+
+    @media (min-width: 760px) {
+      .info-footer-card { grid-template-columns: 1.4fr 1fr; }
+    }
+
+    .footer-address-link {
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--brand-ink);
+      text-decoration: none;
+    }
+
+    .footer-address-link:hover {
+      text-decoration: underline;
+    }
+
+    .contact-btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .contact-pill-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 44px;
+      padding: 10px 16px;
+      border-radius: 12px;
+      font-size: 13.5px;
+      font-weight: 700;
+      text-decoration: none;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--text);
+    }
+
+    .contact-pill-btn.whatsapp {
+      background: var(--wa-bg);
+      border-color: var(--wa-border);
+      color: var(--wa-fg);
+    }
+
+    .marqei-credit {
       text-align: center;
       font-size: 11.5px;
-      color: var(--muted);
-      margin-top: 6px;
+      color: var(--bg-muted);
+      margin-top: 20px;
+      padding-bottom: 12px;
     }
 
-    .step-panel {
+    /* Lightbox Modal */
+    .lightbox-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(10, 10, 15, 0.86);
       display: flex;
-      flex-direction: column;
-      gap: 14px;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
     }
 
-    .hidden { display: none !important; }
+    .lightbox-card {
+      position: relative;
+      max-width: 780px;
+      width: 100%;
+      background: #14141A;
+      border-radius: 18px;
+      overflow: hidden;
+    }
+
+    .lightbox-img {
+      width: 100%;
+      max-height: 75vh;
+      object-fit: contain;
+    }
+
+    .lightbox-close {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      width: 40px;
+      height: 40px;
+      border-radius: 999px;
+      border: none;
+      background: rgba(255, 255, 255, 0.9);
+      color: #111;
+      font-size: 20px;
+      font-weight: 800;
+      cursor: pointer;
+    }
   </style>
 </head>
 <body>
-  <header class="hero-banner">
-    <div class="hero-inner">
-      <div class="hero-top">
-        <div class="brand-logo">
-          <span class="brand-mark">M</span>
-          <span>MARQEI</span>
+  <!-- SEÇÃO 1: HEADER -->
+  <header id="siteHeader" class="site-header">
+    <div class="container">
+      <div class="header-inner">
+        <a href="#inicio" class="header-brand">
+          <img id="headerLogoImg" class="header-logo-img hidden" alt="Logotipo do estabelecimento" />
+          <span id="headerLogoFallback" class="header-logo-fallback">M</span>
+          <span id="headerBusinessName" class="header-title">MARQEI</span>
+        </a>
+
+        <nav class="header-nav" aria-label="Navegação principal">
+          <a href="#inicio" class="nav-link">Início</a>
+          <a href="#servicos" class="nav-link">Serviços</a>
+          <a id="navTeamLink" href="#equipe" class="nav-link hidden">Profissionais</a>
+          <a href="#agendar" class="nav-link">Agendar</a>
+        </nav>
+
+        <div class="header-actions">
+          <a href="#agendar" id="headerBookCta" class="header-cta">Agendar</a>
         </div>
-        <span class="brand-pill">Agendamento Online</span>
       </div>
-      <h1 id="businessName" class="business-title">Carregando agenda...</h1>
-      <p id="businessSubtitle" class="business-subtitle">Aguarde um instante.</p>
+
+      <nav class="header-mobile-links" aria-label="Navegação móvel">
+        <a href="#inicio" class="mobile-nav-pill">Início</a>
+        <a href="#servicos" class="mobile-nav-pill">Serviços</a>
+        <a id="mobileTeamLink" href="#equipe" class="mobile-nav-pill hidden">Profissionais</a>
+        <a href="#agendar" class="mobile-nav-pill">Agendar horário</a>
+      </nav>
     </div>
   </header>
 
   <main class="container">
-    <div id="loadingBox" class="card">
-      <p class="empty-msg">Buscando serviços e horários disponíveis...</p>
+    <!-- LOADING SKELETON -->
+    <div id="loadingBox" class="skeleton-wrap">
+      <div class="skeleton-box" style="height: 220px;"></div>
+      <div class="skeleton-box" style="height: 150px;"></div>
+      <div class="skeleton-box" style="height: 240px;"></div>
     </div>
 
-    <section id="unavailableBox" class="card hidden">
-      <div class="status-box status-error">
-        <strong>Link indisponível no momento.</strong><br />
+    <!-- UNAVAILABLE / ERROR STATE -->
+    <section id="unavailableBox" class="state-panel hidden">
+      <div class="state-icon">!</div>
+      <h1 id="unavailableTitle" style="font-size: 20px; font-weight: 800;">Link indisponível no momento</h1>
+      <p id="unavailableSubtitle" style="font-size: 14px; color: var(--text-soft);">
         Este agendamento online pode estar desativado pelo estabelecimento ou o endereço foi alterado.
-      </div>
+      </p>
+      <button id="retryLoadBtn" class="secondary-btn hidden" type="button" style="max-width: 240px;">Tentar novamente</button>
     </section>
 
-    <section id="bookingFlow" class="card hidden">
-      <nav id="stepperNav" class="stepper" aria-label="Etapas do agendamento"></nav>
-
-      <!-- Etapa 1: Serviços (múltipla seleção) -->
-      <div id="stepPanelServices" class="step-panel">
-        <div class="step-heading">
-          <h2 class="section-title">Escolha os serviços</h2>
-          <p class="section-hint">Selecione um ou mais serviços desejados para este atendimento.</p>
+    <!-- MAIN STOREFRONT CONTENT -->
+    <div id="storefrontContent" class="hidden">
+      <!-- SEÇÃO 2: APRESENTAÇÃO DO ESTABELECIMENTO -->
+      <section id="inicio" class="hero-section">
+        <div id="heroCard" class="hero-card">
+          <div id="heroCoverWrap" class="hero-cover-wrap hidden">
+            <img id="heroCoverImg" class="hero-cover-img" alt="Foto de capa do estabelecimento" />
+            <div class="hero-cover-scrim"></div>
+          </div>
+          <div id="heroBody" class="hero-body">
+            <div class="hero-identity">
+              <div class="hero-logo-row">
+                <div id="heroLogoWrap" class="hero-logo-wrap">
+                  <img id="heroLogoImg" class="hero-logo-img hidden" alt="Logotipo" />
+                  <span id="heroLogoInitial">M</span>
+                </div>
+                <div>
+                  <div class="hero-status-pill">
+                    <span class="hero-status-dot"></span>
+                    <span>Agendamento online disponível</span>
+                  </div>
+                </div>
+              </div>
+              <h1 id="businessName" class="hero-title">Estabelecimento</h1>
+              <p id="businessSubtitle" class="hero-description hidden"></p>
+              <div id="heroMetaRow" class="hero-meta-row"></div>
+            </div>
+            <div class="hero-cta-col">
+              <a href="#agendar" id="heroBookBtn" class="hero-primary-btn">Agendar horário →</a>
+            </div>
+          </div>
         </div>
-        <div id="servicesContainer" class="service-list"></div>
-        <div id="servicesSummaryBar" class="selection-bar hidden">
+      </section>
+
+      <!-- SEÇÃO 3: CATÁLOGO DE SERVIÇOS -->
+      <section id="servicos" class="store-section">
+        <div class="section-head">
           <div>
-            <div id="selectionCountText" class="selection-count">0 serviços selecionados</div>
-            <div id="selectionDurationText" class="selection-duration">Duração total: 0 min</div>
-          </div>
-          <div id="selectionTotalPrice" class="selection-total">R$ 0,00</div>
-        </div>
-        <button id="servicesContinueBtn" class="primary-btn" type="button" disabled>Continuar →</button>
-      </div>
-
-      <!-- Etapa 2: Profissional (apenas se houver equipe online) -->
-      <div id="stepPanelProfessional" class="step-panel hidden">
-        <div class="step-heading">
-          <h2 class="section-title">Escolha o profissional</h2>
-          <p class="section-hint">Selecione quem deve realizar o atendimento ou deixe sem preferência.</p>
-        </div>
-        <div id="professionalsContainer" class="prof-list"></div>
-        <div class="actions-row">
-          <button id="profBackBtn" class="back-btn" type="button">← Voltar</button>
-          <button id="profContinueBtn" class="primary-btn" type="button">Continuar →</button>
-        </div>
-      </div>
-
-      <!-- Etapa 3: Data e Hora -->
-      <div id="stepPanelDateTime" class="step-panel hidden">
-        <div class="step-heading">
-          <h2 class="section-title">Escolha a data e o horário</h2>
-          <p id="dateTimeContextHint" class="section-hint">Horários já ocupados aparecem bloqueados automaticamente.</p>
-        </div>
-
-        <div class="calendar-box">
-          <div class="calendar-header">
-            <button id="prevMonthBtn" class="calendar-nav" type="button" aria-label="Mês anterior">‹</button>
-            <div id="calendarMonthLabel" class="calendar-month"></div>
-            <button id="nextMonthBtn" class="calendar-nav" type="button" aria-label="Próximo mês">›</button>
-          </div>
-          <div class="calendar-weekdays">
-            <span class="calendar-weekday">Dom</span>
-            <span class="calendar-weekday">Seg</span>
-            <span class="calendar-weekday">Ter</span>
-            <span class="calendar-weekday">Qua</span>
-            <span class="calendar-weekday">Qui</span>
-            <span class="calendar-weekday">Sex</span>
-            <span class="calendar-weekday">Sáb</span>
-          </div>
-          <div id="calendarGrid" class="calendar-grid"></div>
-        </div>
-
-        <div class="slots-header-row">
-          <div id="slotsDayTitle" class="slots-sub">Horários</div>
-          <div class="slots-legend">
-            <span><span class="legend-dot" style="background:var(--orange);"></span>Livre</span>
-            <span><span class="legend-dot" style="background:#B8B8C6;"></span>Ocupado</span>
+            <div class="section-kicker">Catálogo</div>
+            <h2 class="section-title-lg">Serviços disponíveis</h2>
+            <p class="section-sub">Toque nos serviços desejados para montar seu atendimento.</p>
           </div>
         </div>
-        <div id="slotsLiveAlert" class="status-box status-error hidden"></div>
-        <div id="slotsContainer"></div>
+        <div id="categoryFilterRow" class="cat-filter-row hidden"></div>
+        <div id="catalogContainer"></div>
+      </section>
 
-        <div class="actions-row">
-          <button id="dateTimeBackBtn" class="back-btn" type="button">← Voltar</button>
-          <button id="dateTimeContinueBtn" class="primary-btn" type="button" disabled>Continuar →</button>
+      <!-- SEÇÃO 4: PROFISSIONAIS -->
+      <section id="equipe" class="store-section hidden">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">Equipe</div>
+            <h2 class="section-title-lg">Nossos profissionais</h2>
+            <p id="teamSectionSub" class="section-sub">Escolha quem vai atender você ou deixe sem preferência.</p>
+          </div>
         </div>
-      </div>
+        <div id="teamShowcaseGrid" class="team-grid"></div>
+      </section>
 
-      <!-- Etapa 4: Resumo e Confirmação -->
-      <form id="stepPanelConfirm" class="step-panel hidden" novalidate>
-        <div class="step-heading">
-          <h2 class="section-title">Resumo do seu agendamento</h2>
-          <p class="section-hint">Confira os detalhes abaixo e preencha seus dados para enviar o pedido.</p>
+      <!-- SEÇÃO 5: FLUXO DE AGENDAMENTO INTEGRADO -->
+      <section id="agendar" class="store-section">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">Reserva</div>
+            <h2 class="section-title-lg">Agende seu horário</h2>
+            <p class="section-sub">Escolha os detalhes em etapas rápidas com disponibilidade em tempo real.</p>
+          </div>
         </div>
 
-        <div id="summaryBox" class="summary-box"></div>
+        <div class="booking-layout">
+          <div id="bookingFlow" class="card">
+            <nav id="stepperNav" class="stepper" aria-label="Etapas do agendamento"></nav>
 
-        <div class="field-group">
-          <label for="clientName">Nome completo *</label>
-          <input id="clientName" type="text" maxlength="80" placeholder="Ex: Maria Clara" required />
+            <!-- Etapa 1: Serviços -->
+            <div id="stepPanelServices" class="step-panel">
+              <div class="step-heading">
+                <h3 class="step-title">1. Seleção de serviços</h3>
+                <p class="step-hint">Selecione um ou mais serviços para calcular o tempo e o valor total.</p>
+              </div>
+              <div id="wizardServicesList" class="wizard-service-list"></div>
+              <button id="servicesContinueBtn" class="primary-btn" type="button" disabled>Continuar →</button>
+            </div>
+
+            <!-- Etapa 2: Profissional -->
+            <div id="stepPanelProfessional" class="step-panel hidden">
+              <div class="step-heading">
+                <h3 class="step-title">2. Escolha o profissional</h3>
+                <p class="step-hint">Os horários exibidos respeitam a agenda do profissional escolhido.</p>
+              </div>
+              <div id="professionalsContainer" class="prof-list"></div>
+              <div class="actions-row">
+                <button id="profBackBtn" class="back-btn" type="button">← Voltar</button>
+                <button id="profContinueBtn" class="primary-btn" type="button">Continuar →</button>
+              </div>
+            </div>
+
+            <!-- Etapa 3: Data e Horário -->
+            <div id="stepPanelDateTime" class="step-panel hidden">
+              <div class="step-heading">
+                <h3 class="step-title">Data e horário</h3>
+                <p id="dateTimeContextHint" class="step-hint">Horários já ocupados ficam bloqueados automaticamente.</p>
+              </div>
+
+              <div class="calendar-box">
+                <div class="calendar-header">
+                  <button id="prevMonthBtn" class="calendar-nav" type="button" aria-label="Mês anterior">‹</button>
+                  <div id="calendarMonthLabel" class="calendar-month"></div>
+                  <button id="nextMonthBtn" class="calendar-nav" type="button" aria-label="Próximo mês">›</button>
+                </div>
+                <div class="calendar-weekdays">
+                  <span class="calendar-weekday">Dom</span>
+                  <span class="calendar-weekday">Seg</span>
+                  <span class="calendar-weekday">Ter</span>
+                  <span class="calendar-weekday">Qua</span>
+                  <span class="calendar-weekday">Qui</span>
+                  <span class="calendar-weekday">Sex</span>
+                  <span class="calendar-weekday">Sáb</span>
+                </div>
+                <div id="calendarGrid" class="calendar-grid"></div>
+              </div>
+
+              <div class="slots-header-row">
+                <div id="slotsDayTitle" style="font-size:13.5px; font-weight:800;">Horários</div>
+                <div class="slots-legend">
+                  <span><span class="legend-dot" style="background:var(--brand);"></span>Livre</span>
+                  <span><span class="legend-dot" style="background:var(--busy-text);"></span>Ocupado</span>
+                </div>
+              </div>
+              <div id="slotsLiveAlert" class="status-box status-error hidden"></div>
+              <div id="slotsContainer"></div>
+
+              <div class="actions-row">
+                <button id="dateTimeBackBtn" class="back-btn" type="button">← Voltar</button>
+                <button id="dateTimeContinueBtn" class="primary-btn" type="button" disabled>Continuar →</button>
+              </div>
+            </div>
+
+            <!-- Etapa 4: Identificação do cliente -->
+            <div id="stepPanelDetails" class="step-panel hidden">
+              <div class="step-heading">
+                <h3 class="step-title">Seus dados</h3>
+                <p class="step-hint">Informe seu nome e WhatsApp para confirmarmos o atendimento.</p>
+              </div>
+
+              <div class="field-group">
+                <label for="clientName">Nome completo *</label>
+                <input id="clientName" type="text" maxlength="80" placeholder="Ex: Maria Clara" autocomplete="name" required />
+              </div>
+              <div class="field-group">
+                <label for="clientPhone">WhatsApp / Telefone *</label>
+                <input id="clientPhone" type="tel" maxlength="20" placeholder="(11) 99999-8888" autocomplete="tel" required />
+              </div>
+              <div class="field-group">
+                <label for="clientNotes">Observações (opcional)</label>
+                <textarea id="clientNotes" rows="2" maxlength="300" placeholder="Algum detalhe ou preferência?"></textarea>
+              </div>
+              <input id="honeypotWebsite" class="hp-field" type="text" tabindex="-1" autocomplete="off" />
+
+              <div id="detailsError" class="status-box status-error hidden"></div>
+
+              <div class="actions-row">
+                <button id="detailsBackBtn" class="back-btn" type="button">← Voltar</button>
+                <button id="detailsContinueBtn" class="primary-btn" type="button">Revisar agendamento →</button>
+              </div>
+            </div>
+
+            <!-- Etapa 5: Revisão e confirmação -->
+            <form id="stepPanelReview" class="step-panel hidden" novalidate>
+              <div class="step-heading">
+                <h3 class="step-title">Revisão e confirmação</h3>
+                <p class="step-hint">Confira todos os detalhes antes de confirmar sua solicitação.</p>
+              </div>
+
+              <div id="reviewSummaryBox" class="summary-box"></div>
+              <div id="formError" class="status-box status-error hidden"></div>
+
+              <div class="actions-row">
+                <button id="reviewBackBtn" class="back-btn" type="button">← Voltar</button>
+                <button id="submitBtn" class="primary-btn" type="submit">Confirmar agendamento →</button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Success Card -->
+          <div id="successBox" class="card hidden">
+            <div class="success-hero">
+              <div class="success-badge">✓</div>
+              <h3 style="font-size:21px; font-weight:800;">Agendamento enviado!</h3>
+              <p class="step-hint">Sua solicitação foi registrada para o horário escolhido e aguarda confirmação do estabelecimento.</p>
+            </div>
+            <div id="successSummaryCard" class="summary-box"></div>
+            <a id="successWhatsappBtn" class="secondary-btn hidden" target="_blank" rel="noopener noreferrer">Enviar mensagem no WhatsApp</a>
+            <button id="newRequestBtn" class="primary-btn" type="button">Fazer novo agendamento</button>
+          </div>
+
+          <!-- Desktop Sticky Sidebar Summary -->
+          <aside class="desktop-sidebar" aria-label="Resumo do agendamento">
+            <div class="sidebar-title">Resumo do agendamento</div>
+            <div id="desktopSidebarContent"></div>
+          </aside>
         </div>
-        <div class="field-group">
-          <label for="clientPhone">WhatsApp / Telefone *</label>
-          <input id="clientPhone" type="tel" maxlength="20" placeholder="(11) 99999-8888" required />
+      </section>
+
+      <!-- SEÇÃO 6: GALERIA & RODAPÉ INSTITUCIONAL -->
+      <section id="informacoes" class="footer-section">
+        <div id="gallerySection" class="hidden">
+          <div class="section-head" style="margin-bottom: 12px;">
+            <div>
+              <div class="section-kicker">Espaço</div>
+              <h2 class="section-title-lg">Conheça o ambiente</h2>
+            </div>
+          </div>
+          <div id="galleryGrid" class="gallery-grid"></div>
         </div>
-        <div class="field-group">
-          <label for="clientNotes">Observações (opcional)</label>
-          <textarea id="clientNotes" rows="2" maxlength="300" placeholder="Algum detalhe ou preferência?"></textarea>
+
+        <div id="infoFooterCard" class="info-footer-card">
+          <div>
+            <h3 id="footerBizName" style="font-size: 17px; font-weight: 800;">Estabelecimento</h3>
+            <p id="footerBizDesc" class="section-sub hidden" style="margin-top: 6px;"></p>
+            <p id="footerBizAddress" class="section-sub hidden" style="margin-top: 8px; font-weight: 600; color: var(--text);"></p>
+            <div id="footerContactRow" class="contact-btn-row hidden"></div>
+          </div>
+          <div>
+            <div style="font-size: 12.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted);">Funcionamento</div>
+            <p id="footerHoursText" style="font-size: 14px; font-weight: 700; color: var(--text); margin-top: 6px;"></p>
+          </div>
         </div>
-        <input id="honeypotWebsite" class="hp-field" type="text" tabindex="-1" autocomplete="off" />
+      </section>
+    </div>
 
-        <div id="formError" class="status-box status-error hidden"></div>
-
-        <div class="actions-row">
-          <button id="confirmBackBtn" class="back-btn" type="button">← Voltar</button>
-          <button id="submitBtn" class="primary-btn" type="submit">Confirmar solicitação →</button>
-        </div>
-      </form>
-    </section>
-
-    <section id="successBox" class="card hidden">
-      <div class="success-hero">
-        <div class="success-badge">✓</div>
-        <h2 class="section-title" style="font-size:20px;">Solicitação enviada!</h2>
-        <p class="section-hint">Seu pedido foi enviado para a agenda do estabelecimento e aguarda confirmação.</p>
-      </div>
-      <div id="successSummaryCard" class="summary-box"></div>
-      <button id="newRequestBtn" class="secondary-btn" type="button">Fazer outra solicitação</button>
-    </section>
-
-    <p class="footer-note">Agendamento online seguro · MARQEI</p>
+    <p class="marqei-credit">Agendamento online · MARQEI</p>
   </main>
+
+  <!-- Mobile Bottom Summary Bar -->
+  <div id="mobileSummaryBar" class="mobile-summary-bar hidden">
+    <div id="mobileExpandedPanel" class="summary-box hidden"></div>
+    <div class="mobile-bar-main">
+      <button id="mobileBarToggle" type="button" class="mobile-bar-info" style="background:none; border:none; text-align:left; cursor:pointer;">
+        <span id="mobileBarTitle" class="mobile-bar-title">0 serviços</span>
+        <span id="mobileBarSub" class="mobile-bar-sub">0 min · R$ 0,00</span>
+      </button>
+      <button id="mobileBarCta" type="button" class="mobile-bar-cta">Continuar →</button>
+    </div>
+  </div>
+
+  <!-- Gallery Lightbox -->
+  <div id="lightboxOverlay" class="lightbox-overlay hidden" role="dialog" aria-modal="true" aria-label="Visualização da foto">
+    <div class="lightbox-card">
+      <button id="lightboxClose" class="lightbox-close" type="button" aria-label="Fechar foto">×</button>
+      <img id="lightboxImg" class="lightbox-img" alt="Foto ampliada do espaço" />
+    </div>
+  </div>
 
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
@@ -975,100 +1892,269 @@
       getFirestore,
       doc,
       getDoc,
+      getDocFromServer,
       onSnapshot,
       collection,
       addDoc,
       serverTimestamp
     } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
-    const firebaseConfig = {
-      apiKey: "AIzaSyCc14c6mqZRq7ZrWx305yQXgE89BOkfvQo",
-      authDomain: "gen-lang-client-0250943385.firebaseapp.com",
-      projectId: "gen-lang-client-0250943385",
-      storageBucket: "gen-lang-client-0250943385.firebasestorage.app",
-      messagingSenderId: "234906290375",
-      appId: "1:234906290375:web:marqei-booking"
-    };
-
-    const DATABASE_ID = "ai-studio-android-painelde-34187ec9-e7b2-4f29-94d8-800cab9266f7";
-    const app = initializeApp(firebaseConfig);
-    const db = getFirestore(app, DATABASE_ID);
-
-    const loadingBox = document.getElementById("loadingBox");
-    const unavailableBox = document.getElementById("unavailableBox");
-    const bookingFlow = document.getElementById("bookingFlow");
-    const successBox = document.getElementById("successBox");
-    const businessNameEl = document.getElementById("businessName");
-    const businessSubtitleEl = document.getElementById("businessSubtitle");
-    const stepperNav = document.getElementById("stepperNav");
-
-    const stepPanelServices = document.getElementById("stepPanelServices");
-    const stepPanelProfessional = document.getElementById("stepPanelProfessional");
-    const stepPanelDateTime = document.getElementById("stepPanelDateTime");
-    const stepPanelConfirm = document.getElementById("stepPanelConfirm");
-
-    const servicesContainer = document.getElementById("servicesContainer");
-    const servicesSummaryBar = document.getElementById("servicesSummaryBar");
-    const selectionCountText = document.getElementById("selectionCountText");
-    const selectionDurationText = document.getElementById("selectionDurationText");
-    const selectionTotalPrice = document.getElementById("selectionTotalPrice");
-    const servicesContinueBtn = document.getElementById("servicesContinueBtn");
-
-    const professionalsContainer = document.getElementById("professionalsContainer");
-    const profBackBtn = document.getElementById("profBackBtn");
-    const profContinueBtn = document.getElementById("profContinueBtn");
-
-    const dateTimeContextHint = document.getElementById("dateTimeContextHint");
-    const prevMonthBtn = document.getElementById("prevMonthBtn");
-    const nextMonthBtn = document.getElementById("nextMonthBtn");
-    const calendarMonthLabel = document.getElementById("calendarMonthLabel");
-    const calendarGrid = document.getElementById("calendarGrid");
-    const slotsDayTitle = document.getElementById("slotsDayTitle");
-    const slotsLiveAlert = document.getElementById("slotsLiveAlert");
-    const slotsContainer = document.getElementById("slotsContainer");
-    const dateTimeBackBtn = document.getElementById("dateTimeBackBtn");
-    const dateTimeContinueBtn = document.getElementById("dateTimeContinueBtn");
-
-    const summaryBox = document.getElementById("summaryBox");
-    const formError = document.getElementById("formError");
-    const confirmBackBtn = document.getElementById("confirmBackBtn");
-    const submitBtn = document.getElementById("submitBtn");
-    const successSummaryCard = document.getElementById("successSummaryCard");
-    const newRequestBtn = document.getElementById("newRequestBtn");
-
-    let profile = null;
-    let slug = "";
-    let currentStepKey = "services"; // "services" | "professional" | "datetime" | "confirm"
-    let selectedServices = []; // Array of service objects
-    let selectedProfessional = null; // null = Sem preferência
-    let selectedDate = "";
-    let selectedTime = "";
-    let viewYear = new Date().getFullYear();
-    let viewMonth = new Date().getMonth();
-    let localOptimisticBusy = []; // { date, startTime, durationMinutes, professionalId }
-    let unsubscribeSnapshot = null;
-
-    const monthNames = [
-      "janeiro", "fevereiro", "março", "abril", "maio", "junho",
-      "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"
-    ];
-    const weekdayNamesFull = [
+    // === PURE_BOOKING_CORE_START ===
+    const WEEKDAY_NAMES_FULL = [
       "Domingo", "Segunda-feira", "Terça-feira", "Quarta-feira",
       "Quinta-feira", "Sexta-feira", "Sábado"
     ];
+    const ISO_DAY_SHORT = {
+      1: "Seg", 2: "Ter", 3: "Qua", 4: "Qui", 5: "Sex", 6: "Sáb", 7: "Dom"
+    };
 
-    function resolveSlugFromUrl() {
-      const params = new URLSearchParams(window.location.search);
+    function sanitizeHexColor(hex, fallback = "#FF7A1A") {
+      if (typeof hex !== "string") return fallback;
+      const trimmed = hex.trim();
+      return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed.toUpperCase() : fallback;
+    }
+
+    function parseHexToRgb(hex) {
+      const clean = sanitizeHexColor(hex, "#FF7A1A").slice(1);
+      return {
+        r: parseInt(clean.slice(0, 2), 16),
+        g: parseInt(clean.slice(2, 4), 16),
+        b: parseInt(clean.slice(4, 6), 16)
+      };
+    }
+
+    function relativeLuminance(rgb) {
+      const lin = (c) => {
+        const v = c / 255;
+        return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * lin(rgb.r) + 0.7152 * lin(rgb.g) + 0.0722 * lin(rgb.b);
+    }
+
+    function contrastRatio(rgbA, rgbB) {
+      const l1 = relativeLuminance(rgbA);
+      const l2 = relativeLuminance(rgbB);
+      const hi = Math.max(l1, l2);
+      const lo = Math.min(l1, l2);
+      return (hi + 0.05) / (lo + 0.05);
+    }
+
+    function darkenRgbForLightBg(rgb, targetContrast = 4.5) {
+      return ensureMinContrast(rgb, { r: 255, g: 255, b: 255 }, false, targetContrast);
+    }
+
+    function mixRgb(rgbA, rgbB, t) {
+      return {
+        r: Math.round(rgbA.r * (1 - t) + rgbB.r * t),
+        g: Math.round(rgbA.g * (1 - t) + rgbB.g * t),
+        b: Math.round(rgbA.b * (1 - t) + rgbB.b * t)
+      };
+    }
+
+    function ensureMinContrast(fgRgb, bgRefRgb, preferLighter, targetContrast = 4.5) {
+      const target = preferLighter ? { r: 255, g: 255, b: 255 } : { r: 0, g: 0, b: 0 };
+      let current = { ...fgRgb };
+      for (let i = 0; i <= 32; i++) {
+        if (contrastRatio(current, bgRefRgb) >= targetContrast) break;
+        const step = Math.min(1, (i + 1) / 32);
+        current = mixRgb(fgRgb, target, step);
+      }
+      return current;
+    }
+
+    function rgbToHex(rgb) {
+      const h = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
+      return `#${h(rgb.r)}${h(rgb.g)}${h(rgb.b)}`.toUpperCase();
+    }
+
+    function computeThemeTokens(primaryHex, secondaryHex, backgroundHex) {
+      const brandHex = sanitizeHexColor(primaryHex, "#FF7A1A");
+      const accentHex = sanitizeHexColor(secondaryHex, "#18181D");
+      const bgHex = sanitizeHexColor(backgroundHex, "#F6F6F9");
+      const brandRgb = parseHexToRgb(brandHex);
+      const accentRgb = parseHexToRgb(accentHex);
+      const bgRgb = parseHexToRgb(bgHex);
+      const isDarkBg = relativeLuminance(bgRgb) < 0.25;
+
+      const white = { r: 255, g: 255, b: 255 };
+      const dark = { r: 17, g: 17, b: 22 };
+
+      const brandFg = contrastRatio(brandRgb, white) >= contrastRatio(brandRgb, dark) ? "#FFFFFF" : "#111116";
+      const accent2Fg = contrastRatio(accentRgb, white) >= contrastRatio(accentRgb, dark) ? "#FFFFFF" : "#111116";
+
+      if (isDarkBg) {
+        const surfaceRgb = {
+          r: Math.min(44, bgRgb.r + 12),
+          g: Math.min(44, bgRgb.g + 12),
+          b: Math.min(54, bgRgb.b + 15)
+        };
+        const surfaceSubtleRgb = mixRgb(surfaceRgb, white, 0.05);
+        const textRgb = ensureMinContrast({ r: 244, g: 244, b: 248 }, surfaceRgb, true, 7.0);
+        const textSoftRgb = ensureMinContrast({ r: 197, g: 197, b: 210 }, surfaceRgb, true, 4.8);
+        const mutedRgb = ensureMinContrast({ r: 170, g: 170, b: 186 }, surfaceRgb, true, 4.5);
+        const bgTextRgb = ensureMinContrast({ r: 244, g: 244, b: 248 }, bgRgb, true, 7.0);
+        const bgTextSoftRgb = ensureMinContrast({ r: 197, g: 197, b: 210 }, bgRgb, true, 4.8);
+        const bgMutedRgb = ensureMinContrast({ r: 170, g: 170, b: 186 }, bgRgb, true, 4.5);
+
+        const brandInk = rgbToHex(ensureMinContrast(brandRgb, surfaceRgb, true, 4.5));
+        const brandInkBg = rgbToHex(ensureMinContrast(brandRgb, bgRgb, true, 4.5));
+
+        return {
+          isDarkBg: true,
+          bg: bgHex,
+          bgText: rgbToHex(bgTextRgb),
+          bgTextSoft: rgbToHex(bgTextSoftRgb),
+          bgMuted: rgbToHex(bgMutedRgb),
+          surface: rgbToHex(surfaceRgb),
+          surfaceSubtle: rgbToHex(surfaceSubtleRgb),
+          headerBg: `rgba(${surfaceRgb.r}, ${surfaceRgb.g}, ${surfaceRgb.b}, 0.90)`,
+          headerBorder: "rgba(255, 255, 255, 0.12)",
+          mobileBarBg: `rgba(${surfaceRgb.r}, ${surfaceRgb.g}, ${surfaceRgb.b}, 0.96)`,
+          border: "rgba(255, 255, 255, 0.13)",
+          borderStrong: "rgba(255, 255, 255, 0.25)",
+          dividerSubtle: "rgba(255, 255, 255, 0.09)",
+          text: rgbToHex(textRgb),
+          textSoft: rgbToHex(textSoftRgb),
+          muted: rgbToHex(mutedRgb),
+          busyBg: "rgba(255, 255, 255, 0.05)",
+          busyBorder: "rgba(255, 255, 255, 0.11)",
+          busyText: rgbToHex(mutedRgb),
+          disabledDay: "rgba(255, 255, 255, 0.28)",
+          skeletonA: rgbToHex(surfaceRgb),
+          skeletonB: rgbToHex(mixRgb(surfaceRgb, white, 0.08)),
+          green: "#4ADE80",
+          greenSoft: "rgba(34, 197, 94, 0.16)",
+          red: "#FCA5A5",
+          redSoft: "rgba(239, 68, 68, 0.18)",
+          waBg: "rgba(34, 197, 94, 0.16)",
+          waBorder: "rgba(74, 222, 128, 0.35)",
+          waFg: "#86EFAC",
+          brand: brandHex,
+          brandFg,
+          brandInk,
+          brandInkBg,
+          brandSoft: `rgba(${brandRgb.r}, ${brandRgb.g}, ${brandRgb.b}, 0.18)`,
+          brandBorder: `rgba(${brandRgb.r}, ${brandRgb.g}, ${brandRgb.b}, 0.44)`,
+          brandRing: `rgba(${brandRgb.r}, ${brandRgb.g}, ${brandRgb.b}, 0.28)`,
+          accent2: accentHex,
+          accent2Fg
+        };
+      }
+
+      const surfaceRgb = white;
+      const surfaceSubtleRgb = bgHex === "#FFFFFF" ? { r: 246, g: 246, b: 249 } : { r: 250, g: 250, b: 252 };
+      const bgTextRgb = ensureMinContrast(dark, bgRgb, false, 7.0);
+      const bgTextSoftRgb = ensureMinContrast({ r: 75, g: 75, b: 88 }, bgRgb, false, 4.6);
+      const bgMutedRgb = ensureMinContrast({ r: 106, g: 106, b: 122 }, bgRgb, false, 4.5);
+      const brandInk = rgbToHex(ensureMinContrast(brandRgb, surfaceRgb, false, 4.5));
+      const brandInkBg = rgbToHex(ensureMinContrast(brandRgb, bgRgb, false, 4.5));
+
+      return {
+        isDarkBg: false,
+        bg: bgHex,
+        bgText: rgbToHex(bgTextRgb),
+        bgTextSoft: rgbToHex(bgTextSoftRgb),
+        bgMuted: rgbToHex(bgMutedRgb),
+        surface: "#FFFFFF",
+        surfaceSubtle: rgbToHex(surfaceSubtleRgb),
+        headerBg: "rgba(255, 255, 255, 0.88)",
+        headerBorder: "rgba(226, 226, 234, 0.9)",
+        mobileBarBg: "rgba(255, 255, 255, 0.96)",
+        border: "#E2E2EA",
+        borderStrong: "#CECEDB",
+        dividerSubtle: "#F0F0F5",
+        text: "#111116",
+        textSoft: "#4B4B58",
+        muted: "#6E6E7E",
+        busyBg: "#F1F1F6",
+        busyBorder: "#E4E4ED",
+        busyText: "#6E6E7E",
+        disabledDay: "#B8B8C6",
+        skeletonA: "#ECECF2",
+        skeletonB: "#F6F6FA",
+        green: "#0E7A3A",
+        greenSoft: "#E6F7ED",
+        red: "#C62828",
+        redSoft: "#FEECEC",
+        waBg: "#E8F8EE",
+        waBorder: "#B4E6C6",
+        waFg: "#0B6E34",
+        brand: brandHex,
+        brandFg,
+        brandInk,
+        brandInkBg,
+        brandSoft: `rgba(${brandRgb.r}, ${brandRgb.g}, ${brandRgb.b}, 0.10)`,
+        brandBorder: `rgba(${brandRgb.r}, ${brandRgb.g}, ${brandRgb.b}, 0.34)`,
+        brandRing: `rgba(${brandRgb.r}, ${brandRgb.g}, ${brandRgb.b}, 0.22)`,
+        accent2: accentHex,
+        accent2Fg
+      };
+    }
+
+    function sanitizeImageSrc(val) {
+      if (typeof val !== "string") return "";
+      const trimmed = val.trim();
+      if (!trimmed) return "";
+      if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) return trimmed;
+      if (/^https:\/\/[^\s"'<>]+$/i.test(trimmed)) return trimmed;
+      return "";
+    }
+
+    function buildMapsHref(rawAddress) {
+      if (typeof rawAddress !== "string") return "";
+      const clean = rawAddress.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
+      if (clean.length < 3) return "";
+      if (/^(javascript|data|vbscript|file):/i.test(clean)) return "";
+      return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(clean.slice(0, 160))}`;
+    }
+
+    function buildWhatsappHref(raw) {
+      if (typeof raw !== "string") return "";
+      const digits = raw.replace(/\D+/g, "");
+      if (digits.length < 8 || digits.length > 15) return "";
+      const withCountry = (digits.length === 10 || digits.length === 11) ? `55${digits}` : digits;
+      return `https://wa.me/${withCountry}`;
+    }
+
+    function buildInstagramInfo(raw) {
+      if (typeof raw !== "string") return null;
+      const trimmed = raw.trim();
+      if (!trimmed) return null;
+      if (/^https:\/\/(www\.)?instagram\.com\/[a-zA-Z0-9._]+\/?/i.test(trimmed)) {
+        const cleanHandle = trimmed.replace(/^https:\/\/(www\.)?instagram\.com\//i, "").replace(/\/.*$/, "");
+        return { label: `@${cleanHandle}`, href: `https://instagram.com/${cleanHandle}` };
+      }
+      const handle = trimmed.replace(/^@+/, "").replace(/[^a-zA-Z0-9._]/g, "");
+      if (!handle) return null;
+      return { label: `@${handle}`, href: `https://instagram.com/${handle}` };
+    }
+
+    function formatWorkingSchedule(workingDays, startHour, endHour) {
+      const days = Array.isArray(workingDays)
+        ? [...new Set(workingDays.filter((d) => Number.isInteger(d) && d >= 1 && d <= 7))].sort((a, b) => a - b)
+        : [1, 2, 3, 4, 5, 6];
+      const daysText = days.length === 7
+        ? "Todos os dias"
+        : days.length === 0
+          ? "Consulte os dias"
+          : days.map((d) => ISO_DAY_SHORT[d]).join(", ");
+      const start = typeof startHour === "string" && /^\d{2}:\d{2}$/.test(startHour) ? startHour : "08:00";
+      const end = typeof endHour === "string" && /^\d{2}:\d{2}$/.test(endHour) ? endHour : "19:00";
+      return `${daysText} · ${start} às ${end}`;
+    }
+
+    function resolveSlugFromLocation(search, pathname) {
+      const params = new URLSearchParams(search || "");
       const fromQuery = (params.get("p") || "").trim().toLowerCase();
       if (fromQuery) return fromQuery;
-      const segments = window.location.pathname.split("/").filter(Boolean);
+      const segments = String(pathname || "").split("/").filter(Boolean);
       const last = (segments[segments.length - 1] || "").trim().toLowerCase();
       if (last && last !== "index.html") return last;
       return "";
     }
 
     function isValidSlug(s) {
-      return /^[a-z0-9][a-z0-9\-]{2,38}[a-z0-9]$/.test(s);
+      return typeof s === "string" && /^[a-z0-9][a-z0-9\-]{2,38}[a-z0-9]$/.test(s);
     }
 
     function formatBRL(v) {
@@ -1103,245 +2189,79 @@
       return d === 0 ? 7 : d;
     }
 
-    function getOnlineProfessionals() {
-      const list = Array.isArray(profile && profile.professionals) ? profile.professionals : [];
+    function getOnlineProfessionals(profData) {
+      const list = Array.isArray(profData && profData.professionals) ? profData.professionals : [];
       return list.filter((p) => p && typeof p.id === "string" && p.id.trim() !== "" && typeof p.name === "string" && p.name.trim() !== "");
     }
 
-    function safeColorHex(hex) {
-      return typeof hex === "string" && /^#[0-9a-fA-F]{6}$/.test(hex.trim()) ? hex.trim() : "#FF7A1A";
+    function shouldAutoSkipProfessionalStep(profData) {
+      return getOnlineProfessionals(profData).length <= 1;
     }
 
-    function getServiceTotals() {
-      const count = selectedServices.length;
-      const totalDuration = selectedServices.reduce(
+    function getBookingStepSequence(profData) {
+      if (shouldAutoSkipProfessionalStep(profData)) {
+        return [
+          { key: "services", label: "Serviços" },
+          { key: "datetime", label: "Data e Hora" },
+          { key: "details", label: "Seus dados" },
+          { key: "review", label: "Confirmar" }
+        ];
+      }
+      return [
+        { key: "services", label: "Serviços" },
+        { key: "professional", label: "Profissional" },
+        { key: "datetime", label: "Data e Hora" },
+        { key: "details", label: "Seus dados" },
+        { key: "review", label: "Confirmar" }
+      ];
+    }
+
+    function getServiceCategories(services) {
+      const list = Array.isArray(services) ? services : [];
+      const cats = [];
+      const seen = new Set();
+      list.forEach((s) => {
+        const c = typeof s?.category === "string" ? s.category.trim() : "";
+        if (c && !seen.has(c.toLowerCase())) {
+          seen.add(c.toLowerCase());
+          cats.push(c);
+        }
+      });
+      return cats;
+    }
+
+    function groupServicesByCategory(services, activeCategory = "ALL") {
+      const list = Array.isArray(services) ? services : [];
+      const filtered = activeCategory === "ALL"
+        ? list
+        : list.filter((s) => (typeof s?.category === "string" ? s.category.trim().toLowerCase() : "") === activeCategory.toLowerCase());
+      const groupsMap = new Map();
+      filtered.forEach((svc) => {
+        const cat = (typeof svc?.category === "string" && svc.category.trim()) ? svc.category.trim() : "";
+        const key = cat || "__UNCATEGORIZED__";
+        if (!groupsMap.has(key)) groupsMap.set(key, { category: cat, items: [] });
+        groupsMap.get(key).items.push(svc);
+      });
+      return Array.from(groupsMap.values());
+    }
+
+    function getServiceTotals(selectedServicesList) {
+      const list = Array.isArray(selectedServicesList) ? selectedServicesList : [];
+      const count = list.length;
+      const totalDuration = list.reduce(
         (acc, svc) => acc + Math.max(5, Math.min(720, Math.round(Number(svc.durationMinutes || 30)))),
         0
       );
-      const totalPrice = selectedServices.reduce((acc, svc) => acc + Math.max(0, Number(svc.price || 0)), 0);
-      return {
-        count,
-        totalDuration: Math.min(720, totalDuration),
-        totalPrice
-      };
+      const totalPrice = list.reduce((acc, svc) => acc + Math.max(0, Number(svc.price || 0)), 0);
+      return { count, totalDuration: Math.min(720, totalDuration), totalPrice };
     }
 
-    function getVisibleSteps() {
-      const hasProfs = getOnlineProfessionals().length > 0;
-      return hasProfs
-        ? [
-            { key: "services", label: "Serviços" },
-            { key: "professional", label: "Profissional" },
-            { key: "datetime", label: "Data e Hora" },
-            { key: "confirm", label: "Confirmação" }
-          ]
-        : [
-            { key: "services", label: "Serviços" },
-            { key: "datetime", label: "Data e Hora" },
-            { key: "confirm", label: "Confirmação" }
-          ];
-    }
-
-    function showUnavailable(subtitle = "Verifique o link com o estabelecimento.") {
-      loadingBox.classList.add("hidden");
-      bookingFlow.classList.add("hidden");
-      successBox.classList.add("hidden");
-      unavailableBox.classList.remove("hidden");
-      businessNameEl.textContent = "Agenda indisponível";
-      businessSubtitleEl.textContent = subtitle;
-    }
-
-    function goToStep(stepKey, shouldScroll = true) {
-      const steps = getVisibleSteps();
-      if (!steps.some((s) => s.key === stepKey)) {
-        stepKey = steps[0].key;
-      }
-      currentStepKey = stepKey;
-      renderStepper();
-
-      stepPanelServices.classList.toggle("hidden", stepKey !== "services");
-      stepPanelProfessional.classList.toggle("hidden", stepKey !== "professional");
-      stepPanelDateTime.classList.toggle("hidden", stepKey !== "datetime");
-      stepPanelConfirm.classList.toggle("hidden", stepKey !== "confirm");
-
-      if (stepKey === "services") renderServices();
-      if (stepKey === "professional") renderProfessionals();
-      if (stepKey === "datetime") {
-        renderCalendar();
-        renderSlots();
-      }
-      if (stepKey === "confirm") renderConfirmSummary();
-      if (shouldScroll) {
-        window.scrollTo({ top: 0, behavior: "smooth" });
-      }
-    }
-
-    function renderStepper() {
-      const steps = getVisibleSteps();
-      const activeIdx = steps.findIndex((s) => s.key === currentStepKey);
-      stepperNav.innerHTML = "";
-      steps.forEach((step, idx) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        const isDone = idx < activeIdx;
-        const isActive = idx === activeIdx;
-        btn.className = "step-item" + (isActive ? " active" : "") + (isDone ? " done clickable" : "");
-        btn.innerHTML = `
-          <span class="step-dot">${isDone ? "✓" : idx + 1}</span>
-          <span class="step-label">${step.label}</span>
-        `;
-        if (isDone) {
-          btn.addEventListener("click", () => goToStep(step.key));
-        }
-        stepperNav.appendChild(btn);
-      });
-    }
-
-    function renderServices() {
-      servicesContainer.innerHTML = "";
-      const list = Array.isArray(profile && profile.services) ? profile.services : [];
-      if (list.length === 0) {
-        servicesContainer.innerHTML = `<p class="empty-msg">Nenhum serviço disponível para agendamento online.</p>`;
-        servicesSummaryBar.classList.add("hidden");
-        servicesContinueBtn.disabled = true;
-        return;
-      }
-
-      // Sync selectedServices with latest catalog definitions
-      const validIds = new Set(list.map((s) => String(s.id)));
-      selectedServices = selectedServices
-        .filter((sel) => validIds.has(String(sel.id)))
-        .map((sel) => list.find((s) => String(s.id) === String(sel.id)) || sel);
-
-      if (selectedServices.length === 0 && list.length === 1) {
-        selectedServices = [list[0]];
-      }
-
-      list.forEach((svc) => {
-        const isSelected = selectedServices.some((s) => String(s.id) === String(svc.id));
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "service-item" + (isSelected ? " selected" : "");
-        btn.setAttribute("aria-pressed", isSelected ? "true" : "false");
-        btn.innerHTML = `
-          <div class="service-info">
-            <div class="service-name"></div>
-            <div class="service-meta">Duração: ${Number(svc.durationMinutes || 30)} min</div>
-          </div>
-          <div class="service-right">
-            <div class="service-price">${formatBRL(svc.price)}</div>
-            <span class="service-check" aria-hidden="true">${isSelected ? "✓" : ""}</span>
-          </div>
-        `;
-        btn.querySelector(".service-name").textContent = svc.name || "Serviço";
-        btn.addEventListener("click", () => {
-          const exists = selectedServices.some((s) => String(s.id) === String(svc.id));
-          if (exists) {
-            selectedServices = selectedServices.filter((s) => String(s.id) !== String(svc.id));
-          } else {
-            if (selectedServices.length >= 20) return;
-            selectedServices = [...selectedServices, svc];
-          }
-          selectedTime = "";
-          renderServices();
-        });
-        servicesContainer.appendChild(btn);
-      });
-
-      const { count, totalDuration, totalPrice } = getServiceTotals();
-      if (count > 0) {
-        servicesSummaryBar.classList.remove("hidden");
-        selectionCountText.textContent = count === 1 ? "1 serviço selecionado" : `${count} serviços selecionados`;
-        selectionDurationText.textContent = `Duração total: ${totalDuration} min`;
-        selectionTotalPrice.textContent = formatBRL(totalPrice);
-        servicesContinueBtn.disabled = false;
-      } else {
-        servicesSummaryBar.classList.add("hidden");
-        servicesContinueBtn.disabled = true;
-      }
-    }
-
-    function renderProfessionals() {
-      professionalsContainer.innerHTML = "";
-      const list = getOnlineProfessionals();
-      if (selectedProfessional && !list.some((p) => p.id === selectedProfessional.id)) {
-        selectedProfessional = null;
-      }
-
-      list.forEach((prof) => {
-        const isSelected = selectedProfessional && selectedProfessional.id === prof.id;
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "prof-item" + (isSelected ? " selected" : "");
-
-        const left = document.createElement("div");
-        left.className = "prof-left";
-
-        const avatar = document.createElement("span");
-        avatar.className = "prof-avatar";
-        avatar.style.background = safeColorHex(prof.colorHex);
-        avatar.textContent = prof.name.trim().charAt(0).toUpperCase();
-
-        const info = document.createElement("div");
-        info.className = "prof-info";
-
-        const nameEl = document.createElement("div");
-        nameEl.className = "prof-name";
-        nameEl.textContent = prof.name.trim();
-        info.appendChild(nameEl);
-
-        if (typeof prof.specialty === "string" && prof.specialty.trim() !== "") {
-          const specEl = document.createElement("div");
-          specEl.className = "prof-specialty";
-          specEl.textContent = prof.specialty.trim();
-          info.appendChild(specEl);
-        }
-
-        left.appendChild(avatar);
-        left.appendChild(info);
-
-        const radio = document.createElement("span");
-        radio.className = "prof-radio";
-
-        btn.appendChild(left);
-        btn.appendChild(radio);
-        btn.addEventListener("click", () => {
-          selectedProfessional = prof;
-          selectedTime = "";
-          renderProfessionals();
-        });
-        professionalsContainer.appendChild(btn);
-      });
-
-      // Option: "Sem preferência"
-      const anyBtn = document.createElement("button");
-      anyBtn.type = "button";
-      anyBtn.className = "prof-item" + (selectedProfessional === null ? " selected" : "");
-      anyBtn.innerHTML = `
-        <div class="prof-left">
-          <span class="prof-avatar" style="background:#7A7A88;">⇄</span>
-          <div class="prof-info">
-            <div class="prof-name">Sem preferência</div>
-            <div class="prof-specialty">Qualquer profissional disponível no horário</div>
-          </div>
-        </div>
-        <span class="prof-radio"></span>
-      `;
-      anyBtn.addEventListener("click", () => {
-        selectedProfessional = null;
-        selectedTime = "";
-        renderProfessionals();
-      });
-      professionalsContainer.appendChild(anyBtn);
-    }
-
-    function getDateBounds() {
-      const now = new Date();
-      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      const maxDays = Math.min(90, Math.max(1, Number((profile && profile.maxDaysAhead) || 30)));
+    function getDateBounds(profData, nowDate = new Date()) {
+      const today = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
+      const maxDays = Math.min(90, Math.max(1, Number((profData && profData.maxDaysAhead) || 30)));
       const maxDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() + maxDays);
       const allowedWeekdays = new Set(
-        Array.isArray(profile && profile.workingDays) ? profile.workingDays : [1, 2, 3, 4, 5, 6]
+        Array.isArray(profData && profData.workingDays) ? profData.workingDays : [1, 2, 3, 4, 5, 6]
       );
       return { today, maxDate, allowedWeekdays };
     }
@@ -1351,84 +2271,9 @@
       return bounds.allowedWeekdays.has(isoWeekday(dateObj));
     }
 
-    function findFirstAvailableDate(bounds) {
-      let firstWorkingIso = "";
-      const cursor = new Date(bounds.today);
-      while (cursor <= bounds.maxDate) {
-        if (isDaySelectable(cursor, bounds)) {
-          const iso = toIsoDate(cursor);
-          if (!firstWorkingIso) firstWorkingIso = iso;
-          const states = computeSlotStatesForDate(iso);
-          if (states.some((s) => !s.busy)) {
-            return iso;
-          }
-        }
-        cursor.setDate(cursor.getDate() + 1);
-      }
-      return firstWorkingIso;
-    }
-
-    function ensureValidSelectedDate() {
-      const bounds = getDateBounds();
-      if (selectedDate) {
-        const parsed = parseIsoDate(selectedDate);
-        if (isDaySelectable(parsed, bounds)) return;
-      }
-      selectedDate = findFirstAvailableDate(bounds);
-      if (selectedDate) {
-        const d = parseIsoDate(selectedDate);
-        viewYear = d.getFullYear();
-        viewMonth = d.getMonth();
-      }
-    }
-
-    function renderCalendar() {
-      ensureValidSelectedDate();
-      const bounds = getDateBounds();
-      calendarMonthLabel.textContent = `${monthNames[viewMonth]} de ${viewYear}`;
-
-      const minYM = bounds.today.getFullYear() * 12 + bounds.today.getMonth();
-      const maxYM = bounds.maxDate.getFullYear() * 12 + bounds.maxDate.getMonth();
-      const curYM = viewYear * 12 + viewMonth;
-      prevMonthBtn.disabled = curYM <= minYM;
-      nextMonthBtn.disabled = curYM >= maxYM;
-
-      calendarGrid.innerHTML = "";
-      const firstOfMonth = new Date(viewYear, viewMonth, 1);
-      const leadingBlanks = firstOfMonth.getDay();
-      const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-      const todayIso = toIsoDate(bounds.today);
-
-      for (let i = 0; i < leadingBlanks; i++) {
-        const blank = document.createElement("span");
-        calendarGrid.appendChild(blank);
-      }
-
-      for (let dayNum = 1; dayNum <= daysInMonth; dayNum++) {
-        const dateObj = new Date(viewYear, viewMonth, dayNum);
-        const iso = toIsoDate(dateObj);
-        const selectable = isDaySelectable(dateObj, bounds);
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "cal-day" + (iso === todayIso ? " today" : "") + (iso === selectedDate ? " selected" : "");
-        btn.textContent = String(dayNum);
-        btn.disabled = !selectable;
-        if (selectable) {
-          btn.addEventListener("click", () => {
-            selectedDate = iso;
-            selectedTime = "";
-            slotsLiveAlert.classList.add("hidden");
-            renderCalendar();
-            renderSlots();
-          });
-        }
-        calendarGrid.appendChild(btn);
-      }
-    }
-
-    function getBusyIntervalsForDate(dateIso) {
-      const serverBusy = Array.isArray(profile && profile.busySlots) ? profile.busySlots : [];
-      const merged = [...serverBusy, ...localOptimisticBusy];
+    function getBusyIntervalsForDate(profData, dateIso, localOptimisticBusy = []) {
+      const serverBusy = Array.isArray(profData && profData.busySlots) ? profData.busySlots : [];
+      const merged = [...serverBusy, ...(Array.isArray(localOptimisticBusy) ? localOptimisticBusy : [])];
       return merged
         .filter((b) => b && b.date === dateIso)
         .map((b) => {
@@ -1441,23 +2286,26 @@
         });
     }
 
-    function computeSlotStatesForDate(dateIso, durationOverride = null, profOverride = undefined) {
-      const { count, totalDuration } = getServiceTotals();
-      const duration = durationOverride !== null ? durationOverride : totalDuration;
-      if ((count === 0 && durationOverride === null) || !dateIso || duration <= 0) return [];
-
-      const startMins = timeToMinutes((profile && profile.startHour) || "08:00");
-      const endMins = timeToMinutes((profile && profile.endHour) || "19:00");
-      const step = Math.max(15, Number((profile && profile.slotStepMinutes) || 30));
-      const rawMinAdvance = profile && profile.minAdvanceHours !== undefined && profile.minAdvanceHours !== null
-        ? Number(profile.minAdvanceHours)
+    function computeSlotStatesForDate(
+      profData,
+      duration,
+      targetProf,
+      dateIso,
+      localOptimisticBusy = [],
+      nowEpochMs = Date.now()
+    ) {
+      if (!dateIso || !duration || duration <= 0) return [];
+      const startMins = timeToMinutes((profData && profData.startHour) || "08:00");
+      const endMins = timeToMinutes((profData && profData.endHour) || "19:00");
+      const step = Math.max(15, Number((profData && profData.slotStepMinutes) || 30));
+      const rawMinAdvance = profData && profData.minAdvanceHours !== undefined && profData.minAdvanceHours !== null
+        ? Number(profData.minAdvanceHours)
         : 2;
       const minAdvanceMs = Math.max(0, isNaN(rawMinAdvance) ? 2 : rawMinAdvance) * 3600 * 1000;
-      const earliestEpoch = Date.now() + minAdvanceMs;
+      const earliestEpoch = nowEpochMs + minAdvanceMs;
 
-      const busyToday = getBusyIntervalsForDate(dateIso);
-      const onlineProfessionals = getOnlineProfessionals();
-      const targetProf = profOverride !== undefined ? profOverride : selectedProfessional;
+      const busyToday = getBusyIntervalsForDate(profData, dateIso, localOptimisticBusy);
+      const onlineProfessionals = getOnlineProfessionals(profData);
       const [y, m, d] = dateIso.split("-").map(Number);
 
       const slots = [];
@@ -1480,32 +2328,841 @@
             (b) => b.professionalId === targetProf.id && t < b.end && slotEnd > b.start
           );
         } else {
-          // "Sem preferência": livre somente se ao menos 1 profissional da equipe estiver livre em todo o intervalo
           const anyProfFree = onlineProfessionals.some(
             (prof) => !busyToday.some((b) => b.professionalId === prof.id && t < b.end && slotEnd > b.start)
           );
           isBusy = !anyProfFree;
         }
 
-        slots.push({
-          time: minutesToTime(t),
-          busy: isBusy
-        });
+        slots.push({ time: minutesToTime(t), busy: isBusy });
       }
       return slots;
     }
 
-    function isSpecificSlotFree(dateIso, timeStr, duration, targetProf) {
-      const states = computeSlotStatesForDate(dateIso, duration, targetProf);
+    function isSpecificSlotFree(profData, dateIso, timeStr, duration, targetProf, localOptimisticBusy = [], nowEpochMs = Date.now()) {
+      const states = computeSlotStatesForDate(profData, duration, targetProf, dateIso, localOptimisticBusy, nowEpochMs);
       const found = states.find((s) => s.time === timeStr);
       return Boolean(found && !found.busy);
     }
 
+    function findFirstAvailableDate(profData, duration, targetProf, localOptimisticBusy = [], nowDate = new Date()) {
+      const bounds = getDateBounds(profData, nowDate);
+      let firstWorkingIso = "";
+      const cursor = new Date(bounds.today);
+      while (cursor <= bounds.maxDate) {
+        if (isDaySelectable(cursor, bounds)) {
+          const iso = toIsoDate(cursor);
+          if (!firstWorkingIso) firstWorkingIso = iso;
+          const states = computeSlotStatesForDate(profData, duration, targetProf, iso, localOptimisticBusy, nowDate.getTime());
+          if (states.some((s) => !s.busy)) return iso;
+        }
+        cursor.setDate(cursor.getDate() + 1);
+      }
+      return firstWorkingIso;
+    }
+
+    function formatPhoneBr(raw) {
+      const digits = String(raw || "").replace(/\D/g, "").slice(0, 11);
+      if (digits.length <= 2) return digits;
+      if (digits.length <= 6) return `(${digits.slice(0, 2)}) ${digits.slice(2)}`;
+      if (digits.length <= 10) return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
+      return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
+    }
+
+    function isValidPhoneBr(raw) {
+      const trimmed = String(raw || "").trim();
+      if (!/^[0-9+()\-\s]{8,20}$/.test(trimmed)) return false;
+      const digits = trimmed.replace(/\D/g, "");
+      return digits.length >= 8 && digits.length <= 15;
+    }
+
+    function buildBookingRequestPayload({
+      slug,
+      profile,
+      selectedServices,
+      selectedProfessional,
+      selectedDate,
+      selectedTime,
+      clientName,
+      clientPhone,
+      notes,
+      createdAtValue,
+      updatedAtValue
+    }) {
+      const normalizedItems = selectedServices.slice(0, 20).map((svc) => ({
+        serviceId: String(svc.id || "custom").slice(0, 80),
+        name: String(svc.name || "Serviço").trim().slice(0, 80),
+        price: Math.max(0, Number(svc.price || 0)),
+        durationMinutes: Math.max(5, Math.min(720, Math.round(Number(svc.durationMinutes || 30))))
+      }));
+      const { totalDuration, totalPrice } = getServiceTotals(normalizedItems);
+      const joinedServiceId = (normalizedItems.map((s) => s.serviceId).filter(Boolean).join(",") || "custom").slice(0, 240);
+      const joinedServiceName = (normalizedItems.map((s) => s.name).filter(Boolean).join(" + ") || "Atendimento").slice(0, 240);
+
+      const payload = {
+        slug,
+        ownerUid: profile.ownerUid,
+        clientName: String(clientName || "").trim().slice(0, 80),
+        clientPhone: String(clientPhone || "").trim().slice(0, 20),
+        serviceId: joinedServiceId,
+        serviceName: joinedServiceName,
+        servicePrice: Math.min(100000, Number(totalPrice.toFixed(2))),
+        durationMinutes: Math.max(5, Math.min(720, Math.round(totalDuration))),
+        services: normalizedItems,
+        date: selectedDate,
+        time: selectedTime,
+        notes: String(notes || "").trim().slice(0, 300),
+        status: "pendente",
+        source: "web_link",
+        createdAt: createdAtValue,
+        updatedAt: updatedAtValue
+      };
+      if (selectedProfessional && selectedProfessional.id) {
+        payload.professionalId = String(selectedProfessional.id).slice(0, 128);
+        payload.professionalName = String(selectedProfessional.name || "").trim().slice(0, 80);
+      }
+      return payload;
+    }
+    // === PURE_BOOKING_CORE_END ===
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyCc14c6mqZRq7ZrWx305yQXgE89BOkfvQo",
+      authDomain: "gen-lang-client-0250943385.firebaseapp.com",
+      projectId: "gen-lang-client-0250943385",
+      storageBucket: "gen-lang-client-0250943385.firebasestorage.app",
+      messagingSenderId: "234906290375",
+      appId: "1:234906290375:web:marqei-booking"
+    };
+
+    const DATABASE_ID = "ai-studio-android-painelde-34187ec9-e7b2-4f29-94d8-800cab9266f7";
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app, DATABASE_ID);
+
+    // DOM References
+    const loadingBox = document.getElementById("loadingBox");
+    const unavailableBox = document.getElementById("unavailableBox");
+    const unavailableTitle = document.getElementById("unavailableTitle");
+    const unavailableSubtitle = document.getElementById("unavailableSubtitle");
+    const retryLoadBtn = document.getElementById("retryLoadBtn");
+    const storefrontContent = document.getElementById("storefrontContent");
+
+    const headerLogoImg = document.getElementById("headerLogoImg");
+    const headerLogoFallback = document.getElementById("headerLogoFallback");
+    const headerBusinessName = document.getElementById("headerBusinessName");
+    const navTeamLink = document.getElementById("navTeamLink");
+    const mobileTeamLink = document.getElementById("mobileTeamLink");
+
+    const heroCard = document.getElementById("heroCard");
+    const heroCoverWrap = document.getElementById("heroCoverWrap");
+    const heroCoverImg = document.getElementById("heroCoverImg");
+    const heroLogoImg = document.getElementById("heroLogoImg");
+    const heroLogoInitial = document.getElementById("heroLogoInitial");
+    const businessNameEl = document.getElementById("businessName");
+    const businessSubtitleEl = document.getElementById("businessSubtitle");
+    const heroMetaRow = document.getElementById("heroMetaRow");
+
+    const categoryFilterRow = document.getElementById("categoryFilterRow");
+    const catalogContainer = document.getElementById("catalogContainer");
+    const teamSection = document.getElementById("equipe");
+    const teamSectionSub = document.getElementById("teamSectionSub");
+    const teamShowcaseGrid = document.getElementById("teamShowcaseGrid");
+
+    const bookingFlow = document.getElementById("bookingFlow");
+    const successBox = document.getElementById("successBox");
+    const stepperNav = document.getElementById("stepperNav");
+    const stepPanelServices = document.getElementById("stepPanelServices");
+    const stepPanelProfessional = document.getElementById("stepPanelProfessional");
+    const stepPanelDateTime = document.getElementById("stepPanelDateTime");
+    const stepPanelDetails = document.getElementById("stepPanelDetails");
+    const stepPanelReview = document.getElementById("stepPanelReview");
+
+    const wizardServicesList = document.getElementById("wizardServicesList");
+    const servicesContinueBtn = document.getElementById("servicesContinueBtn");
+    const professionalsContainer = document.getElementById("professionalsContainer");
+    const profBackBtn = document.getElementById("profBackBtn");
+    const profContinueBtn = document.getElementById("profContinueBtn");
+
+    const dateTimeContextHint = document.getElementById("dateTimeContextHint");
+    const prevMonthBtn = document.getElementById("prevMonthBtn");
+    const nextMonthBtn = document.getElementById("nextMonthBtn");
+    const calendarMonthLabel = document.getElementById("calendarMonthLabel");
+    const calendarGrid = document.getElementById("calendarGrid");
+    const slotsDayTitle = document.getElementById("slotsDayTitle");
+    const slotsLiveAlert = document.getElementById("slotsLiveAlert");
+    const slotsContainer = document.getElementById("slotsContainer");
+    const dateTimeBackBtn = document.getElementById("dateTimeBackBtn");
+    const dateTimeContinueBtn = document.getElementById("dateTimeContinueBtn");
+
+    const clientNameInput = document.getElementById("clientName");
+    const clientPhoneInput = document.getElementById("clientPhone");
+    const clientNotesInput = document.getElementById("clientNotes");
+    const detailsError = document.getElementById("detailsError");
+    const detailsBackBtn = document.getElementById("detailsBackBtn");
+    const detailsContinueBtn = document.getElementById("detailsContinueBtn");
+
+    const reviewSummaryBox = document.getElementById("reviewSummaryBox");
+    const formError = document.getElementById("formError");
+    const reviewBackBtn = document.getElementById("reviewBackBtn");
+    const submitBtn = document.getElementById("submitBtn");
+    const successSummaryCard = document.getElementById("successSummaryCard");
+    const successWhatsappBtn = document.getElementById("successWhatsappBtn");
+    const newRequestBtn = document.getElementById("newRequestBtn");
+
+    const desktopSidebarContent = document.getElementById("desktopSidebarContent");
+    const mobileSummaryBar = document.getElementById("mobileSummaryBar");
+    const mobileExpandedPanel = document.getElementById("mobileExpandedPanel");
+    const mobileBarToggle = document.getElementById("mobileBarToggle");
+    const mobileBarTitle = document.getElementById("mobileBarTitle");
+    const mobileBarSub = document.getElementById("mobileBarSub");
+    const mobileBarCta = document.getElementById("mobileBarCta");
+
+    const gallerySection = document.getElementById("gallerySection");
+    const galleryGrid = document.getElementById("galleryGrid");
+    const footerBizName = document.getElementById("footerBizName");
+    const footerBizDesc = document.getElementById("footerBizDesc");
+    const footerBizAddress = document.getElementById("footerBizAddress");
+    const footerContactRow = document.getElementById("footerContactRow");
+    const footerHoursText = document.getElementById("footerHoursText");
+
+    const lightboxOverlay = document.getElementById("lightboxOverlay");
+    const lightboxImg = document.getElementById("lightboxImg");
+    const lightboxClose = document.getElementById("lightboxClose");
+
+    const monthNames = [
+      "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+      "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"
+    ];
+
+    // Runtime state
+    let profile = null;
+    let slug = "";
+    let currentStepKey = "services"; // "services" | "professional" | "datetime" | "details" | "review"
+    let activeCatalogCategory = "ALL";
+    let selectedServices = [];
+    let selectedProfessional = null;
+    let selectedDate = "";
+    let selectedTime = "";
+    let viewYear = new Date().getFullYear();
+    let viewMonth = new Date().getMonth();
+    let localOptimisticBusy = [];
+    let mobileSummaryExpanded = false;
+    let unsubscribeSnapshot = null;
+
+    function applyAdaptiveTheme(profData) {
+      const tokens = computeThemeTokens(
+        profData?.primaryColorHex,
+        profData?.secondaryColorHex,
+        profData?.backgroundColorHex
+      );
+      const root = document.documentElement.style;
+      root.setProperty("--bg", tokens.bg);
+      root.setProperty("--bg-text", tokens.bgText);
+      root.setProperty("--bg-text-soft", tokens.bgTextSoft);
+      root.setProperty("--bg-muted", tokens.bgMuted);
+      root.setProperty("--surface", tokens.surface);
+      root.setProperty("--surface-subtle", tokens.surfaceSubtle);
+      root.setProperty("--header-bg", tokens.headerBg);
+      root.setProperty("--header-border", tokens.headerBorder);
+      root.setProperty("--mobile-bar-bg", tokens.mobileBarBg);
+      root.setProperty("--border", tokens.border);
+      root.setProperty("--border-strong", tokens.borderStrong);
+      root.setProperty("--divider-subtle", tokens.dividerSubtle);
+      root.setProperty("--text", tokens.text);
+      root.setProperty("--text-soft", tokens.textSoft);
+      root.setProperty("--muted", tokens.muted);
+      root.setProperty("--busy-bg", tokens.busyBg);
+      root.setProperty("--busy-border", tokens.busyBorder);
+      root.setProperty("--busy-text", tokens.busyText);
+      root.setProperty("--disabled-day", tokens.disabledDay);
+      root.setProperty("--skeleton-a", tokens.skeletonA);
+      root.setProperty("--skeleton-b", tokens.skeletonB);
+      root.setProperty("--green", tokens.green);
+      root.setProperty("--green-soft", tokens.greenSoft);
+      root.setProperty("--red", tokens.red);
+      root.setProperty("--red-soft", tokens.redSoft);
+      root.setProperty("--wa-bg", tokens.waBg);
+      root.setProperty("--wa-border", tokens.waBorder);
+      root.setProperty("--wa-fg", tokens.waFg);
+      root.setProperty("--brand", tokens.brand);
+      root.setProperty("--brand-fg", tokens.brandFg);
+      root.setProperty("--brand-ink", tokens.brandInk);
+      root.setProperty("--brand-ink-bg", tokens.brandInkBg);
+      root.setProperty("--brand-soft", tokens.brandSoft);
+      root.setProperty("--brand-border", tokens.brandBorder);
+      root.setProperty("--brand-ring", tokens.brandRing);
+      root.setProperty("--accent2", tokens.accent2);
+      root.setProperty("--accent2-fg", tokens.accent2Fg);
+    }
+
+    function showUnavailable(title = "Link indisponível no momento", subtitle = "Verifique o link com o estabelecimento.", allowRetry = false) {
+      loadingBox.classList.add("hidden");
+      storefrontContent.classList.add("hidden");
+      mobileSummaryBar.classList.add("hidden");
+      unavailableBox.classList.remove("hidden");
+      unavailableTitle.textContent = title;
+      unavailableSubtitle.textContent = subtitle;
+      retryLoadBtn.classList.toggle("hidden", !allowRetry);
+      headerBusinessName.textContent = "MARQEI";
+      document.title = `${title} — MARQEI`;
+    }
+
+    function reconcileSelectionsWithProfile() {
+      const list = Array.isArray(profile?.services) ? profile.services : [];
+      const validIds = new Set(list.map((s) => String(s.id)));
+      selectedServices = selectedServices
+        .filter((sel) => validIds.has(String(sel.id)))
+        .map((sel) => list.find((s) => String(s.id) === String(sel.id)) || sel);
+
+      if (selectedServices.length === 0 && list.length === 1) {
+        selectedServices = [list[0]];
+      }
+
+      const onlineProfs = getOnlineProfessionals(profile);
+      if (onlineProfs.length === 1) {
+        selectedProfessional = onlineProfs[0];
+      } else if (selectedProfessional && !onlineProfs.some((p) => p.id === selectedProfessional.id)) {
+        selectedProfessional = null;
+      } else if (onlineProfs.length === 0) {
+        selectedProfessional = null;
+      }
+    }
+
+    function toggleServiceSelection(svc) {
+      const exists = selectedServices.some((s) => String(s.id) === String(svc.id));
+      if (exists) {
+        selectedServices = selectedServices.filter((s) => String(s.id) !== String(svc.id));
+      } else {
+        if (selectedServices.length >= 20) return;
+        selectedServices = [...selectedServices, svc];
+      }
+      selectedTime = "";
+      renderServiceCatalog();
+      renderWizardServices();
+      renderSummaryWidgets();
+    }
+
+    function renderHeroAndHeader() {
+      const bizName = (profile.businessName || "Agendamento Online").trim();
+      const subtitle = (profile.businessSubtitle || "").trim();
+      const address = (profile.businessAddress || profile.address || "").trim();
+      const logoSrc = sanitizeImageSrc(profile.logoDataUrl);
+      const coverSrc = sanitizeImageSrc(profile.coverPhotoDataUrl);
+      const initial = bizName.charAt(0).toUpperCase() || "M";
+
+      headerBusinessName.textContent = bizName;
+      businessNameEl.textContent = bizName;
+      document.title = `${bizName} — Agendamento Online`;
+
+      if (logoSrc) {
+        headerLogoImg.src = logoSrc;
+        headerLogoImg.classList.remove("hidden");
+        headerLogoFallback.classList.add("hidden");
+        heroLogoImg.src = logoSrc;
+        heroLogoImg.classList.remove("hidden");
+        heroLogoInitial.classList.add("hidden");
+      } else {
+        headerLogoImg.classList.add("hidden");
+        headerLogoFallback.classList.remove("hidden");
+        headerLogoFallback.textContent = initial;
+        heroLogoImg.classList.add("hidden");
+        heroLogoInitial.classList.remove("hidden");
+        heroLogoInitial.textContent = initial;
+      }
+
+      if (coverSrc) {
+        heroCoverImg.src = coverSrc;
+        heroCoverWrap.classList.remove("hidden");
+        heroCard.classList.add("has-cover");
+        heroCard.classList.remove("hero-no-cover-band");
+      } else {
+        heroCoverWrap.classList.add("hidden");
+        heroCard.classList.remove("has-cover");
+        heroCard.classList.add("hero-no-cover-band");
+      }
+
+      if (subtitle) {
+        businessSubtitleEl.textContent = subtitle;
+        businessSubtitleEl.classList.remove("hidden");
+      } else {
+        businessSubtitleEl.classList.add("hidden");
+      }
+
+      heroMetaRow.replaceChildren();
+      if (address) {
+        const mapsHref = buildMapsHref(address);
+        if (mapsHref) {
+          const linkChip = document.createElement("a");
+          linkChip.href = mapsHref;
+          linkChip.target = "_blank";
+          linkChip.rel = "noopener noreferrer";
+          linkChip.className = "meta-chip meta-chip-link";
+          linkChip.setAttribute("aria-label", `Abrir endereço ${address} no Google Maps`);
+          const addrSpan = document.createElement("span");
+          addrSpan.textContent = `📍 ${address}`;
+          const badgeSpan = document.createElement("span");
+          badgeSpan.className = "meta-chip-map-badge";
+          badgeSpan.textContent = "· Ver no mapa ↗";
+          linkChip.appendChild(addrSpan);
+          linkChip.appendChild(badgeSpan);
+          heroMetaRow.appendChild(linkChip);
+        } else {
+          const chip = document.createElement("span");
+          chip.className = "meta-chip";
+          chip.textContent = `📍 ${address}`;
+          heroMetaRow.appendChild(chip);
+        }
+      }
+      const scheduleText = formatWorkingSchedule(profile.workingDays, profile.startHour, profile.endHour);
+      const schedChip = document.createElement("span");
+      schedChip.className = "meta-chip";
+      schedChip.textContent = `🕒 ${scheduleText}`;
+      heroMetaRow.appendChild(schedChip);
+    }
+
+    function createServiceCardEl(svc) {
+      const isSelected = selectedServices.some((s) => String(s.id) === String(svc.id));
+      const photoSrc = sanitizeImageSrc(svc.photoDataUrl);
+      const cat = typeof svc.category === "string" ? svc.category.trim() : "";
+      const desc = typeof svc.description === "string" ? svc.description.trim() : "";
+
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "catalog-card" + (isSelected ? " selected" : "");
+      card.setAttribute("aria-pressed", isSelected ? "true" : "false");
+
+      if (photoSrc) {
+        const media = document.createElement("div");
+        media.className = "catalog-media";
+        const img = document.createElement("img");
+        img.src = photoSrc;
+        img.alt = String(svc.name || "Serviço");
+        img.loading = "lazy";
+        media.appendChild(img);
+        card.appendChild(media);
+      } else {
+        const strip = document.createElement("div");
+        strip.className = "catalog-no-photo-strip";
+        card.appendChild(strip);
+      }
+
+      const body = document.createElement("div");
+      body.className = "catalog-body";
+
+      const meta = document.createElement("div");
+      meta.className = "catalog-top-meta";
+      if (cat) {
+        const catSpan = document.createElement("span");
+        catSpan.className = "catalog-cat-tag";
+        catSpan.textContent = cat;
+        meta.appendChild(catSpan);
+      } else {
+        meta.appendChild(document.createElement("span"));
+      }
+      const durSpan = document.createElement("span");
+      durSpan.className = "catalog-dur-tag";
+      durSpan.textContent = `${Math.max(5, Number(svc.durationMinutes || 30))} min`;
+      meta.appendChild(durSpan);
+      body.appendChild(meta);
+
+      const title = document.createElement("div");
+      title.className = "catalog-name";
+      title.textContent = String(svc.name || "Serviço").trim();
+      body.appendChild(title);
+
+      if (desc) {
+        const descEl = document.createElement("div");
+        descEl.className = "catalog-desc";
+        descEl.textContent = desc;
+        body.appendChild(descEl);
+      }
+
+      const footer = document.createElement("div");
+      footer.className = "catalog-footer";
+
+      const price = document.createElement("div");
+      price.className = "catalog-price";
+      price.textContent = formatBRL(svc.price);
+
+      const selectPill = document.createElement("span");
+      selectPill.className = "catalog-select-pill";
+      selectPill.textContent = isSelected ? "✓ Selecionado" : "Selecionar";
+
+      footer.appendChild(price);
+      footer.appendChild(selectPill);
+      body.appendChild(footer);
+      card.appendChild(body);
+
+      card.addEventListener("click", () => toggleServiceSelection(svc));
+      return card;
+    }
+
+    function renderServiceCatalog() {
+      const services = Array.isArray(profile?.services) ? profile.services : [];
+      const categories = getServiceCategories(services);
+
+      if (activeCatalogCategory !== "ALL" && !categories.some((c) => c.toLowerCase() === activeCatalogCategory.toLowerCase())) {
+        activeCatalogCategory = "ALL";
+      }
+
+      categoryFilterRow.replaceChildren();
+      if (categories.length > 0) {
+        categoryFilterRow.classList.remove("hidden");
+        const allBtn = document.createElement("button");
+        allBtn.type = "button";
+        allBtn.className = "cat-pill" + (activeCatalogCategory === "ALL" ? " active" : "");
+        allBtn.textContent = "Todos";
+        allBtn.addEventListener("click", () => {
+          activeCatalogCategory = "ALL";
+          renderServiceCatalog();
+        });
+        categoryFilterRow.appendChild(allBtn);
+
+        categories.forEach((cat) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "cat-pill" + (activeCatalogCategory.toLowerCase() === cat.toLowerCase() ? " active" : "");
+          btn.textContent = cat;
+          btn.addEventListener("click", () => {
+            activeCatalogCategory = cat;
+            renderServiceCatalog();
+          });
+          categoryFilterRow.appendChild(btn);
+        });
+      } else {
+        categoryFilterRow.classList.add("hidden");
+      }
+
+      catalogContainer.replaceChildren();
+      if (services.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "section-sub";
+        empty.textContent = "Nenhum serviço cadastrado para agendamento online no momento.";
+        catalogContainer.appendChild(empty);
+        return;
+      }
+
+      const groups = groupServicesByCategory(services, activeCatalogCategory);
+      const showGroupHeaders = categories.length > 0 && activeCatalogCategory === "ALL";
+
+      groups.forEach((grp) => {
+        if (showGroupHeaders && grp.category) {
+          const h3 = document.createElement("h3");
+          h3.className = "category-group-title";
+          h3.textContent = grp.category;
+          catalogContainer.appendChild(h3);
+        } else if (showGroupHeaders && groups.length > 1) {
+          const h3 = document.createElement("h3");
+          h3.className = "category-group-title";
+          h3.textContent = "Outros serviços";
+          catalogContainer.appendChild(h3);
+        }
+        const grid = document.createElement("div");
+        grid.className = "services-grid";
+        grp.items.forEach((svc) => grid.appendChild(createServiceCardEl(svc)));
+        catalogContainer.appendChild(grid);
+      });
+    }
+
+    function renderTeamShowcase() {
+      const onlineProfs = getOnlineProfessionals(profile);
+      const hasProfs = onlineProfs.length > 0;
+      teamSection.classList.toggle("hidden", !hasProfs);
+      navTeamLink.classList.toggle("hidden", !hasProfs);
+      mobileTeamLink.classList.toggle("hidden", !hasProfs);
+      if (!hasProfs) return;
+
+      teamSectionSub.textContent = onlineProfs.length === 1
+        ? "Atendimento realizado pelo profissional disponível abaixo."
+        : "Toque em um profissional para consultar a agenda ou deixe sem preferência.";
+
+      teamShowcaseGrid.replaceChildren();
+      onlineProfs.forEach((prof) => {
+        const isSelected = selectedProfessional && selectedProfessional.id === prof.id;
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "team-card" + (isSelected ? " selected" : "");
+
+        const avatar = document.createElement("span");
+        avatar.className = "team-avatar";
+        avatar.style.background = sanitizeHexColor(prof.colorHex, "#FF7A1A");
+        const photoSrc = sanitizeImageSrc(prof.photoDataUrl);
+        if (photoSrc) {
+          const img = document.createElement("img");
+          img.src = photoSrc;
+          img.alt = prof.name.trim();
+          avatar.appendChild(img);
+        } else {
+          avatar.textContent = prof.name.trim().charAt(0).toUpperCase();
+        }
+
+        const info = document.createElement("div");
+        info.className = "team-info";
+        const nameEl = document.createElement("div");
+        nameEl.className = "team-name";
+        nameEl.textContent = prof.name.trim();
+        info.appendChild(nameEl);
+
+        if (typeof prof.specialty === "string" && prof.specialty.trim()) {
+          const spec = document.createElement("div");
+          spec.className = "team-spec";
+          spec.textContent = prof.specialty.trim();
+          info.appendChild(spec);
+        }
+
+        const badge = document.createElement("span");
+        badge.className = "team-badge";
+        badge.textContent = isSelected ? "✓ Selecionado na agenda" : "Ver horários disponíveis →";
+        info.appendChild(badge);
+
+        card.appendChild(avatar);
+        card.appendChild(info);
+        card.addEventListener("click", () => {
+          selectedProfessional = prof;
+          selectedTime = "";
+          renderTeamShowcase();
+          renderProfessionals();
+          renderSummaryWidgets();
+          if (selectedServices.length > 0) {
+            goToStep("datetime", false);
+          }
+          document.getElementById("agendar").scrollIntoView({ behavior: "smooth" });
+        });
+        teamShowcaseGrid.appendChild(card);
+      });
+    }
+
+    function renderWizardServices() {
+      const list = Array.isArray(profile?.services) ? profile.services : [];
+      wizardServicesList.replaceChildren();
+
+      if (list.length === 0) {
+        const p = document.createElement("p");
+        p.className = "step-hint";
+        p.textContent = "Nenhum serviço disponível para agendamento online.";
+        wizardServicesList.appendChild(p);
+        servicesContinueBtn.disabled = true;
+        return;
+      }
+
+      list.forEach((svc) => {
+        const isSelected = selectedServices.some((s) => String(s.id) === String(svc.id));
+        const photoSrc = sanitizeImageSrc(svc.photoDataUrl);
+
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "wizard-service-row" + (isSelected ? " selected" : "");
+        row.setAttribute("aria-pressed", isSelected ? "true" : "false");
+
+        const left = document.createElement("div");
+        left.style.display = "flex";
+        left.style.alignItems = "center";
+        left.style.gap = "12px";
+        left.style.minWidth = "0";
+        left.style.flex = "1";
+
+        if (photoSrc) {
+          const thumb = document.createElement("img");
+          thumb.className = "wizard-service-thumb";
+          thumb.src = photoSrc;
+          thumb.alt = String(svc.name || "Serviço");
+          left.appendChild(thumb);
+        }
+
+        const textWrap = document.createElement("div");
+        textWrap.style.minWidth = "0";
+        const nameEl = document.createElement("div");
+        nameEl.style.fontSize = "14.5px";
+        nameEl.style.fontWeight = "700";
+        nameEl.textContent = String(svc.name || "Serviço").trim();
+        const metaEl = document.createElement("div");
+        metaEl.style.fontSize = "12px";
+        metaEl.style.color = "var(--text-soft)";
+        metaEl.textContent = `${Math.max(5, Number(svc.durationMinutes || 30))} min · ${formatBRL(svc.price)}`;
+        textWrap.appendChild(nameEl);
+        textWrap.appendChild(metaEl);
+        left.appendChild(textWrap);
+
+        const check = document.createElement("span");
+        check.className = "wizard-check";
+        check.setAttribute("aria-hidden", "true");
+        check.textContent = isSelected ? "✓" : "";
+
+        row.appendChild(left);
+        row.appendChild(check);
+        row.addEventListener("click", () => toggleServiceSelection(svc));
+        wizardServicesList.appendChild(row);
+      });
+
+      servicesContinueBtn.disabled = selectedServices.length === 0;
+    }
+
+    function renderProfessionals() {
+      professionalsContainer.replaceChildren();
+      const list = getOnlineProfessionals(profile);
+
+      list.forEach((prof) => {
+        const isSelected = selectedProfessional && selectedProfessional.id === prof.id;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "prof-item" + (isSelected ? " selected" : "");
+
+        const left = document.createElement("div");
+        left.className = "prof-left";
+
+        const avatar = document.createElement("span");
+        avatar.className = "prof-avatar";
+        avatar.style.background = sanitizeHexColor(prof.colorHex, "#FF7A1A");
+        const photoSrc = sanitizeImageSrc(prof.photoDataUrl);
+        if (photoSrc) {
+          const img = document.createElement("img");
+          img.src = photoSrc;
+          img.alt = prof.name.trim();
+          avatar.appendChild(img);
+        } else {
+          avatar.textContent = prof.name.trim().charAt(0).toUpperCase();
+        }
+
+        const info = document.createElement("div");
+        info.style.minWidth = "0";
+        const nameEl = document.createElement("div");
+        nameEl.style.fontSize = "14.5px";
+        nameEl.style.fontWeight = "800";
+        nameEl.textContent = prof.name.trim();
+        info.appendChild(nameEl);
+
+        if (typeof prof.specialty === "string" && prof.specialty.trim() !== "") {
+          const specEl = document.createElement("div");
+          specEl.style.fontSize = "12px";
+          specEl.style.color = "var(--text-soft)";
+          specEl.textContent = prof.specialty.trim();
+          info.appendChild(specEl);
+        }
+
+        left.appendChild(avatar);
+        left.appendChild(info);
+
+        const radio = document.createElement("span");
+        radio.className = "prof-radio";
+
+        btn.appendChild(left);
+        btn.appendChild(radio);
+        btn.addEventListener("click", () => {
+          selectedProfessional = prof;
+          selectedTime = "";
+          renderTeamShowcase();
+          renderProfessionals();
+          renderSummaryWidgets();
+        });
+        professionalsContainer.appendChild(btn);
+      });
+
+      if (list.length > 1) {
+        const anyBtn = document.createElement("button");
+        anyBtn.type = "button";
+        anyBtn.className = "prof-item" + (selectedProfessional === null ? " selected" : "");
+
+        const left = document.createElement("div");
+        left.className = "prof-left";
+        const avatar = document.createElement("span");
+        avatar.className = "prof-avatar";
+        avatar.style.background = "#747484";
+        avatar.textContent = "⇄";
+        const info = document.createElement("div");
+        const n = document.createElement("div");
+        n.style.fontSize = "14.5px";
+        n.style.fontWeight = "800";
+        n.textContent = "Sem preferência";
+        const s = document.createElement("div");
+        s.style.fontSize = "12px";
+        s.style.color = "var(--text-soft)";
+        s.textContent = "Qualquer profissional disponível no horário";
+        info.appendChild(n);
+        info.appendChild(s);
+        left.appendChild(avatar);
+        left.appendChild(info);
+
+        const radio = document.createElement("span");
+        radio.className = "prof-radio";
+        anyBtn.appendChild(left);
+        anyBtn.appendChild(radio);
+        anyBtn.addEventListener("click", () => {
+          selectedProfessional = null;
+          selectedTime = "";
+          renderTeamShowcase();
+          renderProfessionals();
+          renderSummaryWidgets();
+        });
+        professionalsContainer.appendChild(anyBtn);
+      }
+    }
+
+    function ensureValidSelectedDate() {
+      const bounds = getDateBounds(profile);
+      if (selectedDate) {
+        const parsed = parseIsoDate(selectedDate);
+        if (isDaySelectable(parsed, bounds)) return;
+      }
+      const { totalDuration } = getServiceTotals(selectedServices);
+      selectedDate = findFirstAvailableDate(profile, Math.max(5, totalDuration || 30), selectedProfessional, localOptimisticBusy);
+      if (selectedDate) {
+        const d = parseIsoDate(selectedDate);
+        viewYear = d.getFullYear();
+        viewMonth = d.getMonth();
+      }
+    }
+
+    function renderCalendar() {
+      ensureValidSelectedDate();
+      const bounds = getDateBounds(profile);
+      calendarMonthLabel.textContent = `${monthNames[viewMonth]} de ${viewYear}`;
+
+      const minYM = bounds.today.getFullYear() * 12 + bounds.today.getMonth();
+      const maxYM = bounds.maxDate.getFullYear() * 12 + bounds.maxDate.getMonth();
+      const curYM = viewYear * 12 + viewMonth;
+      prevMonthBtn.disabled = curYM <= minYM;
+      nextMonthBtn.disabled = curYM >= maxYM;
+
+      calendarGrid.replaceChildren();
+      const firstOfMonth = new Date(viewYear, viewMonth, 1);
+      const leadingBlanks = firstOfMonth.getDay();
+      const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+      const todayIso = toIsoDate(bounds.today);
+
+      for (let i = 0; i < leadingBlanks; i++) {
+        calendarGrid.appendChild(document.createElement("span"));
+      }
+
+      for (let dayNum = 1; dayNum <= daysInMonth; dayNum++) {
+        const dateObj = new Date(viewYear, viewMonth, dayNum);
+        const iso = toIsoDate(dateObj);
+        const selectable = isDaySelectable(dateObj, bounds);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cal-day" + (iso === todayIso ? " today" : "") + (iso === selectedDate ? " selected" : "");
+        btn.textContent = String(dayNum);
+        btn.disabled = !selectable;
+        if (selectable) {
+          btn.addEventListener("click", () => {
+            selectedDate = iso;
+            selectedTime = "";
+            slotsLiveAlert.classList.add("hidden");
+            renderCalendar();
+            renderSlots();
+            renderSummaryWidgets();
+          });
+        }
+        calendarGrid.appendChild(btn);
+      }
+    }
+
     function renderSlots() {
-      slotsContainer.innerHTML = "";
+      slotsContainer.replaceChildren();
       if (!selectedDate) {
         slotsDayTitle.textContent = "Horários";
-        slotsContainer.innerHTML = `<p class="empty-msg">Nenhuma data disponível configurada.</p>`;
+        const empty = document.createElement("p");
+        empty.className = "step-hint";
+        empty.textContent = "Nenhuma data disponível configurada.";
+        slotsContainer.appendChild(empty);
         dateTimeContinueBtn.disabled = true;
         return;
       }
@@ -1513,18 +3170,20 @@
       const dObj = parseIsoDate(selectedDate);
       const dd = String(dObj.getDate()).padStart(2, "0");
       const mm = String(dObj.getMonth() + 1).padStart(2, "0");
-      const week = weekdayNamesFull[dObj.getDay()].slice(0, 3);
+      const week = WEEKDAY_NAMES_FULL[dObj.getDay()].slice(0, 3);
       slotsDayTitle.textContent = `Horários — ${dd}/${mm} (${week})`;
 
+      const onlineProfs = getOnlineProfessionals(profile);
       if (selectedProfessional) {
         dateTimeContextHint.textContent = `Agenda de ${selectedProfessional.name.trim()} · horários ocupados ficam bloqueados.`;
-      } else if (getOnlineProfessionals().length > 0) {
+      } else if (onlineProfs.length > 1) {
         dateTimeContextHint.textContent = "Sem preferência · exibindo horários com pelo menos um profissional livre.";
       } else {
         dateTimeContextHint.textContent = "Horários já ocupados ficam bloqueados automaticamente.";
       }
 
-      const slotStates = computeSlotStatesForDate(selectedDate);
+      const { totalDuration } = getServiceTotals(selectedServices);
+      const slotStates = computeSlotStatesForDate(profile, totalDuration, selectedProfessional, selectedDate, localOptimisticBusy);
       const freeSlots = slotStates.filter((s) => !s.busy);
 
       if (selectedTime && !freeSlots.some((s) => s.time === selectedTime)) {
@@ -1537,7 +3196,10 @@
 
       if (slotStates.length === 0) {
         selectedTime = "";
-        slotsContainer.innerHTML = `<p class="empty-msg">Nenhum horário restante disponível para este dia. Selecione outra data no calendário.</p>`;
+        const empty = document.createElement("p");
+        empty.className = "step-hint";
+        empty.textContent = "Nenhum horário restante disponível para este dia. Selecione outra data.";
+        slotsContainer.appendChild(empty);
         dateTimeContinueBtn.disabled = true;
         return;
       }
@@ -1547,18 +3209,26 @@
       slotStates.forEach((slot) => {
         const btn = document.createElement("button");
         btn.type = "button";
+        const timeSpan = document.createElement("span");
+        timeSpan.className = "slot-time";
+        timeSpan.textContent = slot.time;
+        btn.appendChild(timeSpan);
+
         if (slot.busy) {
           btn.className = "slot-btn busy";
           btn.disabled = true;
           btn.title = "Horário já ocupado";
-          btn.innerHTML = `<span class="slot-time">${slot.time}</span><span class="slot-busy-tag">Ocupado</span>`;
+          const tag = document.createElement("span");
+          tag.className = "slot-busy-tag";
+          tag.textContent = "Ocupado";
+          btn.appendChild(tag);
         } else {
           btn.className = "slot-btn" + (selectedTime === slot.time ? " selected" : "");
-          btn.innerHTML = `<span class="slot-time">${slot.time}</span>`;
           btn.addEventListener("click", () => {
             slotsLiveAlert.classList.add("hidden");
             selectedTime = slot.time;
             renderSlots();
+            renderSummaryWidgets();
           });
         }
         grid.appendChild(btn);
@@ -1567,283 +3237,301 @@
 
       if (freeSlots.length === 0) {
         const note = document.createElement("p");
-        note.className = "empty-msg";
-        note.style.paddingTop = "8px";
-        note.textContent = "Todos os horários deste dia estão ocupados para a duração selecionada.";
+        note.className = "step-hint";
+        note.style.marginTop = "8px";
+        note.textContent = "Todos os horários deste dia estão ocupados para a duração total selecionada.";
         slotsContainer.appendChild(note);
       }
 
       dateTimeContinueBtn.disabled = !selectedTime;
     }
 
-    function buildSummaryHtml() {
-      const { totalDuration, totalPrice } = getServiceTotals();
-      const [y, m, d] = selectedDate.split("-");
-      const dateObj = parseIsoDate(selectedDate);
-      const dayLabel = `${weekdayNamesFull[dateObj.getDay()]}, ${d}/${m}/${y}`;
-      const profLabel = selectedProfessional
-        ? selectedProfessional.name.trim()
-        : (getOnlineProfessionals().length > 0 ? "Sem preferência" : "");
+    function createSummaryRow(label, value) {
+      const row = document.createElement("div");
+      row.className = "summary-row";
+      const lEl = document.createElement("span");
+      lEl.className = "summary-label";
+      lEl.textContent = label;
+      const vEl = document.createElement("span");
+      vEl.className = "summary-value";
+      vEl.textContent = value;
+      row.appendChild(lEl);
+      row.appendChild(vEl);
+      return row;
+    }
 
-      const wrapper = document.createElement("div");
-      wrapper.style.display = "flex";
-      wrapper.style.flexDirection = "column";
-      wrapper.style.gap = "8px";
+    function buildSummaryDom(includeClientDetails = false) {
+      const { count, totalDuration, totalPrice } = getServiceTotals(selectedServices);
+      const wrap = document.createElement("div");
+      wrap.style.display = "flex";
+      wrap.style.flexDirection = "column";
+      wrap.style.gap = "9px";
 
-      if (profLabel) {
-        const row = document.createElement("div");
-        row.className = "summary-row";
-        row.innerHTML = `<span class="summary-label">Profissional</span><span class="summary-value"></span>`;
-        row.querySelector(".summary-value").textContent = profLabel;
-        wrapper.appendChild(row);
+      if (count === 0) {
+        const p = document.createElement("p");
+        p.className = "step-hint";
+        p.textContent = "Selecione um ou mais serviços para iniciar seu agendamento.";
+        wrap.appendChild(p);
+        return wrap;
       }
-
-      const dateRow = document.createElement("div");
-      dateRow.className = "summary-row";
-      dateRow.innerHTML = `<span class="summary-label">Data e horário</span><span class="summary-value"></span>`;
-      dateRow.querySelector(".summary-value").textContent = `${dayLabel} às ${selectedTime} (${totalDuration} min)`;
-      wrapper.appendChild(dateRow);
-
-      const div1 = document.createElement("div");
-      div1.className = "summary-divider";
-      wrapper.appendChild(div1);
 
       selectedServices.forEach((svc) => {
-        const sRow = document.createElement("div");
-        sRow.className = "summary-row";
-        sRow.innerHTML = `<span class="summary-label"></span><span class="summary-value"></span>`;
-        sRow.querySelector(".summary-label").textContent = `${svc.name || "Serviço"} (${Number(svc.durationMinutes || 30)} min)`;
-        sRow.querySelector(".summary-value").textContent = formatBRL(svc.price);
-        wrapper.appendChild(sRow);
+        wrap.appendChild(
+          createSummaryRow(
+            `${String(svc.name || "Serviço").trim()} (${Math.max(5, Number(svc.durationMinutes || 30))} min)`,
+            formatBRL(svc.price)
+          )
+        );
       });
 
-      const div2 = document.createElement("div");
-      div2.className = "summary-divider";
-      wrapper.appendChild(div2);
+      const onlineProfs = getOnlineProfessionals(profile);
+      if (onlineProfs.length > 0) {
+        const profName = selectedProfessional ? selectedProfessional.name.trim() : "Sem preferência";
+        wrap.appendChild(createSummaryRow("Profissional", profName));
+      }
 
-      const totRow = document.createElement("div");
-      totRow.className = "summary-total-row";
-      totRow.innerHTML = `<span>Valor total</span><span class="summary-total-price">${formatBRL(totalPrice)}</span>`;
-      wrapper.appendChild(totRow);
+      if (selectedDate && selectedTime) {
+        const [y, m, d] = selectedDate.split("-");
+        const dObj = parseIsoDate(selectedDate);
+        const dayStr = `${WEEKDAY_NAMES_FULL[dObj.getDay()]}, ${d}/${m}/${y} às ${selectedTime}`;
+        wrap.appendChild(createSummaryRow("Data e horário", dayStr));
+      } else if (selectedDate) {
+        const [y, m, d] = selectedDate.split("-");
+        wrap.appendChild(createSummaryRow("Data escolhida", `${d}/${m}/${y}`));
+      }
 
-      return wrapper;
+      if (includeClientDetails) {
+        const nameVal = clientNameInput.value.trim();
+        const phoneVal = clientPhoneInput.value.trim();
+        const notesVal = clientNotesInput.value.trim();
+        if (nameVal) wrap.appendChild(createSummaryRow("Cliente", nameVal));
+        if (phoneVal) wrap.appendChild(createSummaryRow("WhatsApp", phoneVal));
+        if (notesVal) wrap.appendChild(createSummaryRow("Observações", notesVal));
+      }
+
+      const div = document.createElement("div");
+      div.className = "summary-divider";
+      wrap.appendChild(div);
+
+      wrap.appendChild(createSummaryRow("Duração total", `${totalDuration} min`));
+
+      const totalRow = document.createElement("div");
+      totalRow.className = "summary-total-row";
+      const tl = document.createElement("span");
+      tl.textContent = "Total estimado";
+      const tv = document.createElement("span");
+      tv.className = "summary-total-price";
+      tv.textContent = formatBRL(totalPrice);
+      totalRow.appendChild(tl);
+      totalRow.appendChild(tv);
+      wrap.appendChild(totalRow);
+
+      return wrap;
     }
 
-    function renderConfirmSummary() {
-      summaryBox.innerHTML = "";
-      summaryBox.appendChild(buildSummaryHtml());
+    function renderSummaryWidgets() {
+      desktopSidebarContent.replaceChildren(buildSummaryDom(currentStepKey === "review"));
+      if (currentStepKey === "review") {
+        reviewSummaryBox.replaceChildren(buildSummaryDom(true));
+      }
+
+      const { count, totalDuration, totalPrice } = getServiceTotals(selectedServices);
+      const isSuccessVisible = !successBox.classList.contains("hidden");
+      const shouldShowMobileBar = profile && count > 0 && !isSuccessVisible;
+      mobileSummaryBar.classList.toggle("hidden", !shouldShowMobileBar);
+      if (shouldShowMobileBar) {
+        mobileBarTitle.textContent = count === 1 ? selectedServices[0].name.trim() : `${count} serviços selecionados`;
+        mobileBarSub.textContent = `${totalDuration} min · ${formatBRL(totalPrice)} · Toque para detalhes`;
+        mobileExpandedPanel.replaceChildren(buildSummaryDom(currentStepKey === "review"));
+        mobileExpandedPanel.classList.toggle("hidden", !mobileSummaryExpanded);
+        mobileBarCta.textContent = currentStepKey === "review" ? "Ir para revisão ↑" : "Avançar →";
+      }
     }
 
-    function showError(msg) {
-      formError.textContent = msg;
-      formError.classList.remove("hidden");
-    }
+    function renderStepper() {
+      const steps = getBookingStepSequence(profile);
+      const activeIdx = steps.findIndex((s) => s.key === currentStepKey);
+      stepperNav.replaceChildren();
+      steps.forEach((step, idx) => {
+        const isDone = idx < activeIdx;
+        const isActive = idx === activeIdx;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "step-item" + (isActive ? " active" : "") + (isDone ? " done clickable" : "");
 
-    function clearError() {
-      formError.classList.add("hidden");
-    }
+        const dot = document.createElement("span");
+        dot.className = "step-dot";
+        dot.textContent = isDone ? "✓" : String(idx + 1);
 
-    // Navigation bindings
-    servicesContinueBtn.addEventListener("click", () => {
-      if (selectedServices.length === 0) return;
-      if (getOnlineProfessionals().length > 0) {
-        goToStep("professional");
-      } else {
-        goToStep("datetime");
-      }
-    });
+        const label = document.createElement("span");
+        label.className = "step-label";
+        label.textContent = step.label;
 
-    profBackBtn.addEventListener("click", () => goToStep("services"));
-    profContinueBtn.addEventListener("click", () => goToStep("datetime"));
-
-    prevMonthBtn.addEventListener("click", () => {
-      if (prevMonthBtn.disabled) return;
-      viewMonth -= 1;
-      if (viewMonth < 0) {
-        viewMonth = 11;
-        viewYear -= 1;
-      }
-      renderCalendar();
-    });
-
-    nextMonthBtn.addEventListener("click", () => {
-      if (nextMonthBtn.disabled) return;
-      viewMonth += 1;
-      if (viewMonth > 11) {
-        viewMonth = 0;
-        viewYear += 1;
-      }
-      renderCalendar();
-    });
-
-    dateTimeBackBtn.addEventListener("click", () => {
-      if (getOnlineProfessionals().length > 0) {
-        goToStep("professional");
-      } else {
-        goToStep("services");
-      }
-    });
-
-    dateTimeContinueBtn.addEventListener("click", () => {
-      if (!selectedDate || !selectedTime) return;
-      clearError();
-      goToStep("confirm");
-    });
-
-    confirmBackBtn.addEventListener("click", () => goToStep("datetime"));
-
-    stepPanelConfirm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      clearError();
-
-      if (document.getElementById("honeypotWebsite").value.trim() !== "") {
-        return;
-      }
-
-      const cooldownKey = `marqei_last_submit_${slug}`;
-      const lastSubmit = Number(localStorage.getItem(cooldownKey) || "0");
-      if (Date.now() - lastSubmit < 60000) {
-        showError("Aguarde 1 minuto antes de enviar outra solicitação.");
-        return;
-      }
-
-      if (selectedServices.length === 0 || !selectedDate || !selectedTime) {
-        showError("Selecione pelo menos um serviço, data e horário disponível.");
-        return;
-      }
-
-      const clientName = document.getElementById("clientName").value.trim();
-      const clientPhone = document.getElementById("clientPhone").value.trim();
-      const notes = document.getElementById("clientNotes").value.trim();
-
-      if (clientName.length < 2 || clientName.length > 80) {
-        showError("Informe seu nome completo (mínimo de 2 caracteres).");
-        return;
-      }
-      if (!/^[0-9+()\-\s]{8,20}$/.test(clientPhone)) {
-        showError("Informe um WhatsApp/telefone válido com DDD.");
-        return;
-      }
-
-      submitBtn.disabled = true;
-      submitBtn.textContent = "Verificando disponibilidade...";
-
-      try {
-        // Re-fetch public profile right before creating request to avoid race-condition double booking
-        const freshSnap = await getDoc(doc(db, "public_booking", slug));
-        if (!freshSnap.exists() || !freshSnap.data() || freshSnap.data().enabled !== true) {
-          showUnavailable("O estabelecimento desativou temporariamente este link.");
-          return;
+        btn.appendChild(dot);
+        btn.appendChild(label);
+        if (isDone) {
+          btn.addEventListener("click", () => goToStep(step.key, false));
         }
-        profile = freshSnap.data();
+        stepperNav.appendChild(btn);
+      });
+    }
 
-        const { totalDuration, totalPrice } = getServiceTotals();
-        if (!isSpecificSlotFree(selectedDate, selectedTime, totalDuration, selectedProfessional)) {
-          selectedTime = "";
-          slotsLiveAlert.textContent = "Este horário acabou de ser ocupado. Por favor, escolha outro horário livre.";
-          slotsLiveAlert.classList.remove("hidden");
-          goToStep("datetime");
-          return;
-        }
+    function goToStep(stepKey, shouldScroll = true) {
+      const steps = getBookingStepSequence(profile);
+      if (!steps.some((s) => s.key === stepKey)) {
+        stepKey = steps[0].key;
+      }
+      currentStepKey = stepKey;
+      renderStepper();
 
-        submitBtn.textContent = "Enviando solicitação...";
+      stepPanelServices.classList.toggle("hidden", stepKey !== "services");
+      stepPanelProfessional.classList.toggle("hidden", stepKey !== "professional");
+      stepPanelDateTime.classList.toggle("hidden", stepKey !== "datetime");
+      stepPanelDetails.classList.toggle("hidden", stepKey !== "details");
+      stepPanelReview.classList.toggle("hidden", stepKey !== "review");
 
-        const normalizedItems = selectedServices.slice(0, 20).map((svc) => ({
-          serviceId: String(svc.id || "custom").slice(0, 80),
-          name: String(svc.name || "Serviço").trim().slice(0, 80),
-          price: Math.max(0, Number(svc.price || 0)),
-          durationMinutes: Math.max(5, Math.min(720, Math.round(Number(svc.durationMinutes || 30))))
-        }));
+      if (stepKey === "services") renderWizardServices();
+      if (stepKey === "professional") renderProfessionals();
+      if (stepKey === "datetime") {
+        renderCalendar();
+        renderSlots();
+      }
+      if (stepKey === "review") {
+        reviewSummaryBox.replaceChildren(buildSummaryDom(true));
+      }
+      renderSummaryWidgets();
 
-        const joinedServiceId = (normalizedItems.map((s) => s.serviceId).filter(Boolean).join(",") || "custom").slice(0, 240);
-        const joinedServiceName = (normalizedItems.map((s) => s.name).filter(Boolean).join(" + ") || "Atendimento").slice(0, 240);
+      if (shouldScroll) {
+        document.getElementById("agendar").scrollIntoView({ behavior: "smooth" });
+      }
+    }
 
-        const payload = {
-          slug,
-          ownerUid: profile.ownerUid,
-          clientName,
-          clientPhone,
-          serviceId: joinedServiceId,
-          serviceName: joinedServiceName,
-          servicePrice: Math.min(100000, Number(totalPrice.toFixed(2))),
-          durationMinutes: Math.max(5, Math.min(720, Math.round(totalDuration))),
-          services: normalizedItems,
-          date: selectedDate,
-          time: selectedTime,
-          notes: notes.slice(0, 300),
-          status: "pendente",
-          source: "web_link",
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp()
-        };
-
-        if (selectedProfessional) {
-          payload.professionalId = String(selectedProfessional.id).slice(0, 128);
-          payload.professionalName = String(selectedProfessional.name).trim().slice(0, 80);
-        }
-
-        await addDoc(collection(db, "public_booking", slug, "requests"), payload);
-
-        // Immediately block this slot locally too
-        localOptimisticBusy.push({
-          date: selectedDate,
-          startTime: selectedTime,
-          durationMinutes: payload.durationMinutes,
-          professionalId: selectedProfessional ? String(selectedProfessional.id).trim() : ""
+    function renderFooterAndGallery() {
+      const gallery = Array.isArray(profile.galleryPhotos)
+        ? profile.galleryPhotos.map(sanitizeImageSrc).filter(Boolean).slice(0, 4)
+        : [];
+      galleryGrid.replaceChildren();
+      if (gallery.length > 0) {
+        gallerySection.classList.remove("hidden");
+        gallery.forEach((src, i) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "gallery-btn";
+          btn.setAttribute("aria-label", `Ampliar foto ${i + 1} do espaço`);
+          const img = document.createElement("img");
+          img.src = src;
+          img.alt = `Foto ${i + 1} do estabelecimento`;
+          img.loading = "lazy";
+          btn.appendChild(img);
+          btn.addEventListener("click", () => {
+            lightboxImg.src = src;
+            lightboxOverlay.classList.remove("hidden");
+          });
+          galleryGrid.appendChild(btn);
         });
-        localStorage.setItem(cooldownKey, String(Date.now()));
-
-        successSummaryCard.innerHTML = "";
-        successSummaryCard.appendChild(buildSummaryHtml());
-
-        bookingFlow.classList.add("hidden");
-        successBox.classList.remove("hidden");
-        window.scrollTo({ top: 0, behavior: "smooth" });
-      } catch (err) {
-        console.error(err);
-        showError("Não foi possível enviar sua solicitação. Tente novamente em instantes.");
-      } finally {
-        submitBtn.disabled = false;
-        submitBtn.textContent = "Confirmar solicitação →";
+      } else {
+        gallerySection.classList.add("hidden");
       }
-    });
 
-    newRequestBtn.addEventListener("click", () => {
-      successBox.classList.add("hidden");
-      bookingFlow.classList.remove("hidden");
-      stepPanelConfirm.reset();
-      selectedTime = "";
-      slotsLiveAlert.classList.add("hidden");
-      goToStep("services");
-    });
+      const bizName = (profile.businessName || "Estabelecimento").trim();
+      const subtitle = (profile.businessSubtitle || "").trim();
+      const address = (profile.businessAddress || profile.address || "").trim();
+      footerBizName.textContent = bizName;
+
+      if (subtitle) {
+        footerBizDesc.textContent = subtitle;
+        footerBizDesc.classList.remove("hidden");
+      } else {
+        footerBizDesc.classList.add("hidden");
+      }
+
+      footerBizAddress.replaceChildren();
+      const mapsHref = buildMapsHref(address);
+      if (address && mapsHref) {
+        const addrLink = document.createElement("a");
+        addrLink.href = mapsHref;
+        addrLink.target = "_blank";
+        addrLink.rel = "noopener noreferrer";
+        addrLink.className = "footer-address-link";
+        addrLink.setAttribute("aria-label", `Abrir endereço ${address} no Google Maps`);
+        addrLink.textContent = `📍 ${address} · Ver no Google Maps ↗`;
+        footerBizAddress.appendChild(addrLink);
+        footerBizAddress.classList.remove("hidden");
+      } else if (address) {
+        footerBizAddress.textContent = `📍 ${address}`;
+        footerBizAddress.classList.remove("hidden");
+      } else {
+        footerBizAddress.classList.add("hidden");
+      }
+
+      footerHoursText.textContent = formatWorkingSchedule(profile.workingDays, profile.startHour, profile.endHour);
+
+      footerContactRow.replaceChildren();
+      if (mapsHref) {
+        const mapBtn = document.createElement("a");
+        mapBtn.href = mapsHref;
+        mapBtn.target = "_blank";
+        mapBtn.rel = "noopener noreferrer";
+        mapBtn.className = "contact-pill-btn";
+        mapBtn.textContent = "Abrir no Google Maps ↗";
+        footerContactRow.appendChild(mapBtn);
+      }
+      const waHref = buildWhatsappHref(profile.whatsapp || profile.businessWhatsapp);
+      if (waHref) {
+        const waLink = document.createElement("a");
+        waLink.href = waHref;
+        waLink.target = "_blank";
+        waLink.rel = "noopener noreferrer";
+        waLink.className = "contact-pill-btn whatsapp";
+        waLink.textContent = "WhatsApp";
+        footerContactRow.appendChild(waLink);
+      }
+
+      const igInfo = buildInstagramInfo(profile.instagram || profile.businessInstagram);
+      if (igInfo) {
+        const igLink = document.createElement("a");
+        igLink.href = igInfo.href;
+        igLink.target = "_blank";
+        igLink.rel = "noopener noreferrer";
+        igLink.className = "contact-pill-btn";
+        igLink.textContent = `Instagram ${igInfo.label}`;
+        footerContactRow.appendChild(igLink);
+      }
+
+      footerContactRow.classList.toggle("hidden", footerContactRow.children.length === 0);
+    }
 
     function applyProfileSnapshot(snapData) {
       profile = snapData;
       if (!profile || profile.enabled !== true) {
-        showUnavailable("O estabelecimento desativou temporariamente este link de agendamento.");
+        showUnavailable(
+          "Agendamento indisponível",
+          "O estabelecimento desativou temporariamente este link de agendamento."
+        );
         return;
       }
 
-      businessNameEl.textContent = profile.businessName || "Agendamento Online";
-      businessSubtitleEl.textContent = profile.businessSubtitle || "Escolha os serviços e horário disponível";
-      document.title = `${businessNameEl.textContent} — Agendamento Online`;
+      applyAdaptiveTheme(profile);
+      reconcileSelectionsWithProfile();
 
       loadingBox.classList.add("hidden");
       unavailableBox.classList.add("hidden");
-      if (successBox.classList.contains("hidden")) {
-        bookingFlow.classList.remove("hidden");
-      }
+      storefrontContent.classList.remove("hidden");
 
-      const steps = getVisibleSteps();
-      if (!steps.some((s) => s.key === currentStepKey)) {
-        currentStepKey = steps[0].key;
-      }
+      renderHeroAndHeader();
+      renderServiceCatalog();
+      renderTeamShowcase();
+      renderFooterAndGallery();
 
-      if (currentStepKey === "confirm") {
-        const { totalDuration } = getServiceTotals();
-        if (!isSpecificSlotFree(selectedDate, selectedTime, totalDuration, selectedProfessional)) {
+      if (currentStepKey === "review" || currentStepKey === "details") {
+        const { totalDuration } = getServiceTotals(selectedServices);
+        if (selectedServices.length === 0) {
+          goToStep("services", false);
+          return;
+        }
+        if (!selectedDate || !selectedTime || !isSpecificSlotFree(profile, selectedDate, selectedTime, totalDuration, selectedProfessional, localOptimisticBusy)) {
           selectedTime = "";
-          slotsLiveAlert.textContent = "Este horário acabou de ficar ocupado. Escolha outro horário disponível.";
+          slotsLiveAlert.textContent = "Este horário acabou de ser ocupado. Escolha outro horário livre.";
           slotsLiveAlert.classList.remove("hidden");
           goToStep("datetime", false);
           return;
@@ -1853,10 +3541,241 @@
       goToStep(currentStepKey, false);
     }
 
+    // Event bindings
+    servicesContinueBtn.addEventListener("click", () => {
+      if (selectedServices.length === 0) return;
+      if (shouldAutoSkipProfessionalStep(profile)) {
+        goToStep("datetime", false);
+      } else {
+        goToStep("professional", false);
+      }
+    });
+
+    profBackBtn.addEventListener("click", () => goToStep("services", false));
+    profContinueBtn.addEventListener("click", () => goToStep("datetime", false));
+
+    prevMonthBtn.addEventListener("click", () => {
+      if (prevMonthBtn.disabled) return;
+      viewMonth -= 1;
+      if (viewMonth < 0) { viewMonth = 11; viewYear -= 1; }
+      renderCalendar();
+    });
+
+    nextMonthBtn.addEventListener("click", () => {
+      if (nextMonthBtn.disabled) return;
+      viewMonth += 1;
+      if (viewMonth > 11) { viewMonth = 0; viewYear += 1; }
+      renderCalendar();
+    });
+
+    dateTimeBackBtn.addEventListener("click", () => {
+      if (shouldAutoSkipProfessionalStep(profile)) {
+        goToStep("services", false);
+      } else {
+        goToStep("professional", false);
+      }
+    });
+
+    dateTimeContinueBtn.addEventListener("click", () => {
+      if (!selectedDate || !selectedTime) return;
+      detailsError.classList.add("hidden");
+      goToStep("details", false);
+    });
+
+    clientPhoneInput.addEventListener("input", () => {
+      const formatted = formatPhoneBr(clientPhoneInput.value);
+      if (formatted) clientPhoneInput.value = formatted;
+    });
+
+    detailsBackBtn.addEventListener("click", () => goToStep("datetime", false));
+    detailsContinueBtn.addEventListener("click", () => {
+      detailsError.classList.add("hidden");
+      const name = clientNameInput.value.trim();
+      const phone = clientPhoneInput.value.trim();
+      if (name.length < 2 || name.length > 80) {
+        detailsError.textContent = "Informe seu nome completo (mínimo de 2 caracteres).";
+        detailsError.classList.remove("hidden");
+        return;
+      }
+      if (!isValidPhoneBr(phone)) {
+        detailsError.textContent = "Informe um WhatsApp ou telefone válido com DDD.";
+        detailsError.classList.remove("hidden");
+        return;
+      }
+      formError.classList.add("hidden");
+      goToStep("review", false);
+    });
+
+    reviewBackBtn.addEventListener("click", () => goToStep("details", false));
+
+    mobileBarToggle.addEventListener("click", () => {
+      mobileSummaryExpanded = !mobileSummaryExpanded;
+      renderSummaryWidgets();
+    });
+
+    mobileBarCta.addEventListener("click", () => {
+      mobileSummaryExpanded = false;
+      if (currentStepKey === "services" && selectedServices.length > 0) {
+        servicesContinueBtn.click();
+      } else if (currentStepKey === "professional") {
+        profContinueBtn.click();
+      } else if (currentStepKey === "datetime" && selectedTime) {
+        dateTimeContinueBtn.click();
+      } else if (currentStepKey === "details") {
+        detailsContinueBtn.click();
+      }
+      document.getElementById("agendar").scrollIntoView({ behavior: "smooth" });
+      renderSummaryWidgets();
+    });
+
+    lightboxClose.addEventListener("click", () => lightboxOverlay.classList.add("hidden"));
+    lightboxOverlay.addEventListener("click", (e) => {
+      if (e.target === lightboxOverlay) lightboxOverlay.classList.add("hidden");
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") lightboxOverlay.classList.add("hidden");
+    });
+
+    stepPanelReview.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      formError.classList.add("hidden");
+
+      if (document.getElementById("honeypotWebsite").value.trim() !== "") return;
+
+      const cooldownKey = `marqei_last_submit_${slug}`;
+      const lastSubmit = Number(localStorage.getItem(cooldownKey) || "0");
+      if (Date.now() - lastSubmit < 60000) {
+        formError.textContent = "Aguarde 1 minuto antes de enviar outra solicitação.";
+        formError.classList.remove("hidden");
+        return;
+      }
+
+      if (selectedServices.length === 0 || !selectedDate || !selectedTime) {
+        formError.textContent = "Selecione os serviços, a data e o horário desejado.";
+        formError.classList.remove("hidden");
+        return;
+      }
+
+      const clientName = clientNameInput.value.trim();
+      const clientPhone = clientPhoneInput.value.trim();
+      const notes = clientNotesInput.value.trim();
+
+      if (clientName.length < 2 || !isValidPhoneBr(clientPhone)) {
+        goToStep("details", false);
+        return;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Validando horário no servidor...";
+
+      try {
+        const docRef = doc(db, "public_booking", slug);
+        let freshSnap;
+        try {
+          freshSnap = await getDocFromServer(docRef);
+        } catch (_) {
+          freshSnap = await getDoc(docRef);
+        }
+
+        if (!freshSnap.exists() || !freshSnap.data() || freshSnap.data().enabled !== true) {
+          showUnavailable("Link desativado", "O estabelecimento desativou temporariamente este link.");
+          return;
+        }
+
+        profile = freshSnap.data();
+        reconcileSelectionsWithProfile();
+        if (selectedServices.length === 0) {
+          formError.textContent = "Os serviços selecionados foram atualizados. Escolha novamente para continuar.";
+          formError.classList.remove("hidden");
+          goToStep("services", false);
+          return;
+        }
+
+        const { totalDuration } = getServiceTotals(selectedServices);
+        if (!isSpecificSlotFree(profile, selectedDate, selectedTime, totalDuration, selectedProfessional, localOptimisticBusy)) {
+          selectedTime = "";
+          slotsLiveAlert.textContent = "Este horário acabou de ser ocupado. Por favor, escolha outro horário livre.";
+          slotsLiveAlert.classList.remove("hidden");
+          goToStep("datetime", true);
+          return;
+        }
+
+        submitBtn.textContent = "Confirmando agendamento...";
+
+        const payload = buildBookingRequestPayload({
+          slug,
+          profile,
+          selectedServices,
+          selectedProfessional,
+          selectedDate,
+          selectedTime,
+          clientName,
+          clientPhone,
+          notes,
+          createdAtValue: serverTimestamp(),
+          updatedAtValue: serverTimestamp()
+        });
+
+        await addDoc(collection(db, "public_booking", slug, "requests"), payload);
+
+        localOptimisticBusy.push({
+          date: selectedDate,
+          startTime: selectedTime,
+          durationMinutes: payload.durationMinutes,
+          professionalId: selectedProfessional ? String(selectedProfessional.id).trim() : ""
+        });
+        localStorage.setItem(cooldownKey, String(Date.now()));
+
+        successSummaryCard.replaceChildren(buildSummaryDom(true));
+        const waHref = buildWhatsappHref(profile.whatsapp || profile.businessWhatsapp);
+        if (waHref) {
+          successWhatsappBtn.href = waHref;
+          successWhatsappBtn.classList.remove("hidden");
+        } else {
+          successWhatsappBtn.classList.add("hidden");
+        }
+
+        bookingFlow.classList.add("hidden");
+        successBox.classList.remove("hidden");
+        mobileSummaryExpanded = false;
+        renderSummaryWidgets();
+        document.getElementById("agendar").scrollIntoView({ behavior: "smooth" });
+      } catch (err) {
+        console.error(err);
+        formError.textContent = "Não foi possível confirmar o agendamento agora. Tente novamente em instantes.";
+        formError.classList.remove("hidden");
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Confirmar agendamento →";
+      }
+    });
+
+    newRequestBtn.addEventListener("click", () => {
+      successBox.classList.add("hidden");
+      bookingFlow.classList.remove("hidden");
+      stepPanelReview.reset();
+      clientNameInput.value = "";
+      clientPhoneInput.value = "";
+      clientNotesInput.value = "";
+      selectedTime = "";
+      slotsLiveAlert.classList.add("hidden");
+      goToStep("services", true);
+    });
+
+    retryLoadBtn.addEventListener("click", () => {
+      if (unsubscribeSnapshot) unsubscribeSnapshot();
+      loadingBox.classList.remove("hidden");
+      unavailableBox.classList.add("hidden");
+      init();
+    });
+
     function init() {
-      slug = resolveSlugFromUrl();
+      slug = resolveSlugFromLocation(window.location.search, window.location.pathname);
       if (!isValidSlug(slug)) {
-        showUnavailable("O link informado é inválido ou está incompleto.");
+        showUnavailable(
+          "Endereço incompleto",
+          "O link informado está inválido ou incompleto. Solicite o link atualizado ao estabelecimento."
+        );
         return;
       }
 
@@ -1873,7 +3792,11 @@
         (err) => {
           console.error(err);
           if (!profile) {
-            showUnavailable("Não foi possível carregar os horários agora.");
+            showUnavailable(
+              "Erro ao carregar agenda",
+              "Verifique sua conexão com a internet e tente novamente.",
+              true
+            );
           }
         }
       );

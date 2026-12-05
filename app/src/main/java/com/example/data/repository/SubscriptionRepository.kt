@@ -168,8 +168,8 @@ class SubscriptionRepository(private val context: Context) {
                         updatedAt = snapshot.getLong("updatedAt") ?: System.currentTimeMillis()
                     )
                     _currentSubscription.value = sub
-                } else {
-                    // Usuário novo! Criar registro de teste grátis de 7 dias
+                } else if (snapshot != null && !snapshot.metadata.isFromCache) {
+                    // Usuário novo confirmado pelo servidor: criar registro de teste grátis Individual de 7 dias
                     val now = System.currentTimeMillis()
                     val sevenDaysMs = 7L * 24 * 60 * 60 * 1000
                     val initialSub = UserSubscription(
@@ -295,9 +295,8 @@ class SubscriptionRepository(private val context: Context) {
     }
 
     /**
-     * Modifica o status de acesso do usuário (ex: Liberar 30 dias, Vitalício, Bloquear).
-     * IMPORTANTE: Esta operação apenas altera o status de autorização de uso do app.
-     * NENHUM DADO DO USUÁRIO (clientes, agendamentos, etc) É APAGADO!
+     * Modifica o status de acesso do usuário de forma determinística.
+     * IMPORTANTE: NENHUM DADO DO USUÁRIO (clientes, agendamentos, etc) É APAGADO!
      */
     suspend fun updateSubscriptionStatus(
         userId: String,
@@ -309,13 +308,12 @@ class SubscriptionRepository(private val context: Context) {
         val firestore = db ?: return false
         return try {
             val now = System.currentTimeMillis()
-            val updates = mutableMapOf<String, Any>(
-                "status" to status,
-                "validUntil" to validUntil,
-                "planType" to planType,
-                "notes" to notes,
-                "paymentReported" to false, // Limpa o alerta de pendente quando admin atualiza
-                "updatedAt" to now
+            val updates = buildUpdateSubscriptionMap(
+                status = status,
+                validUntil = validUntil,
+                planType = planType,
+                notes = notes,
+                now = now
             )
             firestore.collection("subscriptions").document(userId).set(updates, SetOptions.merge()).await()
             true
@@ -326,27 +324,195 @@ class SubscriptionRepository(private val context: Context) {
     }
 
     /**
-     * Adiciona dias extras de teste para um usuário.
+     * Concede plano Individual ou Business (Ativo ou Teste) com exatos X dias a partir de agora,
+     * sem somar prazos residuais anteriores.
      */
-    suspend fun extendTrial(userId: String, extraDays: Int): Boolean {
+    suspend fun grantPlanAccess(
+        userId: String,
+        tier: String,
+        isTrial: Boolean,
+        days: Int,
+        isLifetime: Boolean,
+        notes: String
+    ): Boolean {
         val firestore = db ?: return false
         return try {
-            val doc = firestore.collection("subscriptions").document(userId).get().await()
-            val currentTrialEnd = doc.getLong("trialEndDate") ?: System.currentTimeMillis()
-            val baseTime = maxOf(System.currentTimeMillis(), currentTrialEnd)
-            val newEnd = baseTime + (extraDays.toLong() * 24 * 60 * 60 * 1000)
-
-            val updates = mapOf(
-                "status" to "trial",
-                "trialEndDate" to newEnd,
-                "notes" to "Teste estendido por +$extraDays dias",
-                "updatedAt" to System.currentTimeMillis()
+            val now = System.currentTimeMillis()
+            val updates = buildGrantPlanAccessMap(
+                tier = tier,
+                isTrial = isTrial,
+                days = days,
+                isLifetime = isLifetime,
+                notes = notes,
+                now = now
             )
-            firestore.collection("subscriptions").document(userId).update(updates).await()
+            firestore.collection("subscriptions").document(userId).set(updates, SetOptions.merge()).await()
             true
         } catch (e: Throwable) {
-            Log.e(TAG, "Erro ao estender teste: ${e.message}")
+            Log.e(TAG, "Erro ao conceder acesso do assinante: ${e.message}")
             false
+        }
+    }
+
+    /**
+     * Suspende o acesso do usuário limpando prazos residuais, sem apagar seus dados.
+     */
+    suspend fun suspendSubscription(userId: String, notes: String): Boolean {
+        val firestore = db ?: return false
+        return try {
+            val now = System.currentTimeMillis()
+            val updates = buildSuspendSubscriptionMap(notes = notes, now = now)
+            firestore.collection("subscriptions").document(userId).set(updates, SetOptions.merge()).await()
+            true
+        } catch (e: Throwable) {
+            Log.e(TAG, "Erro ao suspender assinante: ${e.message}")
+            false
+        }
+    }
+
+    suspend fun updateSubscriptionNotes(userId: String, notes: String): Boolean {
+        val firestore = db ?: return false
+        return try {
+            val updates = mapOf(
+                "notes" to notes.trim().take(240),
+                "updatedAt" to System.currentTimeMillis()
+            )
+            firestore.collection("subscriptions").document(userId).set(updates, SetOptions.merge()).await()
+            true
+        } catch (e: Throwable) {
+            Log.e(TAG, "Erro ao salvar observação do assinante: ${e.message}")
+            false
+        }
+    }
+
+    suspend fun deleteSubscriptionRecord(userId: String): Boolean {
+        val firestore = db ?: return false
+        return try {
+            firestore.collection("subscriptions").document(userId).delete().await()
+            true
+        } catch (e: Throwable) {
+            Log.e(TAG, "Erro ao remover registro de assinatura: ${e.message}")
+            false
+        }
+    }
+
+    /**
+     * Define exatos X dias de teste a partir de hoje (sem acumular prazos antigos).
+     */
+    suspend fun extendTrial(userId: String, extraDays: Int, isBusiness: Boolean = false): Boolean {
+        return grantPlanAccess(
+            userId = userId,
+            tier = if (isBusiness) "business" else "individual",
+            isTrial = true,
+            days = extraDays,
+            isLifetime = false,
+            notes = if (isBusiness) {
+                "Teste Business de $extraDays dias liberado pelo Dono"
+            } else {
+                "Teste Individual de $extraDays dias liberado pelo Dono"
+            }
+        )
+    }
+
+    companion object {
+        private const val DAY_MS = 24L * 60L * 60L * 1000L
+
+        fun resolvePlanType(tier: String, isTrial: Boolean, days: Int, isLifetime: Boolean): String {
+            val isBusiness = tier.equals("business", ignoreCase = true)
+            val safeDays = days.coerceIn(1, 3650)
+            return when {
+                isBusiness && isTrial -> "business_trial"
+                !isBusiness && isTrial -> "trial"
+                isBusiness && isLifetime -> "business_vitalicio"
+                isBusiness && safeDays >= 360 -> "business_anual"
+                isBusiness -> "business_mensal"
+                isLifetime -> "vitalicio"
+                safeDays >= 360 -> "anual"
+                else -> "mensal"
+            }
+        }
+
+        fun buildGrantPlanAccessMap(
+            tier: String,
+            isTrial: Boolean,
+            days: Int,
+            isLifetime: Boolean,
+            notes: String,
+            now: Long = System.currentTimeMillis()
+        ): MutableMap<String, Any> {
+            val isBusiness = tier.equals("business", ignoreCase = true)
+            val safeDays = days.coerceIn(1, 3650)
+            val planType = resolvePlanType(tier, isTrial, safeDays, isLifetime)
+            val cleanNotes = notes.trim().take(240).ifBlank {
+                when {
+                    isTrial && isBusiness -> "Teste Business de $safeDays dias liberado pelo Dono"
+                    isTrial -> "Teste Individual de $safeDays dias liberado pelo Dono"
+                    isBusiness && isLifetime -> "Plano Business Vitalício concedido pelo Dono"
+                    isLifetime -> "Plano Individual Vitalício concedido pelo Dono"
+                    isBusiness -> "Plano Business liberado por $safeDays dias"
+                    else -> "Plano Individual liberado por $safeDays dias"
+                }
+            }
+            return if (isTrial) {
+                val trialEnd = now + (safeDays.toLong() * DAY_MS)
+                mutableMapOf(
+                    "status" to if (isBusiness) "trial_business" else "trial",
+                    "planType" to planType,
+                    "trialStartDate" to now,
+                    "trialEndDate" to trialEnd,
+                    "validUntil" to 0L,
+                    "paymentReported" to false,
+                    "notes" to cleanNotes,
+                    "updatedAt" to now
+                )
+            } else {
+                val validUntil = if (isLifetime) 0L else now + (safeDays.toLong() * DAY_MS)
+                mutableMapOf(
+                    "status" to "active",
+                    "planType" to planType,
+                    "validUntil" to validUntil,
+                    "trialEndDate" to 0L,
+                    "paymentReported" to false,
+                    "notes" to cleanNotes,
+                    "updatedAt" to now
+                )
+            }
+        }
+
+        fun buildUpdateSubscriptionMap(
+            status: String,
+            validUntil: Long,
+            planType: String,
+            notes: String,
+            now: Long = System.currentTimeMillis()
+        ): MutableMap<String, Any> {
+            val normalizedStatus = status.trim().lowercase()
+            val map = mutableMapOf<String, Any>(
+                "status" to normalizedStatus,
+                "validUntil" to if (normalizedStatus == "active") validUntil else 0L,
+                "planType" to planType,
+                "notes" to notes.trim().take(240),
+                "paymentReported" to false,
+                "updatedAt" to now
+            )
+            if (normalizedStatus == "suspended" || normalizedStatus == "blocked" || normalizedStatus == "expired" || normalizedStatus == "active") {
+                map["trialEndDate"] = 0L
+            }
+            return map
+        }
+
+        fun buildSuspendSubscriptionMap(
+            notes: String,
+            now: Long = System.currentTimeMillis()
+        ): MutableMap<String, Any> {
+            return mutableMapOf(
+                "status" to "suspended",
+                "validUntil" to 0L,
+                "trialEndDate" to 0L,
+                "paymentReported" to false,
+                "notes" to notes.trim().take(240).ifBlank { "Acesso bloqueado pelo Dono" },
+                "updatedAt" to now
+            )
         }
     }
 

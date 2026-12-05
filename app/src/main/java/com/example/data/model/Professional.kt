@@ -18,5 +18,6 @@ data class Professional(
     val availableOnline: Boolean = true,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt,
-    val ownerUid: String = ""
+    val ownerUid: String = "",
+    val photoBase64: String = ""
 )

@@ -68,7 +68,9 @@ fun HelpCenterSheet(
     onDismiss: () -> Unit,
     onStartTour: () -> Unit,
     onOpenOnboardingWizard: () -> Unit,
-    onOpenBusinessUpgrade: (String) -> Unit
+    onOpenBusinessUpgrade: (String) -> Unit,
+    isBusinessTrial: Boolean = false,
+    trialDaysRemaining: Int? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -169,7 +171,14 @@ fun HelpCenterSheet(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = if (hasBusinessAccess) "Plano Business Ativo" else "Plano Individual",
+                            text = when {
+                                hasBusinessAccess && isBusinessTrial -> {
+                                    val daysLabel = trialDaysRemaining?.let { " (${it}d)" } ?: ""
+                                    "Teste Business$daysLabel"
+                                }
+                                hasBusinessAccess -> "Plano Business Ativo"
+                                else -> "Plano Individual"
+                            },
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (hasBusinessAccess) Color(0xFF1E3A8A) else OrangeDeep,
@@ -178,10 +187,13 @@ fun HelpCenterSheet(
                     }
 
                     Text(
-                        text = if (hasBusinessAccess) {
-                            "Você tem acesso completo a Agenda, Serviços, Financeiro, Clientes, Equipe com comissões, Login de funcionários e Link Público de Agendamento."
-                        } else {
-                            "Seu plano inclui Agenda, Serviços, Financeiro e Clientes. Recursos comerciais como Equipe e Link Público pertencem ao plano Business."
+                        text = when {
+                            hasBusinessAccess && isBusinessTrial ->
+                                "Você está testando o Plano Business liberado pelo Dono: Agenda, Serviços, Financeiro, Clientes, Equipe com comissões, Login de funcionários e Link Público de Agendamento."
+                            hasBusinessAccess ->
+                                "Você tem acesso completo a Agenda, Serviços, Financeiro, Clientes, Equipe com comissões, Login de funcionários e Link Público de Agendamento."
+                            else ->
+                                "Seu plano inclui Agenda, Serviços, Financeiro e Clientes. Recursos comerciais como Equipe e Link Público pertencem ao plano Business."
                         },
                         fontSize = 12.5.sp,
                         lineHeight = 18.sp,

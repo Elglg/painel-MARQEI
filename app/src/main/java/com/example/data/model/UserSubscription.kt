@@ -9,7 +9,8 @@ import kotlin.math.ceil
  * Representa a assinatura e o status de acesso do usuário no app.
  *
  * Status possíveis:
- * - "trial": Período de demonstração gratuita (7 dias)
+ * - "trial": Período de demonstração gratuita do plano Individual (7 dias)
+ * - "trial_business": Período de demonstração do plano Business concedido somente pelo Dono
  * - "active": Assinatura ativa (paga via Pix)
  * - "expired": Período de demonstração expirado
  * - "suspended": Acesso cancelado/bloqueado pelo administrador (sem excluir dados!)
@@ -22,7 +23,7 @@ data class UserSubscription(
     val trialStartDate: Long = System.currentTimeMillis(),
     val trialEndDate: Long = System.currentTimeMillis() + (7L * 24 * 60 * 60 * 1000), // 7 dias
     val validUntil: Long = 0L, // 0 = vitalício quando ativo, ou timestamp em ms
-    val planType: String = "trial", // "trial", "mensal", "anual", "vitalicio", "business_mensal", "business_anual", "business_vitalicio"
+    val planType: String = "trial", // "trial", "business_trial", "mensal", "anual", "vitalicio", "business_mensal", "business_anual", "business_vitalicio"
     val paymentReported: Boolean = false,
     val paymentReportedAt: Long = 0L,
     val notes: String = "",
@@ -41,7 +42,7 @@ data class UserSubscription(
                 // Se validUntil for 0 ou menor, é vitalício; senão checa a data de validade
                 validUntil <= 0L || now <= validUntil
             }
-            "trial" -> {
+            "trial", "trial_business" -> {
                 now <= trialEndDate
             }
             "suspended", "blocked" -> false
@@ -51,27 +52,44 @@ data class UserSubscription(
     }
 
     fun isBusinessPlan(): Boolean {
-        return planType.trim().lowercase(Locale.ROOT).startsWith("business")
+        return planType.trim().lowercase(Locale.ROOT).startsWith("business") ||
+            status.trim().equals("trial_business", ignoreCase = true)
+    }
+
+    fun isBusinessTrialActive(now: Long = System.currentTimeMillis()): Boolean {
+        return status.trim().equals("trial_business", ignoreCase = true) && now <= trialEndDate
+    }
+
+    fun isStandardTrialActive(now: Long = System.currentTimeMillis()): Boolean {
+        return status.trim().equals("trial", ignoreCase = true) && now <= trialEndDate
     }
 
     /**
      * Recursos do Plano Business (Agendamento por Link, Solicitações Online, Equipe & Comissões)
-     * ficam restritos a contas Business ativas (ou Admin). Contas individuais e trial padrão não acessam.
+     * ficam restritos a contas Business ativas, Teste Business concedido pelo Dono, ou Admin.
+     * Contas individuais e trial automático padrão nunca acessam.
      */
     fun hasBusinessAccess(isAdmin: Boolean = false): Boolean {
         if (isAdmin) return true
-        return isActive() && isBusinessPlan()
+        return (isActive() && isBusinessPlan()) || isBusinessTrialActive()
     }
 
     fun formattedPlanName(): String {
-        return when (planType.trim().lowercase(Locale.ROOT)) {
+        val cleanPlan = planType.trim().lowercase(Locale.ROOT)
+        if (status.trim().equals("trial_business", ignoreCase = true) &&
+            (cleanPlan == "trial" || cleanPlan == "business_trial" || cleanPlan.isBlank())
+        ) {
+            return "Teste Business"
+        }
+        return when (cleanPlan) {
+            "business_trial" -> "Teste Business"
             "business_mensal" -> "Business Mensal"
             "business_anual" -> "Business Anual"
             "business_vitalicio" -> "Business Vitalício"
             "mensal" -> "Individual Mensal"
             "anual" -> "Individual Anual"
             "vitalicio" -> "Individual Vitalício"
-            "trial" -> "Teste Grátis"
+            "trial" -> "Teste Individual"
             else -> planType.ifBlank { "Individual" }
         }
     }
@@ -96,9 +114,26 @@ data class UserSubscription(
         return ceil(diff.toDouble() / (24 * 60 * 60 * 1000)).toInt()
     }
 
-    fun isTrialActive(): Boolean = status == "trial" && System.currentTimeMillis() <= trialEndDate
+    fun remainingDays(): Int {
+        return when {
+            isActive() -> remainingActiveDays()
+            isTrialActive() -> remainingTrialDays()
+            else -> 0
+        }
+    }
 
-    fun isExpired(): Boolean = (status == "trial" && System.currentTimeMillis() > trialEndDate) || status == "expired"
+    fun isExpiringSoon(withinDays: Int = 3): Boolean {
+        if (isSuspended() || isExpired()) return false
+        if (isActive() && validUntil <= 0L) return false
+        val days = remainingDays()
+        return days in 1..withinDays
+    }
+
+    fun isTrialActive(): Boolean = isStandardTrialActive() || isBusinessTrialActive()
+
+    fun isExpired(): Boolean =
+        ((status == "trial" || status == "trial_business") && System.currentTimeMillis() > trialEndDate) ||
+            status == "expired"
 
     fun isSuspended(): Boolean = status == "suspended" || status == "blocked"
 

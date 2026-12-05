@@ -201,7 +201,19 @@ class MainActivity : ComponentActivity() {
                                 onSavePixConfig = { cfg ->
                                     viewModel.adminSavePixConfig(cfg)
                                 },
-                                onDismiss = { viewModel.showAdminPanel.value = false }
+                                onDismiss = { viewModel.showAdminPanel.value = false },
+                                onGrantPlanAccess = { uid, tier, isTrial, days, isLifetime, notes ->
+                                    viewModel.adminGrantPlanAccess(uid, tier, isTrial, days, isLifetime, notes)
+                                },
+                                onSuspendSubscription = { uid, notes ->
+                                    viewModel.adminSuspendSubscription(uid, notes)
+                                },
+                                onUpdateNotes = { uid, notes ->
+                                    viewModel.adminUpdateSubscriptionNotes(uid, notes)
+                                },
+                                onDeleteRecord = { uid ->
+                                    viewModel.adminDeleteSubscriptionRecord(uid)
+                                }
                             )
                         }
                     }
@@ -362,10 +374,15 @@ fun MainAppContent(viewModel: MainViewModel) {
     val tourTargetRegistry = rememberTourTargetRegistry()
 
     val welcomePlanBadgeText = remember(hasBusinessAccess, currentSubscription) {
+        val sub = currentSubscription
         when {
+            sub?.isBusinessTrialActive() == true -> {
+                val days = sub.remainingTrialDays()
+                "Teste Business · ${days}d restantes"
+            }
             hasBusinessAccess -> "Plano Business Ativo"
-            currentSubscription?.isTrialActive() == true -> {
-                val days = currentSubscription?.remainingTrialDays() ?: 7
+            sub?.isTrialActive() == true -> {
+                val days = sub.remainingTrialDays()
                 "Plano Individual · ${days}d teste grátis"
             }
             else -> "Plano Individual"
@@ -874,7 +891,18 @@ fun MainAppContent(viewModel: MainViewModel) {
             onSave = { id, name, price, durationMinutes ->
                 viewModel.saveService(id, name, price, durationMinutes)
             },
-            onDelete = { id -> viewModel.deleteService(id) }
+            onDelete = { id -> viewModel.deleteService(id) },
+            onSaveWithDetails = { id, name, price, durationMinutes, description, category, photoBase64 ->
+                viewModel.saveService(
+                    id = id,
+                    name = name,
+                    price = price,
+                    durationMinutes = durationMinutes,
+                    description = description,
+                    category = category,
+                    photoBase64 = photoBase64
+                )
+            }
         )
     }
 
@@ -962,7 +990,30 @@ fun MainAppContent(viewModel: MainViewModel) {
             currentLogoBase64 = settings.businessLogoBase64,
             userId = currentUser?.uid,
             onDismiss = { viewModel.showEditBusinessNameDialog.value = false },
-            onSave = { name, sub, logo -> viewModel.updateBusinessName(name, sub, logo) }
+            onSave = { name, sub, logo -> viewModel.updateBusinessName(name, sub, logo) },
+            currentPrimaryColorHex = settings.primaryColorHex,
+            currentSecondaryColorHex = settings.secondaryColorHex,
+            currentCoverPhotoBase64 = settings.coverPhotoBase64,
+            currentAddress = settings.businessAddress,
+            currentWhatsapp = settings.businessWhatsapp,
+            currentInstagram = settings.businessInstagram,
+            currentGalleryPhotosJson = settings.galleryPhotosJson,
+            currentBackgroundColorHex = settings.backgroundColorHex,
+            onSaveStorefront = { name, sub, logo, pColor, sColor, bgColor, cover, addr, wa, ig, gallery ->
+                viewModel.updateBusinessName(
+                    name = name,
+                    subtitle = sub,
+                    logoBase64 = logo,
+                    primaryColorHex = pColor,
+                    secondaryColorHex = sColor,
+                    backgroundColorHex = bgColor,
+                    coverPhotoBase64 = cover,
+                    businessAddress = addr,
+                    businessWhatsapp = wa,
+                    businessInstagram = ig,
+                    galleryPhotosJson = gallery
+                )
+            }
         )
     }
 
@@ -1045,7 +1096,8 @@ fun MainAppContent(viewModel: MainViewModel) {
                 )
             },
             onRotateSlug = { viewModel.rotateBookingSlug() },
-            onLinkShared = { viewModel.markBookingLinkShared() }
+            onLinkShared = { viewModel.markBookingLinkShared() },
+            onCustomizeStorefront = { viewModel.showEditBusinessNameDialog.value = true }
         )
     }
 
@@ -1111,6 +1163,20 @@ fun MainAppContent(viewModel: MainViewModel) {
                     availableOnline = availableOnline,
                     email = email
                 )
+            },
+            onSaveFull = { id, name, specialty, phone, email, colorHex, commissionPercent, active, availableOnline, photoBase64 ->
+                viewModel.saveProfessional(
+                    id = id,
+                    name = name,
+                    specialty = specialty,
+                    phone = phone,
+                    colorHex = colorHex,
+                    commissionPercent = commissionPercent,
+                    active = active,
+                    availableOnline = availableOnline,
+                    email = email,
+                    photoBase64 = photoBase64
+                )
             }
         )
     }
@@ -1167,6 +1233,12 @@ fun MainAppContent(viewModel: MainViewModel) {
             onOpenBusinessUpgrade = { featureName ->
                 viewModel.showHelpCenterSheet.value = false
                 viewModel.triggerBusinessUpgrade(featureName)
+            },
+            isBusinessTrial = currentSubscription?.isBusinessTrialActive() == true,
+            trialDaysRemaining = if (currentSubscription?.isTrialActive() == true) {
+                currentSubscription?.remainingTrialDays()
+            } else {
+                null
             }
         )
     }

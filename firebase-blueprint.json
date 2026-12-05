@@ -76,7 +76,11 @@
       "type": "object",
       "properties": {
         "name": { "type": "string", "description": "Service name" },
-        "price": { "type": "number", "description": "Default price in BRL" }
+        "price": { "type": "number", "description": "Default price in BRL" },
+        "durationMinutes": { "type": "integer", "description": "Default duration in minutes" },
+        "description": { "type": "string", "description": "Optional public catalog description" },
+        "category": { "type": "string", "description": "Optional service category" },
+        "photoBase64": { "type": "string", "description": "Optional compressed thumbnail Base64" }
       },
       "required": ["name", "price"]
     },
@@ -118,6 +122,14 @@
         "tourStatus": { "type": "string", "enum": ["not_started", "in_progress", "skipped", "completed"], "description": "Interactive product tour state" },
         "tourStepIndex": { "type": "integer", "description": "Current step index in the interactive product tour" },
         "checklistDismissed": { "type": "boolean", "description": "Whether the owner dismissed a completed dashboard checklist" },
+        "primaryColorHex": { "type": "string", "description": "Custom brand primary hex color (#RRGGBB)" },
+        "secondaryColorHex": { "type": "string", "description": "Custom brand secondary hex color (#RRGGBB)" },
+        "backgroundColorHex": { "type": "string", "description": "Custom public page background hex color (#RRGGBB)" },
+        "coverPhotoBase64": { "type": "string", "description": "Compressed cover banner Base64" },
+        "businessAddress": { "type": "string", "description": "Optional business street address" },
+        "businessWhatsapp": { "type": "string", "description": "Optional public contact WhatsApp" },
+        "businessInstagram": { "type": "string", "description": "Optional public Instagram handle or URL" },
+        "galleryPhotosJson": { "type": "string", "description": "JSON array of compressed gallery Base64 images (max 4)" },
         "updatedAt": { "type": "integer", "description": "Last update timestamp ms" }
       },
       "required": ["businessName"]
@@ -150,11 +162,11 @@
         "userId": { "type": "string", "description": "User ID" },
         "userEmail": { "type": "string", "description": "User email address" },
         "userName": { "type": "string", "description": "User display name" },
-        "status": { "type": "string", "enum": ["trial", "active", "expired", "suspended"], "description": "Current access status" },
+        "status": { "type": "string", "enum": ["trial", "trial_business", "active", "expired", "suspended"], "description": "Current access status" },
         "trialStartDate": { "type": "integer", "description": "Trial start timestamp ms" },
         "trialEndDate": { "type": "integer", "description": "Trial end timestamp ms" },
         "validUntil": { "type": "integer", "description": "Active subscription valid until ms" },
-        "planType": { "type": "string", "enum": ["trial", "mensal", "anual", "vitalicio", "business_mensal", "business_anual", "business_vitalicio"], "description": "Plan type" },
+        "planType": { "type": "string", "enum": ["trial", "business_trial", "mensal", "anual", "vitalicio", "business_mensal", "business_anual", "business_vitalicio"], "description": "Plan type" },
         "paymentReported": { "type": "boolean", "description": "Whether user reported making a Pix payment" },
         "paymentReportedAt": { "type": "integer", "description": "Timestamp when user reported payment" },
         "notes": { "type": "string", "description": "Admin notes" },
@@ -176,6 +188,7 @@
         "email": { "type": "string", "description": "Optional lowercase Google account email for staff login access" },
         "active": { "type": "boolean", "description": "Whether active for scheduling" },
         "availableOnline": { "type": "boolean", "description": "Whether visible on public booking link" },
+        "photoBase64": { "type": "string", "description": "Optional compressed avatar Base64" },
         "createdAt": { "type": "integer", "description": "Creation timestamp ms" },
         "updatedAt": { "type": "integer", "description": "Update timestamp ms" }
       },
@@ -214,9 +227,18 @@
         "slotStepMinutes": { "type": "integer", "description": "Interval between offered slots in minutes" },
         "minAdvanceHours": { "type": "integer", "description": "Minimum advance notice in hours" },
         "maxDaysAhead": { "type": "integer", "description": "Maximum days ahead clients can request" },
-        "services": { "type": "array", "description": "Public service catalog (id, name, price, durationMinutes)" },
+        "services": { "type": "array", "description": "Public service catalog (id, name, price, durationMinutes, optional description/category/photoDataUrl)" },
         "busySlots": { "type": "array", "description": "Sanitized occupied intervals (date, startTime, durationMinutes, optional professionalId) without PII" },
-        "professionals": { "type": "array", "description": "Optional public team professionals (id, name, specialty, colorHex) without PII" },
+        "professionals": { "type": "array", "description": "Optional public team professionals (id, name, specialty, colorHex, optional photoDataUrl) without PII" },
+        "primaryColorHex": { "type": "string", "description": "Optional brand primary hex color" },
+        "secondaryColorHex": { "type": "string", "description": "Optional brand secondary hex color" },
+        "backgroundColorHex": { "type": "string", "description": "Optional page background hex color" },
+        "logoDataUrl": { "type": "string", "description": "Optional brand logo data URL" },
+        "coverPhotoDataUrl": { "type": "string", "description": "Optional hero cover photo data URL" },
+        "address": { "type": "string", "description": "Optional public street address" },
+        "whatsapp": { "type": "string", "description": "Optional public WhatsApp number" },
+        "instagram": { "type": "string", "description": "Optional public Instagram handle or link" },
+        "galleryPhotos": { "type": "array", "description": "Optional list of up to 4 space gallery data URLs" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update" }
       },
       "required": ["slug", "ownerUid", "enabled", "businessName", "businessSubtitle", "workingDays", "startHour", "endHour", "slotStepMinutes", "minAdvanceHours", "maxDaysAhead", "services", "busySlots", "updatedAt"]

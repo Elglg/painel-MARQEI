@@ -1,5 +1,6 @@
 package com.example.ui.dialogs
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -7,6 +8,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -21,31 +23,28 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.HourglassEmpty
-import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCode
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -55,6 +54,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -81,6 +81,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -102,18 +103,28 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private const val OWNER_DAY_MS = 24L * 60L * 60L * 1000L
+private val BusinessBlue = Color(0xFF1D4ED8)
+private val BusinessBlueSoft = Color(0xFFDBEAFE)
+private val BusinessBlueBg = Color(0xFFEFF6FF)
+private val WarningAmber = Color(0xFFB45309)
+private val WarningAmberBg = Color(0xFFFEF3C7)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdminPanelDialog(
     allSubscriptions: List<UserSubscription>,
     pixConfig: PixConfig,
     currentAdminEmail: String?,
-    onUpdateSubscription: (userId: String, status: String, validUntil: Long, planType: String, notes: String) -> Unit,
-    onExtendTrial: (userId: String, extraDays: Int) -> Unit,
+    onUpdateSubscription: (userId: String, status: String, validUntil: Long, planType: String, notes: String) -> Unit = { _, _, _, _, _ -> },
+    onExtendTrial: (userId: String, extraDays: Int) -> Unit = { _, _ -> },
     onSavePixConfig: (PixConfig) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onGrantPlanAccess: ((userId: String, tier: String, isTrial: Boolean, days: Int, isLifetime: Boolean, notes: String) -> Unit)? = null,
+    onSuspendSubscription: ((userId: String, notes: String) -> Unit)? = null,
+    onUpdateNotes: (userId: String, notes: String) -> Unit = { _, _ -> },
+    onDeleteRecord: (userId: String) -> Unit = {}
 ) {
-    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedTab by remember { mutableIntStateOf(0) }
 
@@ -124,7 +135,7 @@ fun AdminPanelDialog(
         dragHandle = null,
         contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
         modifier = Modifier
-            .fillMaxHeight(0.92f)
+            .fillMaxHeight(0.94f)
             .testTag("admin_panel_dialog")
     ) {
         Column(
@@ -173,7 +184,7 @@ fun AdminPanelDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Gestão de Clientes & Pagamentos Pix",
+                            text = "Gestão de Assinantes, Testes & Pix",
                             fontSize = 11.5.sp,
                             color = TextSoft,
                             maxLines = 1,
@@ -233,12 +244,40 @@ fun AdminPanelDialog(
                 )
             }
 
-            // Tab Content
             if (selectedTab == 0) {
                 AdminUsersTab(
                     subscriptions = allSubscriptions,
-                    onUpdateSubscription = onUpdateSubscription,
-                    onExtendTrial = onExtendTrial
+                    onGrantPlanAccess = { uid, tier, isTrial, days, isLifetime, notes ->
+                        if (onGrantPlanAccess != null) {
+                            onGrantPlanAccess(uid, tier, isTrial, days, isLifetime, notes)
+                        } else {
+                            val now = System.currentTimeMillis()
+                            if (isTrial) {
+                                onExtendTrial(uid, days)
+                            } else {
+                                val planType = when {
+                                    tier == "business" && isLifetime -> "business_vitalicio"
+                                    tier == "business" && days >= 365 -> "business_anual"
+                                    tier == "business" -> "business_mensal"
+                                    isLifetime -> "vitalicio"
+                                    days >= 365 -> "anual"
+                                    else -> "mensal"
+                                }
+                                val validUntil = if (isLifetime) 0L else now + (days.toLong() * OWNER_DAY_MS)
+                                onUpdateSubscription(uid, "active", validUntil, planType, notes)
+                            }
+                        }
+                    },
+                    onSuspendSubscription = { uid, notes ->
+                        if (onSuspendSubscription != null) {
+                            onSuspendSubscription(uid, notes)
+                        } else {
+                            val existing = allSubscriptions.find { it.userId == uid }
+                            onUpdateSubscription(uid, "suspended", 0L, existing?.planType ?: "mensal", notes)
+                        }
+                    },
+                    onUpdateNotes = onUpdateNotes,
+                    onDeleteRecord = onDeleteRecord
                 )
             } else {
                 AdminPixConfigTab(
@@ -253,28 +292,46 @@ fun AdminPanelDialog(
 @Composable
 private fun AdminUsersTab(
     subscriptions: List<UserSubscription>,
-    onUpdateSubscription: (userId: String, status: String, validUntil: Long, planType: String, notes: String) -> Unit,
-    onExtendTrial: (userId: String, extraDays: Int) -> Unit
+    onGrantPlanAccess: (userId: String, tier: String, isTrial: Boolean, days: Int, isLifetime: Boolean, notes: String) -> Unit,
+    onSuspendSubscription: (userId: String, notes: String) -> Unit,
+    onUpdateNotes: (userId: String, notes: String) -> Unit,
+    onDeleteRecord: (userId: String) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
-    var filterMode by remember { mutableStateOf("all") } // "all", "pending", "trial", "active", "suspended"
+    var filterMode by remember { mutableStateOf("all") }
+    var managingUserId by remember { mutableStateOf<String?>(null) }
 
     val pendingCount = subscriptions.count { it.paymentReported }
     val trialCount = subscriptions.count { it.isTrialActive() }
+    val businessTrialCount = subscriptions.count { it.isBusinessTrialActive() }
+    val businessCount = subscriptions.count { it.isBusinessPlan() }
+    val individualCount = subscriptions.count { !it.isBusinessPlan() }
     val activeCount = subscriptions.count { it.isActive() }
+    val expiringCount = subscriptions.count { it.isExpiringSoon(3) }
     val blockedCount = subscriptions.count { it.isSuspended() || it.isExpired() }
+
+    val emailCounts = remember(subscriptions) {
+        subscriptions
+            .mapNotNull { it.userEmail.trim().lowercase(Locale.ROOT).takeIf(String::isNotBlank) }
+            .groupingBy { it }
+            .eachCount()
+    }
 
     val filteredList = remember(subscriptions, searchQuery, filterMode) {
         subscriptions.filter { sub ->
             val matchQuery = searchQuery.isBlank() ||
-                    sub.userEmail.contains(searchQuery, ignoreCase = true) ||
-                    sub.userName.contains(searchQuery, ignoreCase = true) ||
-                    sub.userId.contains(searchQuery, ignoreCase = true)
+                sub.userEmail.contains(searchQuery, ignoreCase = true) ||
+                sub.userName.contains(searchQuery, ignoreCase = true) ||
+                sub.userId.contains(searchQuery, ignoreCase = true)
 
             val matchFilter = when (filterMode) {
                 "pending" -> sub.paymentReported
+                "business" -> sub.isBusinessPlan()
+                "individual" -> !sub.isBusinessPlan()
+                "trial_business" -> sub.isBusinessTrialActive()
                 "trial" -> sub.isTrialActive()
                 "active" -> sub.isActive()
+                "expiring" -> sub.isExpiringSoon(3)
                 "suspended" -> sub.isSuspended() || sub.isExpired()
                 else -> true
             }
@@ -283,29 +340,60 @@ private fun AdminUsersTab(
         }
     }
 
+    // Build stable keys by userId while safely disambiguating any synthetic duplicate userIds
+    val keyedItems = remember(filteredList) {
+        val seen = HashMap<String, Int>(filteredList.size)
+        filteredList.map { sub ->
+            val baseKey = sub.userId.ifBlank { "blank_uid" }
+            val count = seen[baseKey] ?: 0
+            seen[baseKey] = count + 1
+            val stableKey = if (count == 0) baseKey else "${baseKey}__dup$count"
+            stableKey to sub
+        }
+    }
+
+    val managingSubscription = remember(subscriptions, managingUserId) {
+        managingUserId?.let { targetId -> subscriptions.find { it.userId == targetId } }
+    }
+
+    if (managingSubscription != null) {
+        val cleanEmail = managingSubscription.userEmail.trim().lowercase(Locale.ROOT)
+        val duplicateEmailCount = emailCounts[cleanEmail] ?: 1
+        BackHandler { managingUserId = null }
+        SubscriptionManageView(
+            subscription = managingSubscription,
+            duplicateEmailCount = duplicateEmailCount,
+            onBack = { managingUserId = null },
+            onGrantPlanAccess = { tier, isTrial, days, isLifetime, notes ->
+                onGrantPlanAccess(managingSubscription.userId, tier, isTrial, days, isLifetime, notes)
+                managingUserId = null
+            },
+            onSaveNotes = { notes ->
+                onUpdateNotes(managingSubscription.userId, notes)
+            },
+            onSuspend = { notes ->
+                onSuspendSubscription(managingSubscription.userId, notes)
+                managingUserId = null
+            },
+            onDeleteRecord = {
+                onDeleteRecord(managingSubscription.userId)
+                managingUserId = null
+            }
+        )
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        // Métricas Rápidas
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            MetricBadge(label = "Total", count = subscriptions.size, color = TextPrimary, modifier = Modifier.weight(1f))
-            MetricBadge(label = "Em Teste", count = trialCount, color = Color(0xFFD97706), modifier = Modifier.weight(1f))
-            MetricBadge(label = "Ativos", count = activeCount, color = GreenSuccess, modifier = Modifier.weight(1f))
-            MetricBadge(label = "Bloqueados", count = blockedCount, color = RedDanger, modifier = Modifier.weight(1f))
-        }
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Busca
+        // Busca por nome, e-mail ou ID
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = { Text("Buscar por email ou nome...", fontSize = 13.sp) },
+            placeholder = { Text("Buscar por nome, e-mail ou ID...", fontSize = 13.sp) },
             leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = null, tint = TextSoft) },
             trailingIcon = {
                 if (searchQuery.isNotEmpty()) {
@@ -329,7 +417,7 @@ private fun AdminUsersTab(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Filtros
+        // Filtros avançados por plano, tipo de teste e vencimento
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -339,64 +427,163 @@ private fun AdminUsersTab(
             FilterChip(
                 selected = filterMode == "all",
                 onClick = { filterMode = "all" },
-                label = { Text("Todos (${subscriptions.size})", fontSize = 12.sp) }
+                label = { Text("Todos (${subscriptions.size})", fontSize = 12.sp) },
+                modifier = Modifier.testTag("admin_filter_all")
             )
             if (pendingCount > 0) {
                 FilterChip(
                     selected = filterMode == "pending",
                     onClick = { filterMode = "pending" },
-                    label = { Text("⚠️ Pagamentos ($pendingCount)", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                    label = { Text("⚠️ Pix ($pendingCount)", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = Color(0xFFFEF3C7),
-                        selectedLabelColor = Color(0xFFB45309)
-                    )
+                        selectedContainerColor = WarningAmberBg,
+                        selectedLabelColor = WarningAmber
+                    ),
+                    modifier = Modifier.testTag("admin_filter_pending")
                 )
             }
             FilterChip(
-                selected = filterMode == "trial",
-                onClick = { filterMode = "trial" },
-                label = { Text("Em Teste ($trialCount)", fontSize = 12.sp) }
+                selected = filterMode == "business",
+                onClick = { filterMode = "business" },
+                label = { Text("Business ($businessCount)", fontSize = 12.sp) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = BusinessBlueSoft,
+                    selectedLabelColor = BusinessBlue
+                ),
+                modifier = Modifier.testTag("admin_filter_business")
             )
             FilterChip(
-                selected = filterMode == "active",
-                onClick = { filterMode = "active" },
-                label = { Text("Ativos ($activeCount)", fontSize = 12.sp) }
+                selected = filterMode == "trial_business",
+                onClick = { filterMode = "trial_business" },
+                label = { Text("Teste Business ($businessTrialCount)", fontSize = 12.sp) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = BusinessBlueSoft,
+                    selectedLabelColor = BusinessBlue
+                ),
+                modifier = Modifier.testTag("admin_filter_trial_business")
+            )
+            FilterChip(
+                selected = filterMode == "individual",
+                onClick = { filterMode = "individual" },
+                label = { Text("Individual ($individualCount)", fontSize = 12.sp) },
+                modifier = Modifier.testTag("admin_filter_individual")
+            )
+            FilterChip(
+                selected = filterMode == "expiring",
+                onClick = { filterMode = "expiring" },
+                label = { Text("Vencendo ≤3d ($expiringCount)", fontSize = 12.sp) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = WarningAmberBg,
+                    selectedLabelColor = WarningAmber
+                ),
+                modifier = Modifier.testTag("admin_filter_expiring")
+            )
+            FilterChip(
+                selected = filterMode == "trial",
+                onClick = { filterMode = "trial" },
+                label = { Text("Em Teste ($trialCount)", fontSize = 12.sp) },
+                modifier = Modifier.testTag("admin_filter_trial")
             )
             FilterChip(
                 selected = filterMode == "suspended",
                 onClick = { filterMode = "suspended" },
-                label = { Text("Bloqueados ($blockedCount)", fontSize = 12.sp) }
+                label = { Text("Bloqueados ($blockedCount)", fontSize = 12.sp) },
+                modifier = Modifier.testTag("admin_filter_suspended")
             )
         }
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Lista de Usuários
-        if (filteredList.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (subscriptions.isEmpty()) "Nenhum usuário cadastrado ainda." else "Nenhum usuário encontrado com os filtros.",
-                    fontSize = 13.sp,
-                    color = TextSoft
-                )
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .testTag("admin_users_list"),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 16.dp)
+        ) {
+            item(key = "kpi_summary_strip") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MetricBadge(
+                        label = "Total",
+                        count = subscriptions.size,
+                        color = TextPrimary,
+                        selected = filterMode == "all",
+                        onClick = { filterMode = "all" },
+                        modifier = Modifier.weight(1f)
+                    )
+                    MetricBadge(
+                        label = "Ativos",
+                        count = activeCount,
+                        color = GreenSuccess,
+                        selected = filterMode == "active",
+                        onClick = { filterMode = "active" },
+                        modifier = Modifier.weight(1f)
+                    )
+                    MetricBadge(
+                        label = "Teste",
+                        count = trialCount,
+                        color = OrangeDeep,
+                        selected = filterMode == "trial",
+                        onClick = { filterMode = "trial" },
+                        modifier = Modifier.weight(1f)
+                    )
+                    MetricBadge(
+                        label = "Venc. ≤3d",
+                        count = expiringCount,
+                        color = WarningAmber,
+                        selected = filterMode == "expiring",
+                        onClick = { filterMode = "expiring" },
+                        modifier = Modifier.weight(1f)
+                    )
+                    MetricBadge(
+                        label = "Bloq.",
+                        count = blockedCount,
+                        color = RedDanger,
+                        selected = filterMode == "suspended",
+                        onClick = { filterMode = "suspended" },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                itemsIndexed(filteredList, key = { index, sub -> "${index}_${sub.userId}" }) { _, sub ->
+
+            if (keyedItems.isEmpty()) {
+                item(key = "empty_users_state") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 36.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (subscriptions.isEmpty()) "Nenhum usuário cadastrado ainda." else "Nenhum usuário encontrado com os filtros.",
+                            fontSize = 13.sp,
+                            color = TextSoft
+                        )
+                    }
+                }
+            } else {
+                items(keyedItems, key = { it.first }) { (_, sub) ->
+                    val normalizedEmail = sub.userEmail.trim().lowercase(Locale.ROOT)
+                    val duplicateEmailCount = emailCounts[normalizedEmail] ?: 1
                     UserSubscriptionCard(
                         subscription = sub,
-                        onUpdateSubscription = onUpdateSubscription,
-                        onExtendTrial = onExtendTrial
+                        duplicateEmailCount = duplicateEmailCount,
+                        onQuickRenew30Days = {
+                            val targetTier = if (sub.isBusinessPlan()) "business" else "individual"
+                            val note = if (targetTier == "business") {
+                                "Business 30 dias liberado a partir de hoje"
+                            } else {
+                                "Individual 30 dias liberado a partir de hoje"
+                            }
+                            onGrantPlanAccess(sub.userId, targetTier, false, 30, false, note)
+                        },
+                        onOpenManage = {
+                            managingUserId = sub.userId
+                        }
                     )
                 }
             }
@@ -405,19 +592,28 @@ private fun AdminUsersTab(
 }
 
 @Composable
-private fun MetricBadge(label: String, count: Int, color: Color, modifier: Modifier = Modifier) {
+private fun MetricBadge(
+    label: String,
+    count: Int,
+    color: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     Card(
-        modifier = modifier,
+        modifier = modifier.clickable(onClick = onClick),
         shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, AppBorder)
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) OrangeSoft.copy(alpha = 0.45f) else Color.White
+        ),
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) OrangePrimary else AppBorder)
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+            modifier = Modifier.padding(vertical = 6.dp, horizontal = 3.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(text = count.toString(), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = color)
-            Text(text = label, fontSize = 10.sp, color = TextSoft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(text = count.toString(), fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp, color = color)
+            Text(text = label, fontSize = 9.5.sp, color = TextSoft, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -425,12 +621,14 @@ private fun MetricBadge(label: String, count: Int, color: Color, modifier: Modif
 @Composable
 private fun UserSubscriptionCard(
     subscription: UserSubscription,
-    onUpdateSubscription: (userId: String, status: String, validUntil: Long, planType: String, notes: String) -> Unit,
-    onExtendTrial: (userId: String, extraDays: Int) -> Unit
+    duplicateEmailCount: Int,
+    onQuickRenew30Days: () -> Unit,
+    onOpenManage: () -> Unit
 ) {
-    var showActionDialog by remember { mutableStateOf(false) }
-    val now = System.currentTimeMillis()
-    val sdf = SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR"))
+    val sdf = remember { SimpleDateFormat("dd/MM/yyyy", Locale.forLanguageTag("pt-BR")) }
+    val isBusiness = subscription.isBusinessPlan()
+    val isBusinessTrial = subscription.isBusinessTrialActive()
+    val isExpiringSoon = subscription.isExpiringSoon(3)
 
     Card(
         modifier = Modifier
@@ -440,11 +638,14 @@ private fun UserSubscriptionCard(
         colors = CardDefaults.cardColors(containerColor = Color.White),
         border = BorderStroke(
             width = if (subscription.paymentReported) 1.5.dp else 1.dp,
-            color = if (subscription.paymentReported) Color(0xFFF59E0B) else AppBorder
+            color = when {
+                subscription.paymentReported -> Color(0xFFF59E0B)
+                isBusinessTrial -> Color(0xFF93C5FD)
+                else -> AppBorder
+            }
         )
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            // Header do Card
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -452,26 +653,28 @@ private fun UserSubscriptionCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 6.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .size(34.dp)
                             .clip(CircleShape)
-                            .background(OrangeSoft),
+                            .background(if (isBusiness) BusinessBlueSoft else OrangeSoft),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Person,
                             contentDescription = null,
-                            tint = OrangeDeep,
+                            tint = if (isBusiness) BusinessBlue else OrangeDeep,
                             modifier = Modifier.size(18.dp)
                         )
                     }
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = subscription.userName.ifBlank { subscription.userEmail.substringBefore("@") },
+                            text = subscription.userName.ifBlank { subscription.userEmail.substringBefore("@").ifBlank { "Usuário" } },
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
                             color = TextPrimary,
@@ -479,7 +682,7 @@ private fun UserSubscriptionCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = subscription.userEmail,
+                            text = subscription.userEmail.ifBlank { "ID: ${subscription.userId}" },
                             fontSize = 11.5.sp,
                             color = TextSoft,
                             maxLines = 1,
@@ -488,42 +691,65 @@ private fun UserSubscriptionCard(
                     }
                 }
 
-                // Badges de Plano & Status
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (subscription.isBusinessPlan()) {
+                    StatusPill(subscription)
+                    if (isBusiness) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xFFDBEAFE))
-                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                                .background(BusinessBlueSoft)
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
                                 .testTag("admin_business_badge_${subscription.userId}")
                         ) {
                             Text(
-                                text = "BUSINESS",
-                                fontSize = 9.5.sp,
+                                text = if (isBusinessTrial) "TESTE BUSINESS" else "BUSINESS",
+                                fontSize = 9.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF1D4ED8)
+                                color = BusinessBlue
                             )
                         }
                     }
-                    StatusPill(subscription)
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Aviso de Pagamento Informado pelo Cliente
-            if (subscription.paymentReported) {
+            if (duplicateEmailCount > 1) {
+                Spacer(modifier = Modifier.height(6.dp))
                 Surface(
-                    color = Color(0xFFFEF3C7),
+                    color = WarningAmberBg,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.testTag("duplicate_email_badge_${subscription.userId}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.WarningAmber,
+                            contentDescription = null,
+                            tint = WarningAmber,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "E-mail duplicado (${duplicateEmailCount}x) · ID: ${subscription.userId.take(8)}...",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WarningAmber
+                        )
+                    }
+                }
+            }
+
+            if (subscription.paymentReported) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    color = WarningAmberBg,
                     shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(1.dp, Color(0xFFFDE68A)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -532,7 +758,7 @@ private fun UserSubscriptionCard(
                         Icon(
                             imageVector = Icons.Default.Payment,
                             contentDescription = null,
-                            tint = Color(0xFFB45309),
+                            tint = WarningAmber,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
@@ -546,85 +772,99 @@ private fun UserSubscriptionCard(
                 }
             }
 
-            // Informações de Validade e Plano
+            Spacer(modifier = Modifier.height(8.dp))
+
+            val validityDescription = when {
+                subscription.isSuspended() -> "Suspenso pelo Dono · Dados 100% preservados"
+                subscription.isActive() -> {
+                    if (subscription.validUntil <= 0L) "Vitalício (Sem vencimento)"
+                    else "Válido até: ${sdf.format(Date(subscription.validUntil))} (${subscription.remainingActiveDays()}d)"
+                }
+                subscription.isTrialActive() -> {
+                    "Teste até: ${sdf.format(Date(subscription.trialEndDate.coerceAtLeast(0L)))} (${subscription.remainingTrialDays()}d)"
+                }
+                else -> {
+                    val lastEnd = maxOf(subscription.trialEndDate, subscription.validUntil)
+                    if (lastEnd > 0L) "Expirado em ${sdf.format(Date(lastEnd))}" else "Expirado"
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${subscription.formattedPlanName()} · " + when (subscription.status) {
-                        "active" -> {
-                            if (subscription.validUntil <= 0L) "Sem vencimento"
-                            else "Válido até: ${sdf.format(Date(subscription.validUntil.coerceAtLeast(0L)))}"
-                        }
-                        "trial" -> "Teste até: ${sdf.format(Date(subscription.trialEndDate.coerceAtLeast(0L)))} (${subscription.remainingTrialDays()}d)"
-                        "suspended" -> "Suspenso pelo Dono"
-                        else -> "Expirado"
-                    },
-                    fontSize = 12.sp,
-                    color = TextSoft
+                    text = "${subscription.formattedPlanName()} · $validityDescription",
+                    fontSize = 11.5.sp,
+                    color = if (isExpiringSoon) WarningAmber else TextSoft,
+                    fontWeight = if (isExpiringSoon) FontWeight.SemiBold else FontWeight.Normal,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+            }
 
-                if (subscription.notes.isNotBlank()) {
-                    Text(
-                        text = subscription.notes,
-                        fontSize = 11.sp,
-                        color = TextSoft,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+            if (subscription.notes.isNotBlank()) {
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = "Nota: ${subscription.notes}",
+                    fontSize = 11.sp,
+                    color = TextSoft,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Botões de Ação Rápida
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Liberar 30 Dias (Ativação Padrão)
                 Button(
-                    onClick = {
-                        val baseTime = maxOf(now, subscription.validUntil)
-                        val thirtyDays = 30L * 24 * 60 * 60 * 1000
-                        onUpdateSubscription(
-                            subscription.userId,
-                            "active",
-                            baseTime + thirtyDays,
-                            "mensal",
-                            "Liberado 30 dias via Pix"
-                        )
-                    },
+                    onClick = onQuickRenew30Days,
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 38.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("btn_liberar_30d_${subscription.userId}"),
                     shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = GreenSuccess,
+                        containerColor = if (isBusiness) BusinessBlue else GreenSuccess,
                         contentColor = Color.White
                     ),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                 ) {
                     Icon(imageVector = Icons.Default.Check, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text(text = "+30 Dias", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = if (isBusiness) "Business 30d" else "Individual 30d",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
-                // Mais Opções (1 Ano, Vitalício, Dar +7 dias, Bloquear)
                 OutlinedButton(
-                    onClick = { showActionDialog = true },
+                    onClick = onOpenManage,
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 38.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("btn_mais_opcoes_${subscription.userId}"),
                     shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(1.dp, AppBorder),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                 ) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = null,
+                        tint = TextPrimary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = if (subscription.isSuspended()) "Desbloquear / Mais" else "Ações...",
+                        text = "Gerenciar",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = TextPrimary,
@@ -635,225 +875,646 @@ private fun UserSubscriptionCard(
             }
         }
     }
+}
 
-    if (showActionDialog) {
-        AlertDialog(
-            onDismissRequest = { showActionDialog = false },
-            title = {
+@Composable
+private fun SubscriptionManageView(
+    subscription: UserSubscription,
+    duplicateEmailCount: Int,
+    onBack: () -> Unit,
+    onGrantPlanAccess: (tier: String, isTrial: Boolean, days: Int, isLifetime: Boolean, notes: String) -> Unit,
+    onSaveNotes: (notes: String) -> Unit,
+    onSuspend: (notes: String) -> Unit,
+    onDeleteRecord: () -> Unit
+) {
+    val context = LocalContext.current
+    val sdf = remember { SimpleDateFormat("dd/MM/yyyy", Locale.forLanguageTag("pt-BR")) }
+    val dateTimeSdf = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.forLanguageTag("pt-BR")) }
+
+    var selectedTier by remember(subscription.userId) {
+        mutableStateOf(if (subscription.isBusinessPlan()) "business" else "individual")
+    }
+    var isTrialMode by remember(subscription.userId) {
+        mutableStateOf(subscription.status == "trial" || subscription.status == "trial_business")
+    }
+    var isLifetime by remember(subscription.userId) {
+        mutableStateOf(
+            subscription.status == "active" &&
+                subscription.validUntil <= 0L &&
+                subscription.planType.contains("vitalicio", ignoreCase = true)
+        )
+    }
+    var daysText by remember(subscription.userId) {
+        mutableStateOf(
+            when {
+                subscription.status == "trial" || subscription.status == "trial_business" -> "7"
+                subscription.planType.contains("anual", ignoreCase = true) -> "365"
+                else -> "30"
+            }
+        )
+    }
+    var notesText by remember(subscription.userId) { mutableStateOf(subscription.notes) }
+    var confirmSuspend by remember(subscription.userId) { mutableStateOf(false) }
+    var confirmDelete by remember(subscription.userId) { mutableStateOf(false) }
+
+    val parsedDays = daysText.trim().toIntOrNull()?.takeIf { it in 1..3650 }
+    val effectiveLifetime = !isTrialMode && isLifetime
+    val canApplyPlan = effectiveLifetime || parsedDays != null
+
+    val previewLabel = remember(selectedTier, isTrialMode, effectiveLifetime, parsedDays) {
+        val tierLabel = if (selectedTier == "business") "Business" else "Individual"
+        when {
+            effectiveLifetime -> "$tierLabel Vitalício · Acesso ativo sem vencimento"
+            isTrialMode && parsedDays != null -> {
+                val endDate = sdf.format(Date(System.currentTimeMillis() + parsedDays.toLong() * OWNER_DAY_MS))
+                "Teste $tierLabel · $parsedDays dias exatos (até $endDate)"
+            }
+            parsedDays != null -> {
+                val endDate = sdf.format(Date(System.currentTimeMillis() + parsedDays.toLong() * OWNER_DAY_MS))
+                "Plano $tierLabel Ativo · $parsedDays dias exatos (até $endDate)"
+            }
+            else -> "Informe de 1 a 3650 dias"
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag("manage_subscription_dialog")
+    ) {
+        // Barra superior de navegação e identificação do assinante
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("manage_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Voltar para lista",
+                        tint = TextPrimary
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = subscription.userName.ifBlank { subscription.userEmail.ifBlank { "Gerenciar Assinante" } },
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.5.sp,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${subscription.formattedPlanName()} · ${subscription.formattedExpiration()}",
+                        fontSize = 11.5.sp,
+                        color = TextSoft,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            StatusPill(subscription)
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 20.dp)
+        ) {
+            // Ficha resumida da conta
+                Surface(
+                    color = Color(0xFFF8F9FA),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, AppBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = subscription.userEmail.ifBlank { "Sem e-mail" },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            IconButton(
+                                onClick = {
+                                    context.safeCopyToClipboard(
+                                        label = "E-mail",
+                                        text = subscription.userEmail,
+                                        successMessage = "E-mail copiado!"
+                                    )
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = "Copiar e-mail",
+                                    tint = TextSoft,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "ID: ${subscription.userId}",
+                                fontSize = 10.5.sp,
+                                color = TextSoft,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            IconButton(
+                                onClick = {
+                                    context.safeCopyToClipboard(
+                                        label = "ID",
+                                        text = subscription.userId,
+                                        successMessage = "ID copiado!"
+                                    )
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = "Copiar ID",
+                                    tint = TextSoft,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                        if (subscription.updatedAt > 0L) {
+                            Text(
+                                text = "Última atualização: ${dateTimeSdf.format(Date(subscription.updatedAt))}",
+                                fontSize = 10.5.sp,
+                                color = TextSoft
+                            )
+                        }
+                    }
+                }
+
+                if (duplicateEmailCount > 1) {
+                    Surface(
+                        color = WarningAmberBg,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, Color(0xFFFDE68A))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.WarningAmber,
+                                contentDescription = null,
+                                tint = WarningAmber,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Existem $duplicateEmailCount registros com este e-mail. Se algum for antigo, você pode removê-lo no fim desta tela sem afetar a conta atual.",
+                                fontSize = 11.5.sp,
+                                color = Color(0xFF92400E),
+                                lineHeight = 16.sp
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = AppBorder)
+
+                // Seletor de Plano (Individual vs Business)
                 Text(
-                    text = "Ações para ${subscription.userName.ifBlank { subscription.userEmail }}",
+                    text = "1. Escolha o Plano",
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
+                    color = TextPrimary
                 )
-            },
-            text = {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val isInd = selectedTier == "individual"
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clickable { selectedTier = "individual" }
+                            .testTag("manage_tier_individual"),
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isInd) OrangeSoft else Color.White,
+                        border = BorderStroke(if (isInd) 1.5.dp else 1.dp, if (isInd) OrangePrimary else AppBorder)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp)) {
+                            Text(
+                                text = "Individual",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isInd) OrangeDeep else TextSoft
+                            )
+                        }
+                    }
+
+                    val isBus = selectedTier == "business"
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clickable { selectedTier = "business" }
+                            .testTag("manage_tier_business"),
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isBus) BusinessBlueSoft else Color.White,
+                        border = BorderStroke(if (isBus) 1.5.dp else 1.dp, if (isBus) BusinessBlue else AppBorder)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp)) {
+                            Text(
+                                text = "Business",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isBus) BusinessBlue else TextSoft
+                            )
+                        }
+                    }
+                }
+
+                // Seletor de Modalidade (Assinatura Ativa vs Teste Grátis)
+                Text(
+                    text = "2. Modalidade de Acesso",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val isActiveMode = !isTrialMode
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clickable {
+                                isTrialMode = false
+                            }
+                            .testTag("manage_mode_active"),
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isActiveMode) Color(0xFFDCFCE7) else Color.White,
+                        border = BorderStroke(if (isActiveMode) 1.5.dp else 1.dp, if (isActiveMode) GreenSuccess else AppBorder)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp)) {
+                            Text(
+                                text = "Assinatura Ativa",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isActiveMode) GreenSuccess else TextSoft,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clickable {
+                                isTrialMode = true
+                                isLifetime = false
+                                if (daysText == "30" || daysText == "365" || daysText.isBlank()) {
+                                    daysText = "7"
+                                }
+                            }
+                            .testTag("manage_mode_trial"),
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isTrialMode) BusinessBlueBg else Color.White,
+                        border = BorderStroke(if (isTrialMode) 1.5.dp else 1.dp, if (isTrialMode) BusinessBlue else AppBorder)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp)) {
+                            Text(
+                                text = if (selectedTier == "business") "Teste Business" else "Teste Grátis",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isTrialMode) BusinessBlue else TextSoft,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+
+                // Atalhos rápidos e dias livres
+                Text(
+                    text = "3. Prazo (exatos X dias a partir de hoje)",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = "Escolha a alteração de acesso para este assinante (seus dados permanecerão 100% salvos):",
-                        fontSize = 12.5.sp,
-                        color = TextSoft
-                    )
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Text(
-                        text = "PLANO BUSINESS (Equipe + Agendamento por Link)",
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF1D4ED8)
-                    )
-
-                    Button(
-                        onClick = {
-                            val baseTime = maxOf(now, subscription.validUntil)
-                            val thirtyDays = 30L * 24 * 60 * 60 * 1000
-                            onUpdateSubscription(
-                                subscription.userId,
-                                "active",
-                                baseTime + thirtyDays,
-                                "business_mensal",
-                                "Plano Business Mensal ativado via Pix"
-                            )
-                            showActionDialog = false
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("btn_liberar_business_mensal_${subscription.userId}"),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF1D4ED8),
-                            contentColor = Color.White
-                        )
-                    ) {
-                        Text("💼 Liberar Business Mensal (+30d)", fontWeight = FontWeight.Bold)
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            val baseTime = maxOf(now, subscription.validUntil)
-                            val oneYear = 365L * 24 * 60 * 60 * 1000
-                            onUpdateSubscription(
-                                subscription.userId,
-                                "active",
-                                baseTime + oneYear,
-                                "business_anual",
-                                "Plano Business Anual ativado via Pix"
-                            )
-                            showActionDialog = false
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("btn_liberar_business_anual_${subscription.userId}"),
-                        border = BorderStroke(1.dp, Color(0xFF1D4ED8))
-                    ) {
-                        Text("🏢 Liberar Business Anual (+365d)", fontWeight = FontWeight.Bold, color = Color(0xFF1D4ED8))
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            onUpdateSubscription(
-                                subscription.userId,
-                                "active",
-                                0L,
-                                "business_vitalicio",
-                                "Plano Business Vitalício concedido pelo Dono"
-                            )
-                            showActionDialog = false
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("btn_liberar_business_vitalicio_${subscription.userId}"),
-                        border = BorderStroke(1.dp, Color(0xFF1D4ED8))
-                    ) {
-                        Text("👑 Conceder Business Vitalício", fontWeight = FontWeight.Bold, color = Color(0xFF1D4ED8))
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "PLANO INDIVIDUAL",
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = OrangeDeep
-                    )
-
-                    // Liberar 1 Ano
-                    OutlinedButton(
-                        onClick = {
-                            val baseTime = maxOf(now, subscription.validUntil)
-                            val oneYear = 365L * 24 * 60 * 60 * 1000
-                            onUpdateSubscription(
-                                subscription.userId,
-                                "active",
-                                baseTime + oneYear,
-                                "anual",
-                                "Plano Anual ativado via Pix"
-                            )
-                            showActionDialog = false
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("⭐ Liberar Individual 1 Ano (+365 Dias)", fontWeight = FontWeight.Bold)
-                    }
-
-                    // Liberar Vitalício
-                    OutlinedButton(
-                        onClick = {
-                            onUpdateSubscription(
-                                subscription.userId,
-                                "active",
-                                0L,
-                                "vitalicio",
-                                "Acesso Vitalício concedido pelo Dono"
-                            )
-                            showActionDialog = false
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("♾️ Conceder Individual Vitalício")
-                    }
-
-                    // Dar +7 Dias de Teste
-                    OutlinedButton(
-                        onClick = {
-                            onExtendTrial(subscription.userId, 7)
-                            showActionDialog = false
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("🎁 Dar +7 Dias de Demonstração")
-                    }
-
-                    // ========================================================
-                    // REQUISITO CRÍTICO: BLOQUEAR SEM EXCLUIR DADOS
-                    // ========================================================
-                    if (!subscription.isSuspended()) {
-                        Button(
+                    listOf(7, 15, 30, 90, 365).forEach { preset ->
+                        val selectedPreset = !effectiveLifetime && parsedDays == preset
+                        FilterChip(
+                            selected = selectedPreset,
                             onClick = {
-                                onUpdateSubscription(
-                                    subscription.userId,
-                                    "suspended",
-                                    0L,
-                                    subscription.planType,
-                                    "Acesso bloqueado por falta de pagamento"
-                                )
-                                showActionDialog = false
+                                isLifetime = false
+                                daysText = preset.toString()
                             },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = RedDanger,
-                                contentColor = Color.White
-                            )
+                            label = { Text("${preset}d", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                            modifier = Modifier.testTag("preset_days_$preset")
+                        )
+                    }
+                    if (!isTrialMode) {
+                        FilterChip(
+                            selected = effectiveLifetime,
+                            onClick = { isLifetime = !isLifetime },
+                            label = { Text("Vitalício", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                            modifier = Modifier.testTag("preset_lifetime")
+                        )
+                    }
+                }
+
+                if (!effectiveLifetime) {
+                    OutlinedTextField(
+                        value = daysText,
+                        onValueChange = { input ->
+                            val digits = input.filter { it.isDigit() }.take(4)
+                            daysText = digits
+                        },
+                        label = { Text("Dias personalizados (1 a 3650)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("manage_custom_days_input"),
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                }
+
+                // Prévia clara do cálculo exato
+                Surface(
+                    color = if (selectedTier == "business") BusinessBlueBg else Color(0xFFFFF7ED),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (selectedTier == "business") Color(0xFFBFDBFE) else Color(0xFFFFEDD5)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(
+                            text = previewLabel,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selectedTier == "business") BusinessBlue else OrangeDeep,
+                            modifier = Modifier.testTag("manage_plan_preview")
+                        )
+                        Text(
+                            text = "Substitui datas antigas a partir de hoje — sem somar prazos.",
+                            fontSize = 10.5.sp,
+                            color = TextSoft
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        val finalDays = parsedDays ?: 30
+                        val finalNotes = notesText.trim().ifBlank {
+                            when {
+                                effectiveLifetime && selectedTier == "business" -> "Business Vitalício concedido pelo Dono"
+                                effectiveLifetime -> "Individual Vitalício concedido pelo Dono"
+                                isTrialMode && selectedTier == "business" -> "Teste Business ($finalDays dias) liberado pelo Dono"
+                                isTrialMode -> "Teste Individual ($finalDays dias) liberado pelo Dono"
+                                selectedTier == "business" -> "Business ($finalDays dias) liberado pelo Dono"
+                                else -> "Individual ($finalDays dias) liberado pelo Dono"
+                            }
+                        }
+                        onGrantPlanAccess(
+                            selectedTier,
+                            isTrialMode,
+                            finalDays,
+                            effectiveLifetime,
+                            finalNotes
+                        )
+                    },
+                    enabled = canApplyPlan,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("manage_apply_plan_button"),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (selectedTier == "business") BusinessBlue else GreenSuccess,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Icon(imageVector = Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isTrialMode) "Liberar Teste Selecionado" else "Aplicar Plano / Prazo",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                HorizontalDivider(color = AppBorder)
+
+                // Observações internas
+                Text(
+                    text = "Observações Internas",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                OutlinedTextField(
+                    value = notesText,
+                    onValueChange = { notesText = it },
+                    placeholder = { Text("Ex: Pagou Pix em 05/12, combinou renovação...", fontSize = 12.sp) },
+                    maxLines = 3,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("manage_notes_input"),
+                    shape = RoundedCornerShape(10.dp)
+                )
+                OutlinedButton(
+                    onClick = { onSaveNotes(notesText.trim()) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("manage_save_notes_button"),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(imageVector = Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Salvar Apenas Nota", fontWeight = FontWeight.SemiBold)
+                }
+
+                HorizontalDivider(color = AppBorder)
+
+                // Ações Seguras (Suspender / Remover registro)
+                Text(
+                    text = "Ações de Segurança da Conta",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+
+                if (!subscription.isSuspended()) {
+                    if (!confirmSuspend) {
+                        OutlinedButton(
+                            onClick = {
+                                confirmSuspend = true
+                                confirmDelete = false
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("manage_suspend_button"),
+                            border = BorderStroke(1.dp, RedDanger.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = RedDanger),
+                            shape = RoundedCornerShape(10.dp)
                         ) {
                             Icon(imageVector = Icons.Default.Block, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("🚫 Bloquear Acesso (Mantém Dados)", fontWeight = FontWeight.Bold)
+                            Text("Suspender Acesso (Mantém Dados)", fontWeight = FontWeight.Bold)
                         }
                     } else {
-                        Button(
-                            onClick = {
-                                val thirtyDays = 30L * 24 * 60 * 60 * 1000
-                                onUpdateSubscription(
-                                    subscription.userId,
-                                    "active",
-                                    now + thirtyDays,
-                                    "mensal",
-                                    "Acesso reativado pelo Dono"
-                                )
-                                showActionDialog = false
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = GreenSuccess,
-                                contentColor = Color.White
-                            )
+                        Surface(
+                            color = RedSoft,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, RedDanger.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(imageVector = Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("🔓 Desbloquear e Ativar (30 dias)", fontWeight = FontWeight.Bold)
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Confirmar suspensão? O cliente perderá o acesso imediatamente, mas agenda, clientes e financeiro continuam intactos.",
+                                    fontSize = 11.5.sp,
+                                    color = RedDanger,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = { confirmSuspend = false },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Cancelar")
+                                    }
+                                    Button(
+                                        onClick = {
+                                            val suspendNote = notesText.trim().ifBlank {
+                                                "Acesso suspenso pelo Dono"
+                                            }
+                                            onSuspend(suspendNote)
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = RedDanger, contentColor = Color.White),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("confirm_suspend_button")
+                                    ) {
+                                        Text("Confirmar", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showActionDialog = false }) {
-                    Text("Cancelar")
+
+                if (!confirmDelete) {
+                    TextButton(
+                        onClick = {
+                            confirmDelete = true
+                            confirmSuspend = false
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("manage_delete_record_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = null,
+                            tint = TextSoft,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Remover Registro da Lista", color = TextSoft, fontSize = 12.5.sp)
+                    }
+                } else {
+                    Surface(
+                        color = WarningAmberBg,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Remover este registro da lista de assinaturas? Use apenas para cadastros antigos ou duplicados. Se o usuário entrar novamente, um novo registro será criado.",
+                                fontSize = 11.5.sp,
+                                color = Color(0xFF92400E)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { confirmDelete = false },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Cancelar")
+                                }
+                                Button(
+                                    onClick = onDeleteRecord,
+                                    colors = ButtonDefaults.buttonColors(containerColor = WarningAmber, contentColor = Color.White),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("confirm_delete_record_button")
+                                ) {
+                                    Text("Remover", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
                 }
-            }
-        )
+        }
     }
 }
 
 @Composable
 private fun StatusPill(subscription: UserSubscription) {
     val (bgColor, textColor, text) = when {
-        subscription.paymentReported -> Triple(Color(0xFFFEF3C7), Color(0xFFB45309), "PIX AVISADO ⚠️")
+        subscription.paymentReported -> Triple(WarningAmberBg, WarningAmber, "PIX AVISADO ⚠️")
         subscription.isSuspended() -> Triple(RedSoft, RedDanger, "BLOQUEADO")
         subscription.isActive() -> Triple(Color(0xFFDCFCE7), GreenSuccess, "ATIVO")
+        subscription.isBusinessTrialActive() -> Triple(BusinessBlueSoft, BusinessBlue, "TESTE BUS. (${subscription.remainingTrialDays()}d)")
         subscription.isTrialActive() -> Triple(Color(0xFFFFEDD5), OrangeDeep, "TESTE (${subscription.remainingTrialDays()}d)")
         else -> Triple(Color(0xFFF3F4F6), TextSoft, "EXPIRADO")
     }
@@ -929,7 +1590,6 @@ private fun AdminPixConfigTab(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Chave Pix
         OutlinedTextField(
             value = pixKey,
             onValueChange = { pixKey = it },
@@ -944,7 +1604,6 @@ private fun AdminPixConfigTab(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Tipo de Chave
         Box(modifier = Modifier.fillMaxWidth()) {
             OutlinedTextField(
                 value = pixKeyType,
@@ -979,7 +1638,6 @@ private fun AdminPixConfigTab(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Titular e Cidade
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1005,7 +1663,6 @@ private fun AdminPixConfigTab(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Preço Individual Mensal e Anual
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1033,7 +1690,6 @@ private fun AdminPixConfigTab(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Preço Business Mensal e Anual
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1065,7 +1721,6 @@ private fun AdminPixConfigTab(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // WhatsApp para receber comprovantes
         OutlinedTextField(
             value = supportWhatsApp,
             onValueChange = { supportWhatsApp = it },
@@ -1081,7 +1736,6 @@ private fun AdminPixConfigTab(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Instruções
         OutlinedTextField(
             value = instructions,
             onValueChange = { instructions = it },
@@ -1093,7 +1747,6 @@ private fun AdminPixConfigTab(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Testar Copia e Cola
         OutlinedButton(
             onClick = { copyPreviewCode() },
             modifier = Modifier.fillMaxWidth(),
@@ -1106,7 +1759,6 @@ private fun AdminPixConfigTab(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Botão Salvar
         Button(
             onClick = {
                 val monthly = monthlyPriceStr.parseFiniteDoubleOrDefault(29.90).coerceAtLeast(0.0)
