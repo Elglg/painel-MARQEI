@@ -140,7 +140,7 @@ class OnlineBookingFeatureTest {
         assertEquals(90, busy[1].durationMinutes)
 
         val defaultUrl = BookingLinkUtils.buildBookingUrl("studio-julia")
-        assertEquals("https://marqeiagendamento.netlify.app/?p=studio-julia", defaultUrl)
+        assertEquals("https://marqeiagendamento.vercel.app/?p=studio-julia", defaultUrl)
 
         val url = BookingLinkUtils.buildBookingUrl("studio-julia", "marqei.web.app/")
         assertEquals("https://marqei.web.app/?p=studio-julia", url)
@@ -940,5 +940,153 @@ class OnlineBookingFeatureTest {
         composeRule.onNodeWithText("2 serviços selecionados").assertIsDisplayed()
         composeRule.onNodeWithText("• Corte Masculino").assertIsDisplayed()
         composeRule.onNodeWithText("• Barba").assertIsDisplayed()
+    }
+
+    @Test
+    fun bookingLinkUtils_fullDayBlockNotTruncated_and_inactiveProfAndCancelledApprovedRequestHandledCleanly() {
+        val today = LocalDate.of(2026, 12, 1)
+        val activeProf = Professional(
+            id = "prof-active",
+            name = "Karol",
+            active = true,
+            availableOnline = true,
+            ownerUid = uidA
+        )
+        val inactiveProf = Professional(
+            id = "prof-inactive",
+            name = "Antiga",
+            active = false,
+            availableOnline = false,
+            ownerUid = uidA
+        )
+
+        val fullDayBlock = BlockedTime(
+            id = "block-full-day",
+            date = "2026-12-03",
+            startTime = "00:00",
+            endTime = "23:59",
+            reason = "Feriado",
+            ownerUid = uidA
+        )
+
+        val cancelledFromReq = Appointment(
+            id = "appt-from-req-cancelled",
+            clientId = "c1",
+            service = "Manicure",
+            date = "2026-12-02",
+            time = "14:00",
+            duration = 60,
+            status = Appointment.STATUS_CANCELLED,
+            professionalId = activeProf.id,
+            ownerUid = uidA
+        )
+
+        // Edge case: stale request still shows pendente even though its linked appointment exists and was cancelled
+        val stalePendingReqLinkedToCancelled = OnlineBookingRequest(
+            id = "req-stale-linked",
+            ownerUid = uidA,
+            date = "2026-12-02",
+            time = "14:00",
+            durationMinutes = 60,
+            status = OnlineBookingRequest.STATUS_PENDING,
+            appointmentId = cancelledFromReq.id,
+            professionalId = activeProf.id
+        )
+
+        val orphanProfAppt = Appointment(
+            id = "appt-orphan-prof",
+            clientId = "c2",
+            service = "Pedicure",
+            date = "2026-12-04",
+            time = "15:00",
+            duration = 45,
+            status = Appointment.STATUS_SCHEDULED,
+            professionalId = inactiveProf.id,
+            ownerUid = uidA
+        )
+
+        val slots = BookingLinkUtils.computeFutureBusySlots(
+            appointments = listOf(cancelledFromReq, orphanProfAppt),
+            blockedTimes = listOf(fullDayBlock),
+            startDate = today,
+            maxDaysAhead = 10,
+            pendingRequests = listOf(stalePendingReqLinkedToCancelled),
+            activeProfessionals = listOf(activeProf)
+        )
+
+        // Cancelled appointment + its linked request MUST leave 2026-12-02 14:00 completely FREE!
+        assertFalse(slots.any { it.date == "2026-12-02" && it.startTime == "14:00" })
+
+        // Full day block must cover 1439 minutes (not capped at 720)
+        val blockSlot = slots.firstOrNull { it.date == "2026-12-03" }
+        assertNotNull(blockSlot)
+        assertEquals(1439, blockSlot!!.durationMinutes)
+
+        // Deleted/inactive professional's active appointment must become studio-wide ("")
+        val orphanSlot = slots.firstOrNull { it.date == "2026-12-04" }
+        assertNotNull(orphanSlot)
+        assertEquals("", orphanSlot!!.professionalId)
+    }
+
+    @Test
+    fun repository_approveThenCancelOnlineRequest_freesSlotAndRebookingSucceeds() = runBlocking {
+        repository.setActiveUser(uidA)
+
+        val service = ServiceItem(
+            id = "srv-alongamento",
+            name = "Alongamento em gel",
+            price = 145.0,
+            durationMinutes = 60,
+            ownerUid = uidA
+        )
+        repository.insertService(service)
+
+        val req1 = OnlineBookingRequest(
+            id = "req-approve-cancel",
+            slug = "karol-unhas",
+            ownerUid = uidA,
+            clientName = "Maria Clara",
+            clientPhone = "(11) 98888-1111",
+            serviceId = service.id,
+            serviceName = service.name,
+            servicePrice = service.price,
+            durationMinutes = 60,
+            date = "2026-12-28",
+            time = "14:00"
+        )
+        repository.insertOnlineBookingRequest(req1)
+
+        val approveRes = repository.approveBookingRequest(req1.id)
+        assertTrue(approveRes.success)
+        val createdApptId = approveRes.appointment!!.id
+
+        // While scheduled, 14:00 is blocked on busySlots
+        val busyAfterApprove = BookingLinkUtils.computeFutureBusySlots(
+            appointments = repository.appointments.first(),
+            blockedTimes = emptyList(),
+            startDate = LocalDate.of(2026, 12, 20),
+            maxDaysAhead = 15,
+            pendingRequests = repository.onlineBookingRequests.first().filter { it.isPending }
+        )
+        assertEquals(1, busyAfterApprove.size)
+        assertEquals("14:00", busyAfterApprove[0].startTime)
+
+        // Cancel the approved appointment -> 14:00 MUST become free again!
+        repository.cancelAppointment(createdApptId)
+
+        val busyAfterCancel = BookingLinkUtils.computeFutureBusySlots(
+            appointments = repository.appointments.first(),
+            blockedTimes = emptyList(),
+            startDate = LocalDate.of(2026, 12, 20),
+            maxDaysAhead = 15,
+            pendingRequests = repository.onlineBookingRequests.first().filter { it.isPending }
+        )
+        assertTrue(busyAfterCancel.isEmpty())
+
+        // Re-approving a new request at the exact same slot 14:00 must succeed without conflict
+        val req2 = req1.copy(id = "req-rebook", clientName = "Paula Reagendamento")
+        repository.insertOnlineBookingRequest(req2)
+        val rebookRes = repository.approveBookingRequest(req2.id)
+        assertTrue(rebookRes.success)
     }
 }

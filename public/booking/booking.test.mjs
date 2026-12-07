@@ -41,6 +41,8 @@ vm.runInContext(
     isDaySelectable,
     computeSlotStatesForDate,
     isSpecificSlotFree,
+    matchesBusySlotEntry,
+    reconcileLocalOptimisticBusy,
     findFirstAvailableDate,
     formatPhoneBr,
     isValidPhoneBr,
@@ -224,4 +226,39 @@ test("Payload builder produces exact schema compatible with firestore.rules and 
   assert.equal(payload.professionalName, "Camila");
   assert.equal(payload.status, "pendente");
   assert.equal(payload.source, "web_link");
+});
+
+test("Service catalog cards use 4:3 photo framing and start-aligned grid rows", () => {
+  assert.ok(/\.services-grid\s*\{[^}]*align-items:\s*start\s*;/s.test(htmlContent), "services-grid must align-items: start so photo-less cards don't stretch with blank space");
+  assert.ok(/\.catalog-media\s*\{[^}]*aspect-ratio:\s*4\s*\/\s*3\s*;/s.test(htmlContent), "catalog-media must use 4/3 aspect-ratio instead of fixed 148px cropping");
+  assert.equal(/\.catalog-media\s*\{[^}]*height:\s*148px/s.test(htmlContent), false, "catalog-media must not hardcode 148px height");
+});
+
+test("reconcileLocalOptimisticBusy keeps new holds temporarily, marks seenOnServer, and frees cancelled slots", () => {
+  const t0 = 1_700_000_000_000;
+  let optimistic = [
+    { date: "2026-12-21", startTime: "9:00", durationMinutes: 60, professionalId: "p1", seenOnServer: false, createdAtMs: t0 }
+  ];
+
+  // 1. Immediately after submit (not in server busySlots yet), hold remains active
+  optimistic = core.reconcileLocalOptimisticBusy(optimistic, [], t0 + 10_000);
+  assert.equal(optimistic.length, 1);
+  assert.equal(optimistic[0].seenOnServer, false);
+
+  // 2. Server mirror picks up pending/approved booking ("09:00") -> seenOnServer becomes true
+  optimistic = core.reconcileLocalOptimisticBusy(
+    optimistic,
+    [{ date: "2026-12-21", startTime: "09:00", durationMinutes: 60, professionalId: "p1" }],
+    t0 + 20_000
+  );
+  assert.equal(optimistic.length, 1);
+  assert.equal(optimistic[0].seenOnServer, true);
+
+  // 3. Owner cancels the approved appointment -> server removes 09:00 from busySlots -> optimistic entry MUST clear!
+  optimistic = core.reconcileLocalOptimisticBusy(optimistic, [], t0 + 30_000);
+  assert.equal(optimistic.length, 0);
+
+  // 4. Unseen stale local entries older than 5 min expire cleanly
+  const stale = [{ date: "2026-12-21", startTime: "15:00", durationMinutes: 30, professionalId: "", seenOnServer: false, createdAtMs: t0 }];
+  assert.equal(core.reconcileLocalOptimisticBusy(stale, [], t0 + 6 * 60 * 1000).length, 0);
 });

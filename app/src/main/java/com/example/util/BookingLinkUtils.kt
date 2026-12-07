@@ -4,6 +4,7 @@ import android.net.Uri
 import com.example.data.model.Appointment
 import com.example.data.model.BlockedTime
 import com.example.data.model.OnlineBookingRequest
+import com.example.data.model.Professional
 import java.text.Normalizer
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -19,11 +20,12 @@ data class PublicBusySlot(
 
 object BookingLinkUtils {
 
-    const val DEFAULT_HOSTING_BASE_URL = "https://marqeiagendamento.netlify.app"
+    const val DEFAULT_HOSTING_BASE_URL = "https://marqeiagendamento.vercel.app"
 
     private val SLUG_REGEX = Regex("^[a-z0-9][a-z0-9\\-]{2,38}[a-z0-9]$")
     private val HOUR_MINUTE_REGEX = Regex("^([01][0-9]|2[0-3]):[0-5][0-9]$")
     private val DATE_FORMATTER = DateTimeFormatter.ISO_LOCAL_DATE
+    private val BR_DATE_FORMATTER = DateTimeFormatter.ofPattern("dd/MM/yyyy")
 
     fun sanitizeSlug(raw: String): String {
         val decomposed = Normalizer.normalize(raw.trim().lowercase(Locale.ROOT), Normalizer.Form.NFD)
@@ -132,17 +134,35 @@ object BookingLinkUtils {
         blockedTimes: List<BlockedTime>,
         startDate: LocalDate = LocalDate.now(),
         maxDaysAhead: Int = 30,
-        pendingRequests: List<OnlineBookingRequest> = emptyList()
+        pendingRequests: List<OnlineBookingRequest> = emptyList(),
+        activeProfessionals: List<Professional> = emptyList()
     ): List<PublicBusySlot> {
         val clampedMaxDays = maxDaysAhead.coerceIn(1, 90)
         val endDate = startDate.plusDays(clampedMaxDays.toLong())
+        val uniqueAppointments = appointments.distinctBy { it.id }
+        val knownAppointmentIds = uniqueAppointments.map { it.id }.toSet()
+        val hasKnownActiveProfs = activeProfessionals.isNotEmpty()
+        val activeProfIds = activeProfessionals
+            .filter { it.active }
+            .map { it.id.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+        fun resolvePublicProfId(rawProfId: String?): String {
+            val clean = rawProfId?.trim().orEmpty()
+            if (clean.isEmpty()) return ""
+            if (hasKnownActiveProfs && clean !in activeProfIds) {
+                // Orphaned or deactivated professional must still block studio availability instead of leaking as free
+                return ""
+            }
+            return clean
+        }
 
         val slots = mutableListOf<PublicBusySlot>()
 
-        appointments
-            .distinctBy { it.id }
+        uniqueAppointments
             .forEach { appt ->
-                if (appt.status.equals(Appointment.STATUS_CANCELLED, ignoreCase = true)) return@forEach
+                if (appt.status.trim().equals(Appointment.STATUS_CANCELLED, ignoreCase = true)) return@forEach
                 val parsedDate = parseDateOrNull(appt.date) ?: return@forEach
                 if (parsedDate.isBefore(startDate) || parsedDate.isAfter(endDate)) return@forEach
                 val startTime = normalizeHourMinute(appt.time) ?: return@forEach
@@ -152,7 +172,7 @@ object BookingLinkUtils {
                         date = parsedDate.format(DATE_FORMATTER),
                         startTime = startTime,
                         durationMinutes = duration,
-                        professionalId = appt.professionalId?.trim().orEmpty()
+                        professionalId = resolvePublicProfId(appt.professionalId)
                     )
                 )
             }
@@ -171,7 +191,7 @@ object BookingLinkUtils {
                     PublicBusySlot(
                         date = parsedDate.format(DATE_FORMATTER),
                         startTime = startTime,
-                        durationMinutes = (endMins - startMins).coerceIn(5, 720),
+                        durationMinutes = (endMins - startMins).coerceIn(5, 1440),
                         professionalId = ""
                     )
                 )
@@ -181,6 +201,11 @@ object BookingLinkUtils {
             .distinctBy { it.id }
             .forEach { req ->
                 if (!req.isPending) return@forEach
+                val linkedApptId = req.appointmentId?.trim().orEmpty()
+                if (linkedApptId.isNotEmpty() && linkedApptId in knownAppointmentIds) {
+                    // Request already produced a tracked appointment (including later-cancelled ones)
+                    return@forEach
+                }
                 val parsedDate = parseDateOrNull(req.date) ?: return@forEach
                 if (parsedDate.isBefore(startDate) || parsedDate.isAfter(endDate)) return@forEach
                 val startTime = normalizeHourMinute(req.time) ?: return@forEach
@@ -190,7 +215,7 @@ object BookingLinkUtils {
                         date = parsedDate.format(DATE_FORMATTER),
                         startTime = startTime,
                         durationMinutes = duration,
-                        professionalId = req.professionalId?.trim().orEmpty()
+                        professionalId = resolvePublicProfId(req.professionalId)
                     )
                 )
             }
@@ -341,10 +366,16 @@ object BookingLinkUtils {
     }
 
     private fun parseDateOrNull(raw: String): LocalDate? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
         return try {
-            LocalDate.parse(raw.trim(), DATE_FORMATTER)
+            LocalDate.parse(trimmed, DATE_FORMATTER)
         } catch (_: Throwable) {
-            null
+            try {
+                LocalDate.parse(trimmed, BR_DATE_FORMATTER)
+            } catch (_: Throwable) {
+                null
+            }
         }
     }
 

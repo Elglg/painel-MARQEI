@@ -576,6 +576,7 @@
       display: grid;
       grid-template-columns: 1fr;
       gap: 12px;
+      align-items: start;
     }
 
     @media (min-width: 680px) {
@@ -613,7 +614,7 @@
 
     .catalog-media {
       width: 100%;
-      height: 148px;
+      aspect-ratio: 4 / 3;
       background: var(--surface-subtle);
       overflow: hidden;
       position: relative;
@@ -623,6 +624,8 @@
       width: 100%;
       height: 100%;
       object-fit: cover;
+      object-position: center;
+      display: block;
     }
 
     .catalog-no-photo-strip {
@@ -2340,9 +2343,44 @@
     }
 
     function isSpecificSlotFree(profData, dateIso, timeStr, duration, targetProf, localOptimisticBusy = [], nowEpochMs = Date.now()) {
+      const normalizedTime = minutesToTime(timeToMinutes(timeStr));
       const states = computeSlotStatesForDate(profData, duration, targetProf, dateIso, localOptimisticBusy, nowEpochMs);
-      const found = states.find((s) => s.time === timeStr);
+      const found = states.find((s) => s.time === normalizedTime);
       return Boolean(found && !found.busy);
+    }
+
+    function matchesBusySlotEntry(opt, srv) {
+      if (!opt || !srv) return false;
+      if (opt.date !== srv.date) return false;
+      const optStart = minutesToTime(timeToMinutes(opt.startTime));
+      const srvStart = minutesToTime(timeToMinutes(srv.startTime));
+      if (optStart !== srvStart) return false;
+      const optProf = typeof opt.professionalId === "string" ? opt.professionalId.trim() : "";
+      const srvProf = typeof srv.professionalId === "string" ? srv.professionalId.trim() : "";
+      return optProf === srvProf || srvProf === "";
+    }
+
+    function reconcileLocalOptimisticBusy(optimisticList, serverBusySlots, nowEpochMs = Date.now()) {
+      const optList = Array.isArray(optimisticList) ? optimisticList : [];
+      const srvList = Array.isArray(serverBusySlots) ? serverBusySlots : [];
+      const maxUnseenAgeMs = 5 * 60 * 1000;
+      const next = [];
+      for (const item of optList) {
+        if (!item) continue;
+        const isOnServer = srvList.some((srv) => matchesBusySlotEntry(item, srv));
+        if (isOnServer) {
+          next.push({ ...item, seenOnServer: true });
+        } else if (item.seenOnServer) {
+          // Previously synced onto server busySlots and later removed (e.g. cancelled or rejected) -> free again
+          continue;
+        } else {
+          const age = nowEpochMs - Number(item.createdAtMs || 0);
+          if (age >= 0 && age <= maxUnseenAgeMs) {
+            next.push(item);
+          }
+        }
+      }
+      return next;
     }
 
     function findFirstAvailableDate(profData, duration, targetProf, localOptimisticBusy = [], nowDate = new Date()) {
@@ -3173,16 +3211,20 @@
       const week = WEEKDAY_NAMES_FULL[dObj.getDay()].slice(0, 3);
       slotsDayTitle.textContent = `Horários — ${dd}/${mm} (${week})`;
 
+      const { totalDuration } = getServiceTotals(selectedServices);
+      const stepMins = Math.max(15, Number((profile && profile.slotStepMinutes) || 30));
+      const durationNote = totalDuration > stepMins
+        ? ` · Duração total: ${totalDuration} min (precisa de bloco contínuo livre)`
+        : "";
       const onlineProfs = getOnlineProfessionals(profile);
       if (selectedProfessional) {
-        dateTimeContextHint.textContent = `Agenda de ${selectedProfessional.name.trim()} · horários ocupados ficam bloqueados.`;
+        dateTimeContextHint.textContent = `Agenda de ${selectedProfessional.name.trim()} · horários ocupados ficam bloqueados${durationNote}.`;
       } else if (onlineProfs.length > 1) {
-        dateTimeContextHint.textContent = "Sem preferência · exibindo horários com pelo menos um profissional livre.";
+        dateTimeContextHint.textContent = `Sem preferência · exibindo horários com pelo menos um profissional livre${durationNote}.`;
       } else {
-        dateTimeContextHint.textContent = "Horários já ocupados ficam bloqueados automaticamente.";
+        dateTimeContextHint.textContent = `Horários já ocupados ficam bloqueados automaticamente${durationNote}.`;
       }
 
-      const { totalDuration } = getServiceTotals(selectedServices);
       const slotStates = computeSlotStatesForDate(profile, totalDuration, selectedProfessional, selectedDate, localOptimisticBusy);
       const freeSlots = slotStates.filter((s) => !s.busy);
 
@@ -3503,6 +3545,7 @@
 
     function applyProfileSnapshot(snapData) {
       profile = snapData;
+      localOptimisticBusy = reconcileLocalOptimisticBusy(localOptimisticBusy, snapData?.busySlots);
       if (!profile || profile.enabled !== true) {
         showUnavailable(
           "Agendamento indisponível",
@@ -3720,9 +3763,11 @@
 
         localOptimisticBusy.push({
           date: selectedDate,
-          startTime: selectedTime,
+          startTime: minutesToTime(timeToMinutes(selectedTime)),
           durationMinutes: payload.durationMinutes,
-          professionalId: selectedProfessional ? String(selectedProfessional.id).trim() : ""
+          professionalId: selectedProfessional ? String(selectedProfessional.id).trim() : "",
+          seenOnServer: false,
+          createdAtMs: Date.now()
         });
         localStorage.setItem(cooldownKey, String(Date.now()));
 

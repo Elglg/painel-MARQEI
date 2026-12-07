@@ -663,6 +663,11 @@ fun BookingLinkSheet(
                         .fillMaxWidth()
                         .testTag("booking_base_url_input")
                 )
+                Text(
+                    text = "Padrão: ${BookingLinkUtils.DEFAULT_HOSTING_BASE_URL} · deixe em branco para usar a hospedagem padrão na Vercel.",
+                    fontSize = 11.5.sp,
+                    color = TextSoft
+                )
             }
 
             Spacer(modifier = Modifier.height(4.dp))

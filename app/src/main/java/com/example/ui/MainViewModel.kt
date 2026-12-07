@@ -1422,9 +1422,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cancelAppointment(id: String) {
         safeLaunch {
-            val a = appointments.value.find { it.id == id } ?: return@safeLaunch
             NotificationHelper.cancelAppointmentReminder(getApplication(), id, _currentUser.value?.uid)
-            repository.updateAppointment(a.copy(status = "cancelado"))
+            repository.cancelAppointment(id)
             selectedAppointmentDetail.value = null
             showToast("Agendamento cancelado")
         }

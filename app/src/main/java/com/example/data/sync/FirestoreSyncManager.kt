@@ -35,6 +35,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import java.util.Locale
 
@@ -94,18 +96,45 @@ class FirestoreSyncManager(
     private var listenedBookingSlug: String? = null
     @Volatile
     private var confirmedBusinessPlanAccess: Boolean? = null
+    @Volatile
+    private var pendingMirrorSyncUserId: String? = null
+    private val pendingRequestDecisionIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val mirrorSyncMutex = Mutex()
 
     fun setBusinessPlanAccess(userId: String, allowed: Boolean) {
         if (userId.isBlank() || activeUserId != userId || !isSessionActive(userId)) return
         val previous = confirmedBusinessPlanAccess
+        val hadPendingMirror = pendingMirrorSyncUserId == userId
+        val queuedRequestIds = if (allowed) {
+            synchronized(pendingRequestDecisionIds) { pendingRequestDecisionIds.toList() }
+        } else {
+            emptyList()
+        }
         confirmedBusinessPlanAccess = allowed
-        if (previous != allowed) {
+        if (allowed) {
+            pendingMirrorSyncUserId = null
+        } else {
+            pendingMirrorSyncUserId = null
+            synchronized(pendingRequestDecisionIds) { pendingRequestDecisionIds.clear() }
+        }
+        if (previous != allowed || (allowed && (hadPendingMirror || queuedRequestIds.isNotEmpty()))) {
             scope?.launch {
                 if (!isSessionActive(userId)) return@launch
                 if (allowed) {
+                    if (queuedRequestIds.isNotEmpty()) {
+                        for (reqId in queuedRequestIds) {
+                            val req = dao.getOnlineBookingRequestById(reqId, userId)
+                            if (req != null && !req.isPending) {
+                                pushBookingRequestDecision(req, userId)
+                            }
+                        }
+                        synchronized(pendingRequestDecisionIds) {
+                            pendingRequestDecisionIds.removeAll(queuedRequestIds.toSet())
+                        }
+                    }
                     val localSettings = dao.getSettingsSync(userId)
                     if (localSettings != null &&
-                        localSettings.onlineBookingEnabled &&
+                        (localSettings.onlineBookingEnabled || hadPendingMirror) &&
                         BookingLinkUtils.isValidSlug(localSettings.bookingSlug)
                     ) {
                         syncPublicBookingMirror(userId)
@@ -179,6 +208,8 @@ class FirestoreSyncManager(
         bookingRequestsListener = null
         listenedBookingSlug = null
         confirmedBusinessPlanAccess = null
+        pendingMirrorSyncUserId = null
+        synchronized(pendingRequestDecisionIds) { pendingRequestDecisionIds.clear() }
         sessionJob?.cancel()
         sessionJob = null
         scope = null
@@ -444,8 +475,9 @@ class FirestoreSyncManager(
                                 pushToRemote = true
                             )
                         }
-                        if (isSessionActive(userId)) {
+                        if (snapshot.documentChanges.isNotEmpty() && isSessionActive(userId)) {
                             NotificationHelper.syncRemindersForUser(context, dao, userId)
+                            syncPublicBookingMirror(userId)
                         }
                     } catch (e: Exception) {
                         Log.e(TAG, "Error applying appointment changes", e)
@@ -501,6 +533,9 @@ class FirestoreSyncManager(
                                     dao.deleteBlockedTimeById(id, userId)
                                 }
                             }
+                        }
+                        if (snapshot.documentChanges.isNotEmpty() && isSessionActive(userId)) {
+                            syncPublicBookingMirror(userId)
                         }
                     } catch (e: Exception) {
                         Log.e(TAG, "Error applying blocked time changes", e)
@@ -1769,7 +1804,10 @@ class FirestoreSyncManager(
                                 DocumentChange.Type.ADDED, DocumentChange.Type.MODIFIED -> {
                                     val req = parseBookingRequestDocument(doc, slug, userId)
                                     val local = dao.getOnlineBookingRequestById(req.id, userId)
-                                    if (local == null || req.updatedAt >= local.updatedAt) {
+                                    if (local != null && !local.isPending && req.isPending) {
+                                        // Local owner already approved/rejected; push decision instead of reverting to stale pending
+                                        pushBookingRequestDecision(local, userId)
+                                    } else if (local == null || req.updatedAt >= local.updatedAt) {
                                         dao.insertOnlineBookingRequest(req)
                                         hasChanges = true
                                     }
@@ -1818,7 +1856,9 @@ class FirestoreSyncManager(
             for (doc in snap.documents) {
                 val req = parseBookingRequestDocument(doc, slug, userId)
                 val local = dao.getOnlineBookingRequestById(req.id, userId)
-                if (local == null || req.updatedAt >= local.updatedAt) {
+                if (local != null && !local.isPending && req.isPending) {
+                    pushBookingRequestDecision(local, userId)
+                } else if (local == null || req.updatedAt >= local.updatedAt) {
                     dao.insertOnlineBookingRequest(req)
                 }
                 if (shouldNotify && req.isPending && local == null) {
@@ -1904,113 +1944,123 @@ class FirestoreSyncManager(
 
     suspend fun syncPublicBookingMirror(userId: String) {
         if (!isSessionActive(userId)) return
-        if (confirmedBusinessPlanAccess != true) return
+        if (confirmedBusinessPlanAccess == false) return
+        if (confirmedBusinessPlanAccess == null) {
+            pendingMirrorSyncUserId = userId
+            return
+        }
         val firestore = db ?: return
-        val settings = dao.getSettingsSync(userId) ?: return
-        val slug = BookingLinkUtils.sanitizeSlug(settings.bookingSlug)
-        if (!BookingLinkUtils.isValidSlug(slug)) return
 
-        try {
-            val enabled = settings.onlineBookingEnabled && (confirmedBusinessPlanAccess != false)
-            val servicesPayload = if (enabled) {
-                dao.getAllServicesSync(userId).take(50).map { service ->
-                    buildMap<String, Any> {
-                        put("id", service.id)
-                        put("name", service.name.trim().take(80))
-                        put("price", service.price)
-                        put("durationMinutes", service.durationMinutes.coerceIn(5, 720))
-                        val desc = service.description.trim().take(240)
-                        if (desc.isNotEmpty()) put("description", desc)
-                        val cat = service.category.trim().take(40)
-                        if (cat.isNotEmpty()) put("category", cat)
-                        val photoUrl = BusinessLogoUtils.toJpegDataUrl(service.photoBase64, 80_000)
-                        if (photoUrl.isNotEmpty()) put("photoDataUrl", photoUrl)
-                    }
-                }
-            } else {
-                emptyList()
-            }
-            val busySlotsPayload = if (enabled) {
-                val appts = dao.getAllAppointmentsSync(userId)
-                val blocks = dao.getAllBlockedTimesSync(userId)
-                val pendingReqs = dao.getAllOnlineBookingRequestsSync(userId).filter { it.isPending }
-                BookingLinkUtils.computeFutureBusySlots(
-                    appointments = appts,
-                    blockedTimes = blocks,
-                    maxDaysAhead = settings.bookingMaxDaysAhead,
-                    pendingRequests = pendingReqs
-                ).map { slot ->
-                    mapOf(
-                        "date" to slot.date,
-                        "startTime" to slot.startTime,
-                        "durationMinutes" to slot.durationMinutes,
-                        "professionalId" to slot.professionalId
-                    )
-                }
-            } else {
-                emptyList()
-            }
-            val professionalsPayload = if (enabled) {
-                dao.getAllProfessionalsSync(userId)
-                    .filter { it.active && it.availableOnline }
-                    .take(50)
-                    .map { prof ->
+        mirrorSyncMutex.withLock {
+            if (!isSessionActive(userId) || confirmedBusinessPlanAccess != true) return@withLock
+            val settings = dao.getSettingsSync(userId) ?: return@withLock
+            val slug = BookingLinkUtils.sanitizeSlug(settings.bookingSlug)
+            if (!BookingLinkUtils.isValidSlug(slug)) return@withLock
+
+            try {
+                val enabled = settings.onlineBookingEnabled && (confirmedBusinessPlanAccess != false)
+                val activeProfessionals = dao.getAllProfessionalsSync(userId).filter { it.active }
+                val servicesPayload = if (enabled) {
+                    dao.getAllServicesSync(userId).take(50).map { service ->
                         buildMap<String, Any> {
-                            put("id", prof.id)
-                            put("name", prof.name.trim().take(80))
-                            put("specialty", prof.specialty.trim().take(80))
-                            put("colorHex", prof.colorHex.trim().ifBlank { "#FF6B00" }.take(16))
-                            val photoUrl = BusinessLogoUtils.toJpegDataUrl(prof.photoBase64, 80_000)
+                            put("id", service.id)
+                            put("name", service.name.trim().take(80))
+                            put("price", service.price)
+                            put("durationMinutes", service.durationMinutes.coerceIn(5, 720))
+                            val desc = service.description.trim().take(240)
+                            if (desc.isNotEmpty()) put("description", desc)
+                            val cat = service.category.trim().take(40)
+                            if (cat.isNotEmpty()) put("category", cat)
+                            val photoUrl = BusinessLogoUtils.toJpegDataUrl(service.photoBase64, 80_000)
                             if (photoUrl.isNotEmpty()) put("photoDataUrl", photoUrl)
                         }
                     }
-            } else {
-                emptyList()
+                } else {
+                    emptyList()
+                }
+                val busySlotsPayload = if (enabled) {
+                    val appts = dao.getAllAppointmentsSync(userId)
+                    val blocks = dao.getAllBlockedTimesSync(userId)
+                    val pendingReqs = dao.getAllOnlineBookingRequestsSync(userId).filter { it.isPending }
+                    BookingLinkUtils.computeFutureBusySlots(
+                        appointments = appts,
+                        blockedTimes = blocks,
+                        maxDaysAhead = settings.bookingMaxDaysAhead,
+                        pendingRequests = pendingReqs,
+                        activeProfessionals = activeProfessionals
+                    ).map { slot ->
+                        mapOf(
+                            "date" to slot.date,
+                            "startTime" to slot.startTime,
+                            "durationMinutes" to slot.durationMinutes,
+                            "professionalId" to slot.professionalId
+                        )
+                    }
+                } else {
+                    emptyList()
+                }
+                val professionalsPayload = if (enabled) {
+                    activeProfessionals
+                        .filter { it.availableOnline }
+                        .take(50)
+                        .map { prof ->
+                            buildMap<String, Any> {
+                                put("id", prof.id)
+                                put("name", prof.name.trim().take(80))
+                                put("specialty", prof.specialty.trim().take(80))
+                                put("colorHex", prof.colorHex.trim().ifBlank { "#FF6B00" }.take(16))
+                                val photoUrl = BusinessLogoUtils.toJpegDataUrl(prof.photoBase64, 80_000)
+                                if (photoUrl.isNotEmpty()) put("photoDataUrl", photoUrl)
+                            }
+                        }
+                } else {
+                    emptyList()
+                }
+
+                val startHour = settings.bookingStartHour.takeIf { BookingLinkUtils.isValidHourMinute(it) } ?: "08:00"
+                val endHour = settings.bookingEndHour.takeIf { BookingLinkUtils.isValidHourMinute(it) } ?: "19:00"
+                val workingDays = BookingLinkUtils.parseWorkingDays(settings.bookingWorkingDays)
+
+                val galleryDataUrls = if (enabled) {
+                    BusinessLogoUtils.decodeGalleryJson(settings.galleryPhotosJson)
+                        .mapNotNull { raw -> BusinessLogoUtils.toJpegDataUrl(raw, 135_000).takeIf { it.isNotEmpty() } }
+                        .take(BusinessLogoUtils.MAX_GALLERY_PHOTOS)
+                } else {
+                    emptyList()
+                }
+
+                val payload = hashMapOf<String, Any>(
+                    "slug" to slug,
+                    "ownerUid" to userId,
+                    "enabled" to enabled,
+                    "businessName" to settings.businessName.trim().ifBlank { "Meu Negócio" }.take(80),
+                    "businessSubtitle" to settings.businessSubtitle.trim().take(500),
+                    "workingDays" to workingDays,
+                    "startHour" to startHour,
+                    "endHour" to endHour,
+                    "slotStepMinutes" to settings.bookingSlotStepMinutes.coerceIn(15, 120),
+                    "minAdvanceHours" to settings.bookingMinAdvanceHours.coerceIn(0, 168),
+                    "maxDaysAhead" to settings.bookingMaxDaysAhead.coerceIn(1, 90),
+                    "services" to servicesPayload,
+                    "busySlots" to busySlotsPayload,
+                    "professionals" to professionalsPayload,
+                    "primaryColorHex" to BookingLinkUtils.normalizeOptionalHexColor(settings.primaryColorHex),
+                    "secondaryColorHex" to BookingLinkUtils.normalizeOptionalHexColor(settings.secondaryColorHex),
+                    "backgroundColorHex" to BookingLinkUtils.normalizeOptionalHexColor(settings.backgroundColorHex),
+                    "logoDataUrl" to if (enabled) BusinessLogoUtils.toJpegDataUrl(settings.businessLogoBase64, 155_000) else "",
+                    "coverPhotoDataUrl" to if (enabled) BusinessLogoUtils.toJpegDataUrl(settings.coverPhotoBase64, 175_000) else "",
+                    "address" to if (enabled) settings.businessAddress.trim().take(160) else "",
+                    "whatsapp" to if (enabled) settings.businessWhatsapp.trim().take(32) else "",
+                    "instagram" to if (enabled) BookingLinkUtils.normalizeInstagramHandleOrUrl(settings.businessInstagram) else "",
+                    "galleryPhotos" to galleryDataUrls,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                BookingLinkUtils.fitPublicBookingPayloadToBudget(payload)
+
+                firestore.collection("public_booking").document(slug).set(payload).await()
+            } catch (e: Throwable) {
+                Log.e(TAG, "Error syncing public_booking mirror for slug=$slug", e)
             }
-
-            val startHour = settings.bookingStartHour.takeIf { BookingLinkUtils.isValidHourMinute(it) } ?: "08:00"
-            val endHour = settings.bookingEndHour.takeIf { BookingLinkUtils.isValidHourMinute(it) } ?: "19:00"
-            val workingDays = BookingLinkUtils.parseWorkingDays(settings.bookingWorkingDays)
-
-            val galleryDataUrls = if (enabled) {
-                BusinessLogoUtils.decodeGalleryJson(settings.galleryPhotosJson)
-                    .mapNotNull { raw -> BusinessLogoUtils.toJpegDataUrl(raw, 135_000).takeIf { it.isNotEmpty() } }
-                    .take(BusinessLogoUtils.MAX_GALLERY_PHOTOS)
-            } else {
-                emptyList()
-            }
-
-            val payload = hashMapOf<String, Any>(
-                "slug" to slug,
-                "ownerUid" to userId,
-                "enabled" to enabled,
-                "businessName" to settings.businessName.trim().ifBlank { "Meu Negócio" }.take(80),
-                "businessSubtitle" to settings.businessSubtitle.trim().take(500),
-                "workingDays" to workingDays,
-                "startHour" to startHour,
-                "endHour" to endHour,
-                "slotStepMinutes" to settings.bookingSlotStepMinutes.coerceIn(15, 120),
-                "minAdvanceHours" to settings.bookingMinAdvanceHours.coerceIn(0, 168),
-                "maxDaysAhead" to settings.bookingMaxDaysAhead.coerceIn(1, 90),
-                "services" to servicesPayload,
-                "busySlots" to busySlotsPayload,
-                "professionals" to professionalsPayload,
-                "primaryColorHex" to BookingLinkUtils.normalizeOptionalHexColor(settings.primaryColorHex),
-                "secondaryColorHex" to BookingLinkUtils.normalizeOptionalHexColor(settings.secondaryColorHex),
-                "backgroundColorHex" to BookingLinkUtils.normalizeOptionalHexColor(settings.backgroundColorHex),
-                "logoDataUrl" to if (enabled) BusinessLogoUtils.toJpegDataUrl(settings.businessLogoBase64, 155_000) else "",
-                "coverPhotoDataUrl" to if (enabled) BusinessLogoUtils.toJpegDataUrl(settings.coverPhotoBase64, 175_000) else "",
-                "address" to if (enabled) settings.businessAddress.trim().take(160) else "",
-                "whatsapp" to if (enabled) settings.businessWhatsapp.trim().take(32) else "",
-                "instagram" to if (enabled) BookingLinkUtils.normalizeInstagramHandleOrUrl(settings.businessInstagram) else "",
-                "galleryPhotos" to galleryDataUrls,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            BookingLinkUtils.fitPublicBookingPayloadToBudget(payload)
-
-            firestore.collection("public_booking").document(slug).set(payload).await()
-        } catch (e: Throwable) {
-            Log.e(TAG, "Error syncing public_booking mirror for slug=$slug", e)
         }
     }
 
@@ -2040,8 +2090,13 @@ class FirestoreSyncManager(
     ) {
         val uid = userId?.takeIf { it.isNotBlank() } ?: return
         if (!isSessionActive(uid)) return
-        if (confirmedBusinessPlanAccess != true) return
+        if (confirmedBusinessPlanAccess == false) return
         if (!BookingLinkUtils.isValidSlug(request.slug) || request.id.isBlank()) return
+        if (confirmedBusinessPlanAccess == null) {
+            synchronized(pendingRequestDecisionIds) { pendingRequestDecisionIds.add(request.id) }
+            pendingMirrorSyncUserId = uid
+            return
+        }
         val firestore = db ?: return
         scope?.launch {
             if (!isSessionActive(uid)) return@launch
@@ -2062,9 +2117,12 @@ class FirestoreSyncManager(
                     .document(request.id)
                     .update(updates)
                     .await()
-                syncPublicBookingMirror(uid)
             } catch (e: Throwable) {
-                Log.e(TAG, "Error pushing booking request decision ${request.id}", e)
+                Log.w(TAG, "Error pushing booking request decision ${request.id}", e)
+            } finally {
+                if (isSessionActive(uid)) {
+                    syncPublicBookingMirror(uid)
+                }
             }
         }
     }
