@@ -1535,6 +1535,57 @@
       color: var(--wa-fg);
     }
 
+    .hours-schedule-card {
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+      background: var(--surface-subtle);
+    }
+
+    .hours-schedule-head {
+      padding: 10px 14px;
+      font-size: 11.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--brand-ink);
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .hours-schedule-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 14px;
+      font-size: 13.5px;
+      border-bottom: 1px solid var(--divider-subtle);
+    }
+
+    .hours-schedule-row:last-child { border-bottom: none; }
+
+    .hours-schedule-row.today .hours-day-label {
+      color: var(--brand-ink);
+      font-weight: 800;
+    }
+
+    .hours-day-label {
+      color: var(--text-soft);
+      font-weight: 600;
+    }
+
+    .hours-day-value {
+      color: var(--text);
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hours-day-value.closed {
+      color: var(--muted);
+      font-weight: 500;
+    }
+
     .marqei-credit {
       text-align: center;
       font-size: 11.5px;
@@ -1859,8 +1910,11 @@
             <div id="footerContactRow" class="contact-btn-row hidden"></div>
           </div>
           <div>
-            <div style="font-size: 12.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted);">Funcionamento</div>
-            <p id="footerHoursText" style="font-size: 14px; font-weight: 700; color: var(--text); margin-top: 6px;"></p>
+            <div class="hours-schedule-card">
+              <div class="hours-schedule-head">🕒 Horários</div>
+              <div id="footerHoursList"></div>
+            </div>
+            <p id="footerHoursText" class="hidden" style="font-size: 14px; font-weight: 700; color: var(--text); margin-top: 6px;"></p>
           </div>
         </div>
       </section>
@@ -2132,18 +2186,108 @@
       return { label: `@${handle}`, href: `https://instagram.com/${handle}` };
     }
 
-    function formatWorkingSchedule(workingDays, startHour, endHour) {
-      const days = Array.isArray(workingDays)
+    const ISO_DAY_FULL = {
+      1: "Segunda", 2: "Terça", 3: "Quarta", 4: "Quinta", 5: "Sexta", 6: "Sábado", 7: "Domingo"
+    };
+
+    function isValidHHmm(value) {
+      return typeof value === "string" && /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(value.trim());
+    }
+
+    function normalizeWorkingDaysList(workingDays) {
+      return Array.isArray(workingDays)
         ? [...new Set(workingDays.filter((d) => Number.isInteger(d) && d >= 1 && d <= 7))].sort((a, b) => a - b)
         : [1, 2, 3, 4, 5, 6];
-      const daysText = days.length === 7
-        ? "Todos os dias"
-        : days.length === 0
-          ? "Consulte os dias"
-          : days.map((d) => ISO_DAY_SHORT[d]).join(", ");
-      const start = typeof startHour === "string" && /^\d{2}:\d{2}$/.test(startHour) ? startHour : "08:00";
-      const end = typeof endHour === "string" && /^\d{2}:\d{2}$/.test(endHour) ? endHour : "19:00";
-      return `${daysText} · ${start} às ${end}`;
+    }
+
+    function resolveDayWindowFromConfig(day, workingDays, startHour, endHour, dayHours) {
+      const days = normalizeWorkingDaysList(workingDays);
+      const fallbackStart = isValidHHmm(startHour) ? startHour.trim() : "08:00";
+      const fallbackEnd = isValidHHmm(endHour) && timeToMinutes(endHour) > timeToMinutes(fallbackStart)
+        ? endHour.trim()
+        : "19:00";
+      if (!days.includes(day)) {
+        return { open: false, startHour: fallbackStart, endHour: fallbackEnd };
+      }
+      const override = dayHours && typeof dayHours === "object" ? dayHours[String(day)] : null;
+      const ovStart = override && isValidHHmm(override.startHour) ? override.startHour.trim() : "";
+      const ovEnd = override && isValidHHmm(override.endHour) ? override.endHour.trim() : "";
+      if (ovStart && ovEnd && timeToMinutes(ovEnd) > timeToMinutes(ovStart)) {
+        return { open: true, startHour: ovStart, endHour: ovEnd };
+      }
+      if (timeToMinutes(fallbackEnd) <= timeToMinutes(fallbackStart)) {
+        return { open: false, startHour: fallbackStart, endHour: fallbackEnd };
+      }
+      return { open: true, startHour: fallbackStart, endHour: fallbackEnd };
+    }
+
+    function getScheduleWindowForDate(profData, dateIso) {
+      if (!dateIso) return { open: false, startHour: "08:00", endHour: "19:00" };
+      const weekday = isoWeekday(parseIsoDate(dateIso));
+      return resolveDayWindowFromConfig(
+        weekday,
+        profData && profData.workingDays,
+        profData && profData.startHour,
+        profData && profData.endHour,
+        profData && profData.dayHours
+      );
+    }
+
+    function getWeeklyHoursRows(workingDays, startHour, endHour, dayHours, todayWeekday = isoWeekday(new Date())) {
+      return [7, 1, 2, 3, 4, 5, 6].map((day) => {
+        const win = resolveDayWindowFromConfig(day, workingDays, startHour, endHour, dayHours);
+        return {
+          day,
+          label: ISO_DAY_FULL[day],
+          isClosed: !win.open,
+          startHour: win.startHour,
+          endHour: win.endHour,
+          rangeText: win.open ? `${win.startHour} – ${win.endHour}` : "Fechado",
+          isToday: day === todayWeekday
+        };
+      });
+    }
+
+    function formatWorkingSchedule(workingDays, startHour, endHour, dayHours) {
+      const days = normalizeWorkingDaysList(workingDays);
+      if (days.length === 0) return "Consulte os horários";
+      const ordered = [1, 2, 3, 4, 5, 6, 7].filter((d) => days.includes(d));
+      const windows = ordered.map((d) => ({
+        day: d,
+        ...resolveDayWindowFromConfig(d, days, startHour, endHour, dayHours)
+      }));
+      const uniqueSignatures = [...new Set(windows.map((w) => `${w.startHour}-${w.endHour}`))];
+      if (uniqueSignatures.length === 1) {
+        const first = windows[0];
+        const daysText = ordered.length === 7
+          ? "Todos os dias"
+          : ordered.map((d) => ISO_DAY_SHORT[d]).join(", ");
+        return `${daysText} · ${first.startHour} às ${first.endHour}`;
+      }
+      const segments = [];
+      let idx = 0;
+      while (idx < windows.length) {
+        const cur = windows[idx];
+        let endIdx = idx;
+        while (
+          endIdx + 1 < windows.length &&
+          windows[endIdx + 1].day === windows[endIdx].day + 1 &&
+          windows[endIdx + 1].startHour === cur.startHour &&
+          windows[endIdx + 1].endHour === cur.endHour
+        ) {
+          endIdx++;
+        }
+        const firstDay = cur.day;
+        const lastDay = windows[endIdx].day;
+        const spanLabel = firstDay === lastDay
+          ? ISO_DAY_SHORT[firstDay]
+          : lastDay === firstDay + 1
+            ? `${ISO_DAY_SHORT[firstDay]}, ${ISO_DAY_SHORT[lastDay]}`
+            : `${ISO_DAY_SHORT[firstDay]}–${ISO_DAY_SHORT[lastDay]}`;
+        segments.push(`${spanLabel} ${cur.startHour}–${cur.endHour}`);
+        idx = endIdx + 1;
+      }
+      return segments.join(" · ");
     }
 
     function resolveSlugFromLocation(search, pathname) {
@@ -2298,8 +2442,11 @@
       nowEpochMs = Date.now()
     ) {
       if (!dateIso || !duration || duration <= 0) return [];
-      const startMins = timeToMinutes((profData && profData.startHour) || "08:00");
-      const endMins = timeToMinutes((profData && profData.endHour) || "19:00");
+      const dayWindow = getScheduleWindowForDate(profData, dateIso);
+      if (!dayWindow.open) return [];
+      const startMins = timeToMinutes(dayWindow.startHour);
+      const endMins = timeToMinutes(dayWindow.endHour);
+      if (endMins <= startMins) return [];
       const step = Math.max(15, Number((profData && profData.slotStepMinutes) || 30));
       const rawMinAdvance = profData && profData.minAdvanceHours !== undefined && profData.minAdvanceHours !== null
         ? Number(profData.minAdvanceHours)
@@ -2577,6 +2724,7 @@
     const footerBizDesc = document.getElementById("footerBizDesc");
     const footerBizAddress = document.getElementById("footerBizAddress");
     const footerContactRow = document.getElementById("footerContactRow");
+    const footerHoursList = document.getElementById("footerHoursList");
     const footerHoursText = document.getElementById("footerHoursText");
 
     const lightboxOverlay = document.getElementById("lightboxOverlay");
@@ -2769,7 +2917,12 @@
           heroMetaRow.appendChild(chip);
         }
       }
-      const scheduleText = formatWorkingSchedule(profile.workingDays, profile.startHour, profile.endHour);
+      const scheduleText = formatWorkingSchedule(
+        profile.workingDays,
+        profile.startHour,
+        profile.endHour,
+        profile.dayHours
+      );
       const schedChip = document.createElement("span");
       schedChip.className = "meta-chip";
       schedChip.textContent = `🕒 ${scheduleText}`;
@@ -3525,7 +3678,33 @@
         footerBizAddress.classList.add("hidden");
       }
 
-      footerHoursText.textContent = formatWorkingSchedule(profile.workingDays, profile.startHour, profile.endHour);
+      footerHoursText.textContent = formatWorkingSchedule(
+        profile.workingDays,
+        profile.startHour,
+        profile.endHour,
+        profile.dayHours
+      );
+
+      footerHoursList.replaceChildren();
+      const weeklyRows = getWeeklyHoursRows(
+        profile.workingDays,
+        profile.startHour,
+        profile.endHour,
+        profile.dayHours
+      );
+      weeklyRows.forEach((row) => {
+        const rowEl = document.createElement("div");
+        rowEl.className = "hours-schedule-row" + (row.isToday ? " today" : "");
+        const dayEl = document.createElement("span");
+        dayEl.className = "hours-day-label";
+        dayEl.textContent = row.label;
+        const valEl = document.createElement("span");
+        valEl.className = "hours-day-value" + (row.isClosed ? " closed" : "");
+        valEl.textContent = row.rangeText;
+        rowEl.appendChild(dayEl);
+        rowEl.appendChild(valEl);
+        footerHoursList.appendChild(rowEl);
+      });
 
       footerContactRow.replaceChildren();
       if (mapsHref) {

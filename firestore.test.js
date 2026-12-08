@@ -895,3 +895,47 @@ test("Business trial security: only Admin can grant trial_business, unlocks Busi
   );
 });
 
+test("Public booking per-weekday hours (dayHours): accepts valid overrides and rejects malformed keys or inverted ranges", async () => {
+  await grantBusinessSubscription(ALICE_UID);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  // Valid dayHours map (Mon-Fri 08:00-20:00, Sun 08:00-14:00)
+  await assertSucceeds(
+    aliceDb.collection("public_booking").doc("studio-alice").set({
+      ...buildValidPublicBooking(ALICE_UID, "studio-alice", true),
+      workingDays: [1, 2, 3, 4, 5, 7],
+      startHour: "08:00",
+      endHour: "20:00",
+      dayHours: {
+        "1": { startHour: "08:00", endHour: "20:00" },
+        "7": { startHour: "08:00", endHour: "14:00" }
+      }
+    })
+  );
+  await assertSucceeds(unauthDb.collection("public_booking").doc("studio-alice").get());
+
+  // Invalid weekday key "8" rejected
+  await assertFails(
+    aliceDb.collection("public_booking").doc("studio-alice").set({
+      ...buildValidPublicBooking(ALICE_UID, "studio-alice", true),
+      dayHours: { "8": { startHour: "08:00", endHour: "14:00" } }
+    })
+  );
+
+  // Invalid time format rejected
+  await assertFails(
+    aliceDb.collection("public_booking").doc("studio-alice").set({
+      ...buildValidPublicBooking(ALICE_UID, "studio-alice", true),
+      dayHours: { "7": { startHour: "25:00", endHour: "14:00" } }
+    })
+  );
+
+  // Inverted range (endHour <= startHour) rejected
+  await assertFails(
+    aliceDb.collection("public_booking").doc("studio-alice").set({
+      ...buildValidPublicBooking(ALICE_UID, "studio-alice", true),
+      dayHours: { "7": { startHour: "14:00", endHour: "08:00" } }
+    })
+  );
+});

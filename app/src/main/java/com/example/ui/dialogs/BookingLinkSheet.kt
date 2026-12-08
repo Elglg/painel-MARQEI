@@ -102,7 +102,20 @@ fun BookingLinkSheet(
     ) -> Unit,
     onRotateSlug: () -> Unit,
     onLinkShared: () -> Unit = {},
-    onCustomizeStorefront: (() -> Unit)? = null
+    onCustomizeStorefront: (() -> Unit)? = null,
+    onSaveConfigWithSchedule: ((
+        enabled: Boolean,
+        slug: String,
+        workingDays: List<Int>,
+        startHour: String,
+        endHour: String,
+        dayHoursJson: String,
+        slotStepMinutes: Int,
+        minAdvanceHours: Int,
+        maxDaysAhead: Int,
+        baseUrl: String,
+        closeOnSuccess: Boolean
+    ) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -120,6 +133,13 @@ fun BookingLinkSheet(
     }
     var startHour by remember(settings.bookingStartHour) { mutableStateOf(settings.bookingStartHour) }
     var endHour by remember(settings.bookingEndHour) { mutableStateOf(settings.bookingEndHour) }
+    var dayDrafts by remember(settings.bookingDayHoursJson) {
+        mutableStateOf(
+            BookingLinkUtils.parseDayHoursJson(settings.bookingDayHoursJson)
+                .mapValues { it.value.startHour to it.value.endHour }
+        )
+    }
+    var expandedDay by remember { mutableStateOf<Int?>(null) }
     var slotStepMinutes by remember(settings.bookingSlotStepMinutes) { mutableIntStateOf(settings.bookingSlotStepMinutes) }
     var minAdvanceHours by remember(settings.bookingMinAdvanceHours) { mutableIntStateOf(settings.bookingMinAdvanceHours) }
     var maxDaysAhead by remember(settings.bookingMaxDaysAhead) { mutableIntStateOf(settings.bookingMaxDaysAhead) }
@@ -548,7 +568,13 @@ fun BookingLinkSheet(
                 }
             }
 
-            // Working Hours
+            // Working Hours (default fallback for days without override)
+            Text(
+                text = "Horário padrão dos dias ativos",
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -575,6 +601,176 @@ fun BookingLinkSheet(
                         .weight(1f)
                         .testTag("booking_end_hour_input")
                 )
+            }
+
+            // Per-weekday schedule overrides (e.g., Domingo 08:00 - 14:00, Seg-Sex 08:00 - 20:00)
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("booking_weekly_hours_card"),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFFAFAFC)),
+                border = BorderStroke(1.dp, AppBorder)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Horários por dia da semana",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "Toque em um dia aberto para definir um horário diferente do padrão (ex: Domingo das 08:00 às 14:00).",
+                        fontSize = 11.5.sp,
+                        color = TextSoft,
+                        lineHeight = 16.sp
+                    )
+
+                    listOf(7, 1, 2, 3, 4, 5, 6).forEach { dayNum ->
+                        val isOpen = dayNum in workingDays
+                        val customPair = dayDrafts[dayNum]
+                        val effectiveStart = customPair?.first ?: startHour
+                        val effectiveEnd = customPair?.second ?: endHour
+                        val isCustomized = customPair != null && (customPair.first != startHour || customPair.second != endHour)
+                        val isExpanded = isOpen && expandedDay == dayNum
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isExpanded) Color.White else Color.Transparent)
+                                .border(
+                                    width = if (isExpanded) 1.dp else 0.5.dp,
+                                    color = if (isExpanded) OrangePrimary.copy(alpha = 0.5f) else AppBorder.copy(alpha = 0.7f),
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable(enabled = isOpen) {
+                                        expandedDay = if (expandedDay == dayNum) null else dayNum
+                                    }
+                                    .testTag("booking_day_row_$dayNum"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = BookingLinkUtils.weekdayNamePt(dayNum),
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isOpen) TextPrimary else TextSoft
+                                        )
+                                        if (isOpen && isCustomized) {
+                                            Text(
+                                                text = "Personalizado",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = OrangeDeep,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(OrangeSoft)
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = if (!isOpen) "Fechado" else "$effectiveStart – $effectiveEnd",
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isOpen && isCustomized) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (!isOpen) TextSoft else if (isCustomized) OrangeDeep else TextSoft
+                                    )
+                                }
+                                Switch(
+                                    checked = isOpen,
+                                    onCheckedChange = { checked ->
+                                        workingDays = if (checked) {
+                                            (workingDays + dayNum).distinct().sorted()
+                                        } else {
+                                            if (expandedDay == dayNum) expandedDay = null
+                                            workingDays.filterNot { it == dayNum }
+                                        }
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = OrangePrimary,
+                                        uncheckedThumbColor = Color.White,
+                                        uncheckedTrackColor = Color(0xFFB5B5C0)
+                                    ),
+                                    modifier = Modifier.testTag("booking_day_switch_$dayNum")
+                                )
+                            }
+
+                            if (isExpanded) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = effectiveStart,
+                                        onValueChange = { nextVal ->
+                                            val clean = nextVal.take(5)
+                                            dayDrafts = dayDrafts + (dayNum to (clean to effectiveEnd))
+                                        },
+                                        label = { Text("Abertura") },
+                                        singleLine = true,
+                                        colors = fieldColors,
+                                        isError = !BookingLinkUtils.isValidHourMinute(effectiveStart),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("booking_day_start_$dayNum")
+                                    )
+                                    OutlinedTextField(
+                                        value = effectiveEnd,
+                                        onValueChange = { nextVal ->
+                                            val clean = nextVal.take(5)
+                                            dayDrafts = dayDrafts + (dayNum to (effectiveStart to clean))
+                                        },
+                                        label = { Text("Fechamento") },
+                                        singleLine = true,
+                                        colors = fieldColors,
+                                        isError = !BookingLinkUtils.isValidHourMinute(effectiveEnd),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("booking_day_end_$dayNum")
+                                    )
+                                }
+                                if (isCustomized) {
+                                    TextButton(
+                                        onClick = {
+                                            dayDrafts = dayDrafts - dayNum
+                                            expandedDay = null
+                                        },
+                                        modifier = Modifier
+                                            .align(Alignment.End)
+                                            .heightIn(min = 42.dp)
+                                            .testTag("booking_day_reset_$dayNum")
+                                    ) {
+                                        Text(
+                                            text = "Usar padrão ($startHour – $endHour)",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = OrangeDeep
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // Interval, Min Advance, Max Days
@@ -674,18 +870,46 @@ fun BookingLinkSheet(
 
             Button(
                 onClick = {
-                    onSaveConfig(
-                        enabled,
-                        slugText,
-                        workingDays,
-                        startHour,
-                        endHour,
-                        slotStepMinutes,
-                        minAdvanceHours,
-                        maxDaysAhead,
-                        baseUrl,
-                        true
-                    )
+                    val customObj = org.json.JSONObject()
+                    workingDays.filter { it in 1..7 }.sorted().forEach { dayNum ->
+                        val pair = dayDrafts[dayNum]
+                        if (pair != null && (pair.first.trim() != startHour.trim() || pair.second.trim() != endHour.trim())) {
+                            val child = org.json.JSONObject().apply {
+                                put("startHour", pair.first.trim())
+                                put("endHour", pair.second.trim())
+                            }
+                            customObj.put(dayNum.toString(), child)
+                        }
+                    }
+                    val encodedCustomDayHours = if (customObj.length() > 0) customObj.toString() else ""
+                    if (onSaveConfigWithSchedule != null) {
+                        onSaveConfigWithSchedule(
+                            enabled,
+                            slugText,
+                            workingDays,
+                            startHour,
+                            endHour,
+                            encodedCustomDayHours,
+                            slotStepMinutes,
+                            minAdvanceHours,
+                            maxDaysAhead,
+                            baseUrl,
+                            true
+                        )
+                    } else {
+                        onSaveConfig(
+                            enabled,
+                            slugText,
+                            workingDays,
+                            startHour,
+                            endHour,
+                            slotStepMinutes,
+                            minAdvanceHours,
+                            maxDaysAhead,
+                            baseUrl,
+                            true
+                        )
+                    }
                 },
                 modifier = Modifier
                     .fillMaxWidth()

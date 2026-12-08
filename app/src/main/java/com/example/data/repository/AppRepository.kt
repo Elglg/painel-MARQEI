@@ -901,12 +901,14 @@ class AppRepository(
         slotStepMinutes: Int,
         minAdvanceHours: Int,
         maxDaysAhead: Int,
-        baseUrl: String
+        baseUrl: String,
+        dayHoursJson: String? = null
     ): Result<AppSettings> {
         val uid = requireActiveUid()
             ?: return Result.failure(IllegalStateException("Faça login para configurar o link de agendamento."))
 
         val current = getSettingsSync()
+        val effectiveDayHoursJson = dayHoursJson ?: current.bookingDayHoursJson
         val oldSlug = current.bookingSlug.trim()
         val sanitizedRequested = BookingLinkUtils.sanitizeSlug(requestedSlug)
         val resolvedSlug = when {
@@ -932,6 +934,37 @@ class AppRepository(
             return Result.failure(IllegalArgumentException("Selecione pelo menos um dia da semana para atendimento online."))
         }
 
+        val validatedDayHours = mutableMapOf<Int, com.example.util.DayScheduleWindow>()
+        if (effectiveDayHoursJson.isNotBlank()) {
+            try {
+                val obj = org.json.JSONObject(effectiveDayHoursJson)
+                for (day in 1..7) {
+                    val dayObj = obj.optJSONObject(day.toString()) ?: continue
+                    val dStart = dayObj.optString("startHour", "").trim()
+                    val dEnd = dayObj.optString("endHour", "").trim()
+                    if (day in normalizedDays) {
+                        if (!BookingLinkUtils.isValidHourMinute(dStart) || !BookingLinkUtils.isValidHourMinute(dEnd)) {
+                            val dayLabel = BookingLinkUtils.weekdayNamePt(day)
+                            return Result.failure(IllegalArgumentException("Informe abertura e fechamento válidos (HH:mm) para $dayLabel."))
+                        }
+                        if (BookingLinkUtils.timeToMinutes(dEnd) <= BookingLinkUtils.timeToMinutes(dStart)) {
+                            val dayLabel = BookingLinkUtils.weekdayNamePt(day)
+                            return Result.failure(IllegalArgumentException("Em $dayLabel, o fechamento deve ser após a abertura."))
+                        }
+                    }
+                    if (BookingLinkUtils.isValidHourMinute(dStart) &&
+                        BookingLinkUtils.isValidHourMinute(dEnd) &&
+                        BookingLinkUtils.timeToMinutes(dEnd) > BookingLinkUtils.timeToMinutes(dStart)
+                    ) {
+                        validatedDayHours[day] = com.example.util.DayScheduleWindow(dStart, dEnd)
+                    }
+                }
+            } catch (_: Throwable) {
+                return Result.failure(IllegalArgumentException("Não foi possível ler os horários personalizados dos dias."))
+            }
+        }
+        val cleanDayHoursJson = BookingLinkUtils.encodeDayHoursJson(validatedDayHours)
+
         val now = System.currentTimeMillis()
         val updated = current.copy(
             onlineBookingEnabled = enabled,
@@ -939,6 +972,7 @@ class AppRepository(
             bookingWorkingDays = BookingLinkUtils.formatWorkingDays(normalizedDays.ifEmpty { listOf(1, 2, 3, 4, 5, 6) }),
             bookingStartHour = startHour.trim(),
             bookingEndHour = endHour.trim(),
+            bookingDayHoursJson = cleanDayHoursJson,
             bookingSlotStepMinutes = slotStepMinutes.coerceIn(15, 120),
             bookingMinAdvanceHours = minAdvanceHours.coerceIn(0, 168),
             bookingMaxDaysAhead = maxDaysAhead.coerceIn(1, 90),

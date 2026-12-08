@@ -28,6 +28,7 @@ data class AppSettings(
     val bookingWorkingDays: String = "1,2,3,4,5,6",
     val bookingStartHour: String = "08:00",
     val bookingEndHour: String = "19:00",
+    val bookingDayHoursJson: String = "",
     val bookingSlotStepMinutes: Int = 30,
     val bookingMinAdvanceHours: Int = 2,
     val bookingMaxDaysAhead: Int = 30,

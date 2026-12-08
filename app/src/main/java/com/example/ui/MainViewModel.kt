@@ -1790,7 +1790,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         minAdvanceHours: Int,
         maxDaysAhead: Int,
         baseUrl: String,
-        closeSheetOnSuccess: Boolean = false
+        closeSheetOnSuccess: Boolean = false,
+        dayHoursJson: String = settings.value.bookingDayHoursJson
     ) {
         if (!hasBusinessAccess.value) {
             triggerBusinessUpgrade("Agendamento por Link")
@@ -1806,7 +1807,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 slotStepMinutes = slotStepMinutes,
                 minAdvanceHours = minAdvanceHours,
                 maxDaysAhead = maxDaysAhead,
-                baseUrl = baseUrl
+                baseUrl = baseUrl,
+                dayHoursJson = dayHoursJson
             )
             result.onSuccess { saved ->
                 if (closeSheetOnSuccess) {

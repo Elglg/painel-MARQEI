@@ -1,5 +1,6 @@
 package com.example.ui.dialogs
 
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,7 +36,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Spa
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -64,6 +68,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.ServiceItem
@@ -112,6 +117,7 @@ fun ServiceDialog(
     var photoBase64 by remember(service) { mutableStateOf(service?.photoBase64.orEmpty()) }
     var isProcessingPhoto by remember { mutableStateOf(false) }
     var photoError by remember { mutableStateOf<String?>(null) }
+    var pendingCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
     val photoPreview = remember(photoBase64) {
         BusinessLogoUtils.decodeBase64ToImageBitmap(photoBase64)
@@ -124,16 +130,14 @@ fun ServiceDialog(
             isProcessingPhoto = true
             photoError = null
             val res = withContext(Dispatchers.IO) {
-                BusinessLogoUtils.encodeUriToOptimizedBase64(
-                    context = context,
-                    uri = uri,
-                    maxDimension = BusinessLogoUtils.THUMBNAIL_MAX_DIMENSION,
-                    maxEncodedBytes = BusinessLogoUtils.THUMBNAIL_MAX_BYTES
-                )
+                BusinessLogoUtils.decodeUriToBitmapForEditing(context = context, uri = uri)
             }
             isProcessingPhoto = false
-            res.onSuccess { photoBase64 = it }
-                .onFailure { photoError = it.message ?: "Erro ao carregar foto do serviço." }
+            res.onSuccess { decoded ->
+                pendingCropBitmap = decoded
+            }.onFailure {
+                photoError = it.message ?: "Erro ao carregar foto do serviço."
+            }
         }
     }
     var durationHours by remember(service) { mutableStateOf((initialDuration / 60).toString()) }
@@ -390,102 +394,284 @@ fun ServiceDialog(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Foto opcional do serviço
-            Row(
+            // Foto opcional do serviço com instruções da vitrine e prévia real 4:3
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .border(1.dp, AppBorder, RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .border(1.dp, AppBorder, RoundedCornerShape(14.dp))
                     .background(Color(0xFFFAFAFC))
-                    .padding(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(
+                Text(
+                    text = "Foto do serviço na vitrine (opcional)",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+
+                // Instruções claras de proporção 4:3 e enquadramento na vitrine
+                Row(
                     modifier = Modifier
-                        .size(54.dp)
+                        .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(OrangeSoft),
-                    contentAlignment = Alignment.Center
+                        .background(OrangeSoft.copy(alpha = 0.65f))
+                        .border(1.dp, OrangePrimary.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
+                        .padding(10.dp)
+                        .testTag("service_photo_guidelines"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
                 ) {
-                    when {
-                        isProcessingPhoto -> CircularProgressIndicator(
-                            color = OrangePrimary,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(22.dp)
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = null,
+                        tint = OrangeDeep,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Como fica na vitrine pública (proporção 4:3)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = OrangeDeep
                         )
-                        photoPreview != null -> Image(
-                            bitmap = photoPreview,
-                            contentDescription = "Foto do serviço",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                        Text(
+                            text = "• Use foto horizontal ou ajuste o recorte 4:3 (ex: 800×600).",
+                            fontSize = 11.5.sp,
+                            color = TextPrimary,
+                            lineHeight = 15.sp
                         )
-                        else -> Icon(
-                            imageVector = Icons.Default.Spa,
-                            contentDescription = null,
-                            tint = OrangeDeep,
-                            modifier = Modifier.size(24.dp)
+                        Text(
+                            text = "• Centralize o foco do serviço no meio e evite textos perto das bordas.",
+                            fontSize = 11.5.sp,
+                            color = TextPrimary,
+                            lineHeight = 15.sp
                         )
                     }
                 }
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Foto do serviço (opcional)",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary
-                    )
-                    Text(
-                        text = "Exibida nos cards da página pública",
-                        fontSize = 11.5.sp,
-                        color = TextSoft
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                // Prévia real de como o card aparece na vitrine (4:3)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(1.dp, AppBorder, RoundedCornerShape(14.dp))
+                        .background(Color.White)
+                        .testTag("service_photo_vitrine_preview")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(4f / 3f)
+                            .background(OrangeSoft.copy(alpha = 0.55f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when {
+                            isProcessingPhoto -> CircularProgressIndicator(
+                                color = OrangePrimary,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            photoPreview != null -> {
+                                Image(
+                                    bitmap = photoPreview,
+                                    contentDescription = "Prévia da foto do serviço na vitrine 4:3",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(8.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color.Black.copy(alpha = 0.65f))
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "Prévia na vitrine · 4:3",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                            else -> Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(16.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Spa,
+                                    contentDescription = null,
+                                    tint = OrangeDeep,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Text(
+                                    text = "Área da foto na vitrine (4:3 horizontal)",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = OrangeDeep
+                                )
+                                Text(
+                                    text = "Ao escolher uma foto, você ajusta o zoom e o enquadramento 4:3.",
+                                    fontSize = 11.sp,
+                                    color = TextSoft
+                                )
+                            }
+                        }
+                    }
+
+                    if (photoPreview != null) {
+                        val previewPrice = priceText.parseFiniteDoubleOrDefault(0.0).coerceAtLeast(0.0)
+                        val formattedPreviewPrice = String.format(java.util.Locale("pt", "BR"), "R$ %.2f", previewPrice)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (category.isNotBlank()) {
+                                    Text(
+                                        text = category.trim(),
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = OrangeDeep,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(OrangeSoft)
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                } else {
+                                    Spacer(modifier = Modifier.width(1.dp))
+                                }
+                                Text(
+                                    text = "$clampedTotalMinutes min",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextSoft
+                                )
+                            }
+                            Text(
+                                text = name.trim().ifBlank { "Nome do serviço" },
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (description.isNotBlank()) {
+                                Text(
+                                    text = description.trim(),
+                                    fontSize = 11.5.sp,
+                                    color = TextSoft,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = formattedPreviewPrice,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = OrangeDeep
+                                )
+                                Text(
+                                    text = "Selecionar",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .border(1.dp, AppBorder, RoundedCornerShape(999.dp))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            if (!isProcessingPhoto) {
+                                photoError = null
+                                try {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                } catch (_: Exception) {
+                                    photoError = "Não foi possível abrir a galeria."
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, OrangePrimary),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("pick_service_photo_button")
+                    ) {
+                        Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, tint = OrangeDeep, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (photoBase64.isNotBlank()) "Trocar foto" else "Escolher foto", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = OrangeDeep)
+                    }
+                    if (photoBase64.isNotBlank()) {
                         OutlinedButton(
                             onClick = {
                                 if (!isProcessingPhoto) {
                                     photoError = null
-                                    try {
-                                        photoPickerLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    } catch (_: Exception) {
-                                        photoError = "Não foi possível abrir a galeria."
+                                    scope.launch {
+                                        val existingBmp = withContext(Dispatchers.IO) {
+                                            BusinessLogoUtils.decodeBase64ToBitmap(photoBase64)
+                                        }
+                                        if (existingBmp != null) {
+                                            pendingCropBitmap = existingBmp
+                                        } else {
+                                            photoError = "Escolha uma nova foto para ajustar o recorte."
+                                        }
                                     }
                                 }
                             },
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, OrangePrimary),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, OrangePrimary.copy(alpha = 0.7f)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .testTag("pick_service_photo_button")
+                                .heightIn(min = 48.dp)
+                                .testTag("adjust_service_photo_crop_button")
                         ) {
-                            Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, tint = OrangeDeep, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Default.Crop, contentDescription = "Ajustar 4:3", tint = OrangeDeep, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (photoBase64.isNotBlank()) "Alterar" else "Escolher", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = OrangeDeep)
+                            Text("Ajustar 4:3", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = OrangeDeep)
                         }
-                        if (photoBase64.isNotBlank()) {
-                            OutlinedButton(
-                                onClick = { photoBase64 = ""; photoError = null },
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, RedDanger.copy(alpha = 0.5f)),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 40.dp)
-                                    .testTag("remove_service_photo_button")
-                            ) {
-                                Icon(Icons.Default.DeleteOutline, contentDescription = "Remover foto", tint = RedDanger, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Remover", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = RedDanger)
-                            }
+                        OutlinedButton(
+                            onClick = { photoBase64 = ""; photoError = null },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, RedDanger.copy(alpha = 0.5f)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("remove_service_photo_button")
+                        ) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = "Remover foto", tint = RedDanger, modifier = Modifier.size(16.dp))
                         }
                     }
-                    photoError?.let {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(text = it, fontSize = 11.sp, color = RedDanger)
-                    }
+                }
+                photoError?.let {
+                    Text(text = it, fontSize = 11.5.sp, color = RedDanger)
                 }
             }
 
@@ -544,5 +730,46 @@ fun ServiceDialog(
                 }
             }
         }
+    }
+
+    val cropSourceBitmap = pendingCropBitmap
+    if (cropSourceBitmap != null) {
+        ServicePhotoCropDialog(
+            sourceBitmap = cropSourceBitmap,
+            serviceTitle = name,
+            onCancel = { pendingCropBitmap = null },
+            onConfirmCrop = { zoom, panNormX, panNormY ->
+                pendingCropBitmap = null
+                scope.launch {
+                    isProcessingPhoto = true
+                    photoError = null
+                    val encoded = withContext(Dispatchers.IO) {
+                        val cropped = BusinessLogoUtils.cropBitmapTo4By3(
+                            source = cropSourceBitmap,
+                            zoom = zoom,
+                            panNormX = panNormX,
+                            panNormY = panNormY,
+                            targetWidth = BusinessLogoUtils.SERVICE_PHOTO_MAX_WIDTH,
+                            targetHeight = BusinessLogoUtils.SERVICE_PHOTO_MAX_HEIGHT
+                        )
+                        try {
+                            BusinessLogoUtils.encodeBitmapToOptimizedBase64(
+                                bitmap = cropped,
+                                maxDimension = BusinessLogoUtils.SERVICE_PHOTO_MAX_WIDTH,
+                                maxEncodedBytes = BusinessLogoUtils.THUMBNAIL_MAX_BYTES
+                            )
+                        } finally {
+                            if (!cropped.isRecycled) cropped.recycle()
+                        }
+                    }
+                    isProcessingPhoto = false
+                    if (encoded.isNotBlank()) {
+                        photoBase64 = encoded
+                    } else {
+                        photoError = "Não foi possível otimizar a foto recortada."
+                    }
+                }
+            }
+        )
     }
 }

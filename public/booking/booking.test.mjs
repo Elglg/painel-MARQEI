@@ -27,6 +27,8 @@ vm.runInContext(
     buildMapsHref,
     buildWhatsappHref,
     buildInstagramInfo,
+    getScheduleWindowForDate,
+    getWeeklyHoursRows,
     formatWorkingSchedule,
     resolveSlugFromLocation,
     isValidSlug,
@@ -300,5 +302,57 @@ test("Firestore resiliency audit: auto-detect long polling, fetch streams disabl
   assert.ok(scriptBlock.includes("isSubmittingBooking"), "Must lock double submissions and snapshot re-renders during submit");
   assert.ok(scriptBlock.includes("withTimeout("), "Must bound server validation and booking write promises with timeouts");
   assert.ok(scriptBlock.includes("initialLoadTimer"), "Must bound initial profile load with retryable timeout fallback");
+});
+
+test("Per-weekday operating hours (dayHours): Sunday 08:00-14:00, Mon-Fri 08:00-20:00, Saturday closed", () => {
+  const profile = {
+    ownerUid: "owner_1",
+    workingDays: [1, 2, 3, 4, 5, 7],
+    startHour: "08:00",
+    endHour: "20:00",
+    dayHours: {
+      "1": { startHour: "08:00", endHour: "20:00" },
+      "2": { startHour: "08:00", endHour: "20:00" },
+      "3": { startHour: "08:00", endHour: "20:00" },
+      "4": { startHour: "08:00", endHour: "20:00" },
+      "5": { startHour: "08:00", endHour: "20:00" },
+      "7": { startHour: "08:00", endHour: "14:00" }
+    },
+    slotStepMinutes: 60,
+    minAdvanceHours: 0,
+    maxDaysAhead: 30,
+    professionals: [],
+    busySlots: []
+  };
+
+  // 2026-12-20 is Sunday (ISO weekday 7) -> stops at 14:00 (last 60-min slot at 13:00)
+  const sundayMorning = new Date(2026, 11, 20, 6, 0, 0).getTime();
+  const sundaySlots = core.computeSlotStatesForDate(profile, 60, null, "2026-12-20", [], sundayMorning);
+  assert.equal(sundaySlots[0].time, "08:00");
+  assert.equal(sundaySlots[sundaySlots.length - 1].time, "13:00");
+  assert.equal(sundaySlots.some((s) => s.time === "14:00"), false);
+
+  // 2026-12-21 is Monday (ISO weekday 1) -> goes up to 20:00 (last 60-min slot at 19:00)
+  const mondayMorning = new Date(2026, 11, 21, 6, 0, 0).getTime();
+  const mondaySlots = core.computeSlotStatesForDate(profile, 60, null, "2026-12-21", [], mondayMorning);
+  assert.equal(mondaySlots[0].time, "08:00");
+  assert.equal(mondaySlots[mondaySlots.length - 1].time, "19:00");
+
+  // 2026-12-19 is Saturday (ISO weekday 6) -> closed
+  assert.equal(core.computeSlotStatesForDate(profile, 60, null, "2026-12-19", [], sundayMorning).length, 0);
+
+  const summary = core.formatWorkingSchedule(profile.workingDays, profile.startHour, profile.endHour, profile.dayHours);
+  assert.equal(summary, "Seg–Sex 08:00–20:00 · Dom 08:00–14:00");
+
+  const plain = (v) => JSON.parse(JSON.stringify(v));
+  const rows = plain(core.getWeeklyHoursRows(profile.workingDays, profile.startHour, profile.endHour, profile.dayHours, 2));
+  assert.equal(rows.length, 7);
+  assert.equal(rows[0].label, "Domingo");
+  assert.equal(rows[0].rangeText, "08:00 – 14:00");
+  assert.equal(rows[2].label, "Terça");
+  assert.equal(rows[2].isToday, true);
+  assert.equal(rows[6].label, "Sábado");
+  assert.equal(rows[6].isClosed, true);
+  assert.equal(rows[6].rangeText, "Fechado");
 });
 

@@ -18,6 +18,11 @@ data class PublicBusySlot(
     val professionalId: String = ""
 )
 
+data class DayScheduleWindow(
+    val startHour: String,
+    val endHour: String
+)
+
 object BookingLinkUtils {
 
     const val DEFAULT_HOSTING_BASE_URL = "https://marqeiagendamento.vercel.app"
@@ -92,6 +97,150 @@ object BookingLinkUtils {
 
     fun isValidHourMinute(value: String): Boolean {
         return HOUR_MINUTE_REGEX.matches(value.trim())
+    }
+
+    fun weekdayNamePt(day: Int): String = when (day) {
+        1 -> "Segunda"
+        2 -> "Terça"
+        3 -> "Quarta"
+        4 -> "Quinta"
+        5 -> "Sexta"
+        6 -> "Sábado"
+        7 -> "Domingo"
+        else -> ""
+    }
+
+    fun weekdayShortPt(day: Int): String = when (day) {
+        1 -> "Seg"
+        2 -> "Ter"
+        3 -> "Qua"
+        4 -> "Qui"
+        5 -> "Sex"
+        6 -> "Sáb"
+        7 -> "Dom"
+        else -> ""
+    }
+
+    fun parseDayHoursJson(rawJson: String): Map<Int, DayScheduleWindow> {
+        if (rawJson.isBlank()) return emptyMap()
+        return try {
+            val obj = org.json.JSONObject(rawJson)
+            buildMap {
+                for (day in 1..7) {
+                    val dayObj = obj.optJSONObject(day.toString()) ?: continue
+                    val rawStart = dayObj.optString("startHour", "").ifBlank { dayObj.optString("start", "") }.trim()
+                    val rawEnd = dayObj.optString("endHour", "").ifBlank { dayObj.optString("end", "") }.trim()
+                    if (isValidHourMinute(rawStart) && isValidHourMinute(rawEnd) &&
+                        timeToMinutes(rawEnd) > timeToMinutes(rawStart)
+                    ) {
+                        put(day, DayScheduleWindow(rawStart, rawEnd))
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            emptyMap()
+        }
+    }
+
+    fun encodeDayHoursJson(dayHours: Map<Int, DayScheduleWindow>): String {
+        val validEntries = dayHours.entries
+            .filter { (day, win) ->
+                day in 1..7 &&
+                    isValidHourMinute(win.startHour) &&
+                    isValidHourMinute(win.endHour) &&
+                    timeToMinutes(win.endHour) > timeToMinutes(win.startHour)
+            }
+            .sortedBy { it.key }
+        if (validEntries.isEmpty()) return ""
+        val root = org.json.JSONObject()
+        validEntries.forEach { (day, win) ->
+            val child = org.json.JSONObject().apply {
+                put("startHour", win.startHour.trim())
+                put("endHour", win.endHour.trim())
+            }
+            root.put(day.toString(), child)
+        }
+        return root.toString()
+    }
+
+    fun resolveWeeklySchedule(
+        workingDays: List<Int>,
+        defaultStartHour: String,
+        defaultEndHour: String,
+        rawDayHoursJson: String
+    ): Map<Int, DayScheduleWindow> {
+        val safeStart = defaultStartHour.trim().takeIf { isValidHourMinute(it) } ?: "08:00"
+        val safeEnd = defaultEndHour.trim().takeIf {
+            isValidHourMinute(it) && timeToMinutes(it) > timeToMinutes(safeStart)
+        } ?: "19:00"
+        val custom = parseDayHoursJson(rawDayHoursJson)
+        return workingDays
+            .filter { it in 1..7 }
+            .distinct()
+            .sorted()
+            .associateWith { day ->
+                custom[day] ?: DayScheduleWindow(safeStart, safeEnd)
+            }
+    }
+
+    fun buildPublicDayHoursPayload(
+        workingDays: List<Int>,
+        defaultStartHour: String,
+        defaultEndHour: String,
+        rawDayHoursJson: String
+    ): Map<String, Map<String, String>> {
+        val resolved = resolveWeeklySchedule(workingDays, defaultStartHour, defaultEndHour, rawDayHoursJson)
+        return resolved.entries
+            .sortedBy { it.key }
+            .associate { (day, win) ->
+                day.toString() to mapOf(
+                    "startHour" to win.startHour,
+                    "endHour" to win.endHour
+                )
+            }
+    }
+
+    fun formatWeeklyScheduleSummary(
+        workingDays: List<Int>,
+        defaultStartHour: String,
+        defaultEndHour: String,
+        rawDayHoursJson: String
+    ): String {
+        val resolved = resolveWeeklySchedule(workingDays, defaultStartHour, defaultEndHour, rawDayHoursJson)
+        if (resolved.isEmpty()) return "Consulte os horários"
+        val orderedDays = listOf(1, 2, 3, 4, 5, 6, 7).filter { it in resolved }
+        val uniqueWindows = orderedDays.mapNotNull { resolved[it] }.distinct()
+        if (uniqueWindows.size == 1) {
+            val w = uniqueWindows.first()
+            val daysText = if (orderedDays.size == 7) {
+                "Todos os dias"
+            } else {
+                orderedDays.joinToString(", ") { weekdayShortPt(it) }
+            }
+            return "$daysText · ${w.startHour} às ${w.endHour}"
+        }
+        val segments = mutableListOf<String>()
+        var idx = 0
+        while (idx < orderedDays.size) {
+            val startDay = orderedDays[idx]
+            val win = resolved.getValue(startDay)
+            var endIdx = idx
+            while (endIdx + 1 < orderedDays.size &&
+                orderedDays[endIdx + 1] == orderedDays[endIdx] + 1 &&
+                resolved[orderedDays[endIdx + 1]] == win
+            ) {
+                endIdx++
+            }
+            val endDay = orderedDays[endIdx]
+            val daySpan = when {
+                startDay == endDay -> weekdayShortPt(startDay)
+                endDay == startDay + 1 -> "${weekdayShortPt(startDay)}, ${weekdayShortPt(endDay)}"
+                else -> "${weekdayShortPt(startDay)}–${weekdayShortPt(endDay)}"
+            }
+            segments.add("$daySpan ${win.startHour}–${win.endHour}")
+            idx = endIdx + 1
+        }
+        return segments.joinToString(" · ")
     }
 
     fun timeToMinutes(value: String): Int {

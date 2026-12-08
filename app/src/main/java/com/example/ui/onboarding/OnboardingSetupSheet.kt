@@ -639,7 +639,13 @@ private fun BookingLinkSetupStep(
                     )
                     Text(
                         text = if (activeAndValid) {
-                            "${BookingLinkUtils.buildBookingUrl(settings.bookingSlug, settings.bookingBaseUrl)} • ${settings.bookingStartHour} às ${settings.bookingEndHour}"
+                            val summary = BookingLinkUtils.formatWeeklyScheduleSummary(
+                                BookingLinkUtils.parseWorkingDays(settings.bookingWorkingDays),
+                                settings.bookingStartHour,
+                                settings.bookingEndHour,
+                                settings.bookingDayHoursJson
+                            )
+                            "${BookingLinkUtils.buildBookingUrl(settings.bookingSlug, settings.bookingBaseUrl)} • $summary"
                         } else {
                             "Configure os dias, horário de abertura/fechamento e publique seu link."
                         },

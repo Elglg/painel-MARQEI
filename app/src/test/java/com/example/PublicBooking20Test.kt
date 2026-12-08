@@ -1,10 +1,13 @@
 package com.example
 
 import android.content.Context
+import android.graphics.Bitmap
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -440,5 +443,198 @@ class PublicBooking20Test {
 
         assertEquals("#FF7A1A", capturedPrimary)
         assertEquals("#121218", capturedBg)
+    }
+
+    @Test
+    fun bookingLinkUtils_perWeekdayScheduleRoundTripAndSummary() {
+        val raw = BookingLinkUtils.encodeDayHoursJson(
+            mapOf(
+                7 to com.example.util.DayScheduleWindow("08:00", "14:00"),
+                1 to com.example.util.DayScheduleWindow("08:00", "20:00")
+            )
+        )
+        val parsed = BookingLinkUtils.parseDayHoursJson(raw)
+        assertEquals(2, parsed.size)
+        assertEquals("08:00", parsed[7]?.startHour)
+        assertEquals("14:00", parsed[7]?.endHour)
+
+        val publicMap = BookingLinkUtils.buildPublicDayHoursPayload(
+            workingDays = listOf(1, 2, 3, 4, 5, 7),
+            defaultStartHour = "08:00",
+            defaultEndHour = "20:00",
+            rawDayHoursJson = raw
+        )
+        assertEquals(6, publicMap.size)
+        assertEquals("14:00", publicMap["7"]?.get("endHour"))
+        assertEquals("20:00", publicMap["3"]?.get("endHour"))
+
+        val summary = BookingLinkUtils.formatWeeklyScheduleSummary(
+            workingDays = listOf(1, 2, 3, 4, 5, 7),
+            defaultStartHour = "08:00",
+            defaultEndHour = "20:00",
+            rawDayHoursJson = raw
+        )
+        assertEquals("Seg–Sex 08:00–20:00 · Dom 08:00–14:00", summary)
+    }
+
+    @Test
+    fun repository_saveOnlineBookingConfigValidatesAndPersistsPerWeekdayHours(): Unit = runBlocking {
+        repository.setActiveUser(uidOwner)
+        val customJson = """{"7":{"startHour":"08:00","endHour":"14:00"}}"""
+        val okRes = repository.saveOnlineBookingConfig(
+            enabled = true,
+            requestedSlug = "studio-semanal",
+            workingDays = listOf(1, 2, 3, 4, 5, 7),
+            startHour = "08:00",
+            endHour = "20:00",
+            slotStepMinutes = 30,
+            minAdvanceHours = 2,
+            maxDaysAhead = 30,
+            baseUrl = "",
+            dayHoursJson = customJson
+        )
+        assertTrue(okRes.isSuccess)
+        assertTrue(repository.getSettingsSync().bookingDayHoursJson.contains("\"7\""))
+
+        val badRes = repository.saveOnlineBookingConfig(
+            enabled = true,
+            requestedSlug = "studio-semanal",
+            workingDays = listOf(1, 2, 3, 4, 5, 7),
+            startHour = "08:00",
+            endHour = "20:00",
+            slotStepMinutes = 30,
+            minAdvanceHours = 2,
+            maxDaysAhead = 30,
+            baseUrl = "",
+            dayHoursJson = """{"7":{"startHour":"14:00","endHour":"08:00"}}"""
+        )
+        assertTrue(badRes.isFailure)
+    }
+
+    @Test
+    fun roomMigration13To14_preservesDataAndAddsBookingDayHoursJson() {
+        val dbName = "migration_13_14_test.db"
+        context.deleteDatabase(dbName)
+
+        val callback = object : SupportSQLiteOpenHelper.Callback(13) {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS app_settings (
+                        id INTEGER NOT NULL,
+                        ownerUid TEXT NOT NULL,
+                        businessName TEXT NOT NULL,
+                        bookingStartHour TEXT NOT NULL,
+                        bookingEndHour TEXT NOT NULL,
+                        backgroundColorHex TEXT NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY(ownerUid, id)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("INSERT INTO app_settings VALUES (1, '$uidOwner', 'Barbearia Top', '08:00', '20:00', '#FFFFFF', 3000)")
+            }
+
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+        }
+
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(callback)
+                .build()
+        )
+        val sqlite = helper.writableDatabase
+        AppDatabase.MIGRATION_13_14.migrate(sqlite)
+
+        val cursor = sqlite.query("SELECT businessName, bookingStartHour, bookingDayHoursJson FROM app_settings WHERE id = 1")
+        assertTrue(cursor.moveToFirst())
+        assertEquals("Barbearia Top", cursor.getString(0))
+        assertEquals("08:00", cursor.getString(1))
+        assertEquals("", cursor.getString(2))
+        cursor.close()
+
+        helper.close()
+        context.deleteDatabase(dbName)
+    }
+
+    @Test
+    fun businessLogoUtils_cropBitmapTo4By3ProducesExactTargetDimensions() {
+        val squareSrc = Bitmap.createBitmap(1000, 1000, Bitmap.Config.ARGB_8888)
+        val portraitSrc = Bitmap.createBitmap(600, 1200, Bitmap.Config.ARGB_8888)
+        val wideSrc = Bitmap.createBitmap(1600, 600, Bitmap.Config.ARGB_8888)
+
+        val c1 = BusinessLogoUtils.cropBitmapTo4By3(squareSrc, zoom = 1.5f, panNormX = 0.25f, panNormY = -0.5f)
+        val c2 = BusinessLogoUtils.cropBitmapTo4By3(portraitSrc, zoom = 1f, panNormX = 0f, panNormY = 0f)
+        val c3 = BusinessLogoUtils.cropBitmapTo4By3(wideSrc, zoom = 2f, panNormX = -0.8f, panNormY = 0.4f)
+
+        assertEquals(BusinessLogoUtils.SERVICE_PHOTO_MAX_WIDTH, c1.width)
+        assertEquals(BusinessLogoUtils.SERVICE_PHOTO_MAX_HEIGHT, c1.height)
+        assertEquals(BusinessLogoUtils.SERVICE_PHOTO_MAX_WIDTH, c2.width)
+        assertEquals(BusinessLogoUtils.SERVICE_PHOTO_MAX_HEIGHT, c2.height)
+        assertEquals(BusinessLogoUtils.SERVICE_PHOTO_MAX_WIDTH, c3.width)
+        assertEquals(BusinessLogoUtils.SERVICE_PHOTO_MAX_HEIGHT, c3.height)
+
+        c1.recycle()
+        c2.recycle()
+        c3.recycle()
+        squareSrc.recycle()
+        portraitSrc.recycle()
+        wideSrc.recycle()
+    }
+
+    @Test
+    fun bookingLinkSheet_customizesSundayHoursViaWeeklyCard() {
+        var capturedDayHours = ""
+        composeRule.setContent {
+            MyApplicationTheme {
+                BookingLinkSheet(
+                    settings = AppSettings(
+                        ownerUid = uidOwner,
+                        businessName = "Studio Dom",
+                        bookingSlug = "studio-dom",
+                        bookingWorkingDays = "1,2,3,4,5,7",
+                        bookingStartHour = "08:00",
+                        bookingEndHour = "20:00"
+                    ),
+                    userUid = uidOwner,
+                    servicesCount = 2,
+                    pendingRequestsCount = 0,
+                    onDismiss = {},
+                    onOpenRequests = {},
+                    onSaveConfig = { _, _, _, _, _, _, _, _, _, _ -> },
+                    onRotateSlug = {},
+                    onSaveConfigWithSchedule = { _, _, _, _, _, dayHoursJson, _, _, _, _, _ ->
+                        capturedDayHours = dayHoursJson
+                    }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("booking_weekly_hours_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("booking_day_row_7").performScrollTo().performClick()
+        composeRule.onNodeWithTag("booking_day_end_7").performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag("booking_day_end_7").performTextInput("14:00")
+        composeRule.onNodeWithTag("booking_save_button").performScrollTo().performClick()
+
+        val parsed = BookingLinkUtils.parseDayHoursJson(capturedDayHours)
+        assertEquals("08:00", parsed[7]?.startHour)
+        assertEquals("14:00", parsed[7]?.endHour)
+    }
+
+    @Test
+    fun serviceDialog_displaysVitrine4By3GuidelinesAndPreview() {
+        composeRule.setContent {
+            MyApplicationTheme {
+                ServiceDialog(
+                    service = ServiceItem(id = "s1", name = "Corte Degradê", price = 45.0, durationMinutes = 40),
+                    onDismiss = {},
+                    onSave = { _, _, _, _ -> }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("service_photo_guidelines").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("service_photo_vitrine_preview").performScrollTo().assertIsDisplayed()
     }
 }

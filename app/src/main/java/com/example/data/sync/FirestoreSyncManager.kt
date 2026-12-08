@@ -1644,6 +1644,7 @@ class FirestoreSyncManager(
         return !remoteName.isNullOrBlank() ||
             remoteLogo != null ||
             snapshot.contains("bookingSlug") ||
+            snapshot.contains("bookingDayHoursJson") ||
             snapshot.contains("onlineBookingEnabled") ||
             snapshot.contains("onboardingWelcomeSeen") ||
             snapshot.contains("onboardingStatus") ||
@@ -1691,6 +1692,7 @@ class FirestoreSyncManager(
             bookingWorkingDays = snapshot.getString("bookingWorkingDays") ?: base.bookingWorkingDays,
             bookingStartHour = snapshot.getString("bookingStartHour") ?: base.bookingStartHour,
             bookingEndHour = snapshot.getString("bookingEndHour") ?: base.bookingEndHour,
+            bookingDayHoursJson = snapshot.getString("bookingDayHoursJson") ?: base.bookingDayHoursJson,
             bookingSlotStepMinutes = snapshot.getLong("bookingSlotStepMinutes")?.toInt() ?: base.bookingSlotStepMinutes,
             bookingMinAdvanceHours = snapshot.getLong("bookingMinAdvanceHours")?.toInt() ?: base.bookingMinAdvanceHours,
             bookingMaxDaysAhead = snapshot.getLong("bookingMaxDaysAhead")?.toInt() ?: base.bookingMaxDaysAhead,
@@ -1729,6 +1731,7 @@ class FirestoreSyncManager(
             settings.galleryPhotosJson.isNotBlank() ||
             settings.onlineBookingEnabled ||
             settings.bookingSlug.isNotBlank() ||
+            settings.bookingDayHoursJson.isNotBlank() ||
             settings.bookingBaseUrl.isNotBlank() ||
             settings.onboardingWelcomeSeen ||
             settings.onboardingStatus != AppSettings.ONBOARDING_NOT_STARTED ||
@@ -2020,6 +2023,12 @@ class FirestoreSyncManager(
                 val startHour = settings.bookingStartHour.takeIf { BookingLinkUtils.isValidHourMinute(it) } ?: "08:00"
                 val endHour = settings.bookingEndHour.takeIf { BookingLinkUtils.isValidHourMinute(it) } ?: "19:00"
                 val workingDays = BookingLinkUtils.parseWorkingDays(settings.bookingWorkingDays)
+                val dayHoursPayload = BookingLinkUtils.buildPublicDayHoursPayload(
+                    workingDays = workingDays,
+                    defaultStartHour = startHour,
+                    defaultEndHour = endHour,
+                    rawDayHoursJson = settings.bookingDayHoursJson
+                )
 
                 val galleryDataUrls = if (enabled) {
                     BusinessLogoUtils.decodeGalleryJson(settings.galleryPhotosJson)
@@ -2038,6 +2047,7 @@ class FirestoreSyncManager(
                     "workingDays" to workingDays,
                     "startHour" to startHour,
                     "endHour" to endHour,
+                    "dayHours" to dayHoursPayload,
                     "slotStepMinutes" to settings.bookingSlotStepMinutes.coerceIn(15, 120),
                     "minAdvanceHours" to settings.bookingMinAdvanceHours.coerceIn(0, 168),
                     "maxDaysAhead" to settings.bookingMaxDaysAhead.coerceIn(1, 90),

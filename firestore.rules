@@ -125,6 +125,32 @@ service cloud.firestore {
       );
     }
 
+    function isValidHourMinuteStr(val) {
+      return val is string && val.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
+    }
+
+    function isValidDayHourWindow(win) {
+      return win is map &&
+        win.keys().hasAll(['startHour', 'endHour']) &&
+        win.keys().hasOnly(['startHour', 'endHour']) &&
+        isValidHourMinuteStr(win.startHour) &&
+        isValidHourMinuteStr(win.endHour) &&
+        win.endHour > win.startHour;
+    }
+
+    function isValidDayHoursMap(dh) {
+      return dh is map &&
+        dh.size() <= 7 &&
+        dh.keys().hasOnly(['1', '2', '3', '4', '5', '6', '7']) &&
+        (!('1' in dh) || isValidDayHourWindow(dh['1'])) &&
+        (!('2' in dh) || isValidDayHourWindow(dh['2'])) &&
+        (!('3' in dh) || isValidDayHourWindow(dh['3'])) &&
+        (!('4' in dh) || isValidDayHourWindow(dh['4'])) &&
+        (!('5' in dh) || isValidDayHourWindow(dh['5'])) &&
+        (!('6' in dh) || isValidDayHourWindow(dh['6'])) &&
+        (!('7' in dh) || isValidDayHourWindow(dh['7']));
+    }
+
     function isValidPublicBookingProfile(data, slug) {
       return data.keys().hasAll([
         'slug', 'ownerUid', 'enabled', 'businessName', 'businessSubtitle',
@@ -133,7 +159,7 @@ service cloud.firestore {
       ]) &&
       data.keys().hasOnly([
         'slug', 'ownerUid', 'enabled', 'businessName', 'businessSubtitle',
-        'workingDays', 'startHour', 'endHour', 'slotStepMinutes',
+        'workingDays', 'startHour', 'endHour', 'dayHours', 'slotStepMinutes',
         'minAdvanceHours', 'maxDaysAhead', 'services', 'busySlots',
         'professionals', 'updatedAt',
         'primaryColorHex', 'secondaryColorHex', 'backgroundColorHex', 'logoDataUrl', 'coverPhotoDataUrl',
@@ -146,8 +172,9 @@ service cloud.firestore {
       data.businessSubtitle is string && data.businessSubtitle.size() <= 500 &&
       data.workingDays is list && data.workingDays.size() <= 7 &&
       (data.workingDays.size() == 0 || data.workingDays[0] is int) &&
-      data.startHour is string && data.startHour.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
-      data.endHour is string && data.endHour.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
+      isValidHourMinuteStr(data.startHour) &&
+      isValidHourMinuteStr(data.endHour) &&
+      (!('dayHours' in data) || isValidDayHoursMap(data.dayHours)) &&
       data.slotStepMinutes is int && data.slotStepMinutes >= 15 && data.slotStepMinutes <= 120 &&
       data.minAdvanceHours is int && data.minAdvanceHours >= 0 && data.minAdvanceHours <= 168 &&
       data.maxDaysAhead is int && data.maxDaysAhead >= 1 && data.maxDaysAhead <= 90 &&

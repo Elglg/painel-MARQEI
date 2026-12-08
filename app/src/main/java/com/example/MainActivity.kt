@@ -1097,7 +1097,22 @@ fun MainAppContent(viewModel: MainViewModel) {
             },
             onRotateSlug = { viewModel.rotateBookingSlug() },
             onLinkShared = { viewModel.markBookingLinkShared() },
-            onCustomizeStorefront = { viewModel.showEditBusinessNameDialog.value = true }
+            onCustomizeStorefront = { viewModel.showEditBusinessNameDialog.value = true },
+            onSaveConfigWithSchedule = { enabled, slug, days, startH, endH, dayHoursJson, step, advance, maxDays, baseUrl, close ->
+                viewModel.saveOnlineBookingConfig(
+                    enabled = enabled,
+                    slug = slug,
+                    workingDays = days,
+                    startHour = startH,
+                    endHour = endH,
+                    slotStepMinutes = step,
+                    minAdvanceHours = advance,
+                    maxDaysAhead = maxDays,
+                    baseUrl = baseUrl,
+                    closeSheetOnSuccess = close,
+                    dayHoursJson = dayHoursJson
+                )
+            }
         )
     }
 
