@@ -1892,13 +1892,13 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
     import {
-      getFirestore,
+      initializeFirestore,
       doc,
       getDoc,
       getDocFromServer,
       onSnapshot,
       collection,
-      addDoc,
+      setDoc,
       serverTimestamp
     } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
@@ -2440,8 +2440,8 @@
       const payload = {
         slug,
         ownerUid: profile.ownerUid,
-        clientName: String(clientName || "").trim().slice(0, 80),
-        clientPhone: String(clientPhone || "").trim().slice(0, 20),
+        clientName: String(clientName || "").replace(/\s+/g, " ").trim().slice(0, 80),
+        clientPhone: String(clientPhone || "").replace(/\s+/g, " ").trim().slice(0, 20),
         serviceId: joinedServiceId,
         serviceName: joinedServiceName,
         servicePrice: Math.min(100000, Number(totalPrice.toFixed(2))),
@@ -2461,6 +2461,16 @@
       }
       return payload;
     }
+
+    function withTimeout(promise, ms, timeoutMessage = "Tempo limite excedido na conexão.") {
+      let timerId = null;
+      const timeoutPromise = new Promise((_, reject) => {
+        timerId = setTimeout(() => reject(new Error(timeoutMessage)), ms);
+      });
+      return Promise.race([promise, timeoutPromise]).finally(() => {
+        if (timerId !== null) clearTimeout(timerId);
+      });
+    }
     // === PURE_BOOKING_CORE_END ===
 
     const firebaseConfig = {
@@ -2474,7 +2484,14 @@
 
     const DATABASE_ID = "ai-studio-android-painelde-34187ec9-e7b2-4f29-94d8-800cab9266f7";
     const app = initializeApp(firebaseConfig);
-    const db = getFirestore(app, DATABASE_ID);
+    const db = initializeFirestore(
+      app,
+      {
+        experimentalAutoDetectLongPolling: true,
+        useFetchStreams: false
+      },
+      DATABASE_ID
+    );
 
     // DOM References
     const loadingBox = document.getElementById("loadingBox");
@@ -2584,6 +2601,8 @@
     let viewMonth = new Date().getMonth();
     let localOptimisticBusy = [];
     let mobileSummaryExpanded = false;
+    let isSubmittingBooking = false;
+    let initialLoadTimer = null;
     let unsubscribeSnapshot = null;
 
     function applyAdaptiveTheme(profData) {
@@ -3546,6 +3565,11 @@
     function applyProfileSnapshot(snapData) {
       profile = snapData;
       localOptimisticBusy = reconcileLocalOptimisticBusy(localOptimisticBusy, snapData?.busySlots);
+      if (isSubmittingBooking) return;
+      if (initialLoadTimer) {
+        clearTimeout(initialLoadTimer);
+        initialLoadTimer = null;
+      }
       if (!profile || profile.enabled !== true) {
         showUnavailable(
           "Agendamento indisponível",
@@ -3681,6 +3705,7 @@
 
     stepPanelReview.addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (isSubmittingBooking) return;
       formError.classList.add("hidden");
 
       if (document.getElementById("honeypotWebsite").value.trim() !== "") return;
@@ -3708,24 +3733,42 @@
         return;
       }
 
+      isSubmittingBooking = true;
       submitBtn.disabled = true;
       submitBtn.textContent = "Validando horário no servidor...";
 
       try {
         const docRef = doc(db, "public_booking", slug);
-        let freshSnap;
+        let freshSnap = null;
         try {
-          freshSnap = await getDocFromServer(docRef);
+          freshSnap = await withTimeout(
+            getDocFromServer(docRef),
+            10000,
+            "Tempo limite excedido ao validar disponibilidade."
+          );
         } catch (_) {
-          freshSnap = await getDoc(docRef);
+          try {
+            freshSnap = await withTimeout(
+              getDoc(docRef),
+              5000,
+              "Tempo limite excedido ao ler agenda."
+            );
+          } catch (_) {
+            freshSnap = null;
+          }
         }
 
-        if (!freshSnap.exists() || !freshSnap.data() || freshSnap.data().enabled !== true) {
-          showUnavailable("Link desativado", "O estabelecimento desativou temporariamente este link.");
-          return;
+        if (freshSnap) {
+          if (!freshSnap.exists() || !freshSnap.data() || freshSnap.data().enabled !== true) {
+            showUnavailable("Link desativado", "O estabelecimento desativou temporariamente este link.");
+            return;
+          }
+          profile = freshSnap.data();
+          localOptimisticBusy = reconcileLocalOptimisticBusy(localOptimisticBusy, profile?.busySlots);
+        } else if (!profile || profile.enabled !== true) {
+          throw new Error("Tempo limite excedido ao conectar ao servidor.");
         }
 
-        profile = freshSnap.data();
         reconcileSelectionsWithProfile();
         if (selectedServices.length === 0) {
           formError.textContent = "Os serviços selecionados foram atualizados. Escolha novamente para continuar.";
@@ -3759,7 +3802,12 @@
           updatedAtValue: serverTimestamp()
         });
 
-        await addDoc(collection(db, "public_booking", slug, "requests"), payload);
+        const requestDocRef = doc(collection(db, "public_booking", slug, "requests"));
+        await withTimeout(
+          setDoc(requestDocRef, payload),
+          15000,
+          "Tempo limite excedido ao enviar solicitação."
+        );
 
         localOptimisticBusy.push({
           date: selectedDate,
@@ -3787,9 +3835,16 @@
         document.getElementById("agendar").scrollIntoView({ behavior: "smooth" });
       } catch (err) {
         console.error(err);
-        formError.textContent = "Não foi possível confirmar o agendamento agora. Tente novamente em instantes.";
+        if (err && err.code === "permission-denied") {
+          formError.textContent = "Agendamento não permitido no momento. Atualize a página e tente novamente.";
+        } else if (err && typeof err.message === "string" && err.message.includes("Tempo limite")) {
+          formError.textContent = "A conexão demorou para responder. Verifique sua internet e tente novamente.";
+        } else {
+          formError.textContent = "Não foi possível confirmar o agendamento agora. Tente novamente em instantes.";
+        }
         formError.classList.remove("hidden");
       } finally {
+        isSubmittingBooking = false;
         submitBtn.disabled = false;
         submitBtn.textContent = "Confirmar agendamento →";
       }
@@ -3815,6 +3870,7 @@
     });
 
     function init() {
+      if (initialLoadTimer) clearTimeout(initialLoadTimer);
       slug = resolveSlugFromLocation(window.location.search, window.location.pathname);
       if (!isValidSlug(slug)) {
         showUnavailable(
@@ -3824,10 +3880,24 @@
         return;
       }
 
+      initialLoadTimer = setTimeout(() => {
+        if (!profile) {
+          showUnavailable(
+            "Tempo limite ao carregar agenda",
+            "A conexão demorou mais que o esperado. Verifique sua internet e tente novamente.",
+            true
+          );
+        }
+      }, 15000);
+
       const docRef = doc(db, "public_booking", slug);
       unsubscribeSnapshot = onSnapshot(
         docRef,
         (snap) => {
+          if (initialLoadTimer) {
+            clearTimeout(initialLoadTimer);
+            initialLoadTimer = null;
+          }
           if (!snap.exists()) {
             showUnavailable();
             return;
@@ -3836,6 +3906,10 @@
         },
         (err) => {
           console.error(err);
+          if (initialLoadTimer) {
+            clearTimeout(initialLoadTimer);
+            initialLoadTimer = null;
+          }
           if (!profile) {
             showUnavailable(
               "Erro ao carregar agenda",

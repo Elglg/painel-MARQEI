@@ -14,7 +14,7 @@ const endIdx = htmlContent.indexOf(endMarker);
 assert.ok(startIdx !== -1 && endIdx > startIdx, "PURE_BOOKING_CORE markers must exist in index.html");
 
 const coreSource = htmlContent.slice(startIdx, endIdx + endMarker.length);
-const context = {};
+const context = { setTimeout, clearTimeout };
 vm.createContext(context);
 vm.runInContext(
   `${coreSource}
@@ -46,7 +46,8 @@ vm.runInContext(
     findFirstAvailableDate,
     formatPhoneBr,
     isValidPhoneBr,
-    buildBookingRequestPayload
+    buildBookingRequestPayload,
+    withTimeout
   };`,
   context
 );
@@ -262,3 +263,42 @@ test("reconcileLocalOptimisticBusy keeps new holds temporarily, marks seenOnServ
   const stale = [{ date: "2026-12-21", startTime: "15:00", durationMinutes: 30, professionalId: "", seenOnServer: false, createdAtMs: t0 }];
   assert.equal(core.reconcileLocalOptimisticBusy(stale, [], t0 + 6 * 60 * 1000).length, 0);
 });
+
+test("withTimeout resolves fast promises and rejects stalled promises cleanly", async () => {
+  const fastResult = await core.withTimeout(Promise.resolve("ok"), 100, "Tempo limite excedido");
+  assert.equal(fastResult, "ok");
+
+  await assert.rejects(
+    () => core.withTimeout(new Promise(() => {}), 25, "Tempo limite excedido ao enviar solicitação."),
+    (err) => Boolean(err && err.name === "Error" && err.message === "Tempo limite excedido ao enviar solicitação.")
+  );
+});
+
+test("Payload builder normalizes extra whitespace in clientName and clientPhone", () => {
+  const payload = core.buildBookingRequestPayload({
+    slug: "studio-marqei",
+    profile: { ownerUid: "uid_123" },
+    selectedServices: [{ id: "s1", name: "Corte", price: 50, durationMinutes: 30 }],
+    selectedProfessional: null,
+    selectedDate: "2026-12-21",
+    selectedTime: "14:00",
+    clientName: "  João   Pedro\nSilva  ",
+    clientPhone: " (31)  99988 - 7766 ",
+    notes: "",
+    createdAtValue: "SERVER_TS",
+    updatedAtValue: "SERVER_TS"
+  });
+  assert.equal(payload.clientName, "João Pedro Silva");
+  assert.equal(payload.clientPhone, "(31) 99988 - 7766");
+});
+
+test("Firestore resiliency audit: auto-detect long polling, fetch streams disabled, submission & load timeout guards", () => {
+  const scriptBlock = htmlContent.slice(htmlContent.indexOf("<script type=\"module\">"));
+  assert.ok(scriptBlock.includes("initializeFirestore("), "Must initialize Firestore with explicit transport options");
+  assert.ok(scriptBlock.includes("experimentalAutoDetectLongPolling: true"), "Must enable experimentalAutoDetectLongPolling for mobile browsers");
+  assert.ok(scriptBlock.includes("useFetchStreams: false"), "Must set useFetchStreams: false to avoid hanging streams");
+  assert.ok(scriptBlock.includes("isSubmittingBooking"), "Must lock double submissions and snapshot re-renders during submit");
+  assert.ok(scriptBlock.includes("withTimeout("), "Must bound server validation and booking write promises with timeouts");
+  assert.ok(scriptBlock.includes("initialLoadTimer"), "Must bound initial profile load with retryable timeout fallback");
+});
+
