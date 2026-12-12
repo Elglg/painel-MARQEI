@@ -1023,3 +1023,44 @@ test("Business plan parity: supports trial_business with legacy planType ('trial
   );
 });
 
+test("Web Painel MARQEI compatibility: accepts nullable optional fields, int updatedAt, Web contact aliases, and Sunday 0 dayHours", async () => {
+  await grantBusinessSubscription(ALICE_UID);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("public_booking").doc("keila-fidencio-w7xdl1").set({
+      slug: "keila-fidencio-w7xdl1",
+      ownerUid: ALICE_UID,
+      enabled: true,
+      businessName: "Keila Fidencio",
+      businessSubtitle: null,
+      workingDays: [1, 2, 3, 4, 5, 7],
+      startHour: "08:00",
+      endHour: "20:00",
+      dayHours: {
+        "0": { start: "08:00", end: "14:00" }
+      },
+      slotStepMinutes: 30,
+      minAdvanceHours: null,
+      maxDaysAhead: null,
+      services: [{ id: "srv_1", name: "Design", price: 60, durationMinutes: 45 }],
+      busySlots: null,
+      professionals: null,
+      primaryColorHex: null,
+      secondaryColorHex: null,
+      backgroundColorHex: null,
+      logoDataUrl: null,
+      coverPhotoDataUrl: null,
+      galleryPhotos: null,
+      businessWhatsapp: "(11) 99999-8888",
+      businessAddress: "Rua A, 100",
+      businessInstagram: "@keila",
+      bookingBaseUrl: "https://marqeiagendamento.vercel.app",
+      updatedAt: Date.now()
+    })
+  );
+  await assertSucceeds(unauthDb.collection("public_booking").doc("keila-fidencio-w7xdl1").get());
+});
+
+

@@ -2196,7 +2196,10 @@
 
     function normalizeWorkingDaysList(workingDays) {
       return Array.isArray(workingDays)
-        ? [...new Set(workingDays.filter((d) => Number.isInteger(d) && d >= 1 && d <= 7))].sort((a, b) => a - b)
+        ? [...new Set(workingDays.map((d) => {
+            const n = Number(d);
+            return n === 0 ? 7 : n;
+          }).filter((d) => Number.isInteger(d) && d >= 1 && d <= 7))].sort((a, b) => a - b)
         : [1, 2, 3, 4, 5, 6];
     }
 
@@ -2209,9 +2212,13 @@
       if (!days.includes(day)) {
         return { open: false, startHour: fallbackStart, endHour: fallbackEnd };
       }
-      const override = dayHours && typeof dayHours === "object" ? dayHours[String(day)] : null;
-      const ovStart = override && isValidHHmm(override.startHour) ? override.startHour.trim() : "";
-      const ovEnd = override && isValidHHmm(override.endHour) ? override.endHour.trim() : "";
+      const override = dayHours && typeof dayHours === "object"
+        ? (dayHours[String(day)] || (day === 7 ? dayHours["0"] : null))
+        : null;
+      const rawOvStart = override ? (override.startHour || override.start || "") : "";
+      const rawOvEnd = override ? (override.endHour || override.end || "") : "";
+      const ovStart = isValidHHmm(rawOvStart) ? rawOvStart.trim() : "";
+      const ovEnd = isValidHHmm(rawOvEnd) ? rawOvEnd.trim() : "";
       if (ovStart && ovEnd && timeToMinutes(ovEnd) > timeToMinutes(ovStart)) {
         return { open: true, startHour: ovStart, endHour: ovEnd };
       }
