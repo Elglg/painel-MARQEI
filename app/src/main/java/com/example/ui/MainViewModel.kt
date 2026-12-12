@@ -117,6 +117,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val showBusinessUpgradeReason = MutableStateFlow<String?>(null)
     val showAdminPanel = MutableStateFlow(false)
     val isReportingPayment = MutableStateFlow(false)
+    val isSavingBookingLink = MutableStateFlow(false)
 
     private val _initialOwnerSyncSettled = MutableStateFlow(false)
     val initialOwnerSyncSettled: StateFlow<Boolean> = _initialOwnerSyncSettled.asStateFlow()
@@ -1797,32 +1798,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             triggerBusinessUpgrade("Agendamento por Link")
             return
         }
+        if (isSavingBookingLink.value) return
         safeLaunch {
-            val result = repository.saveOnlineBookingConfig(
-                enabled = enabled,
-                requestedSlug = slug,
-                workingDays = workingDays,
-                startHour = startHour,
-                endHour = endHour,
-                slotStepMinutes = slotStepMinutes,
-                minAdvanceHours = minAdvanceHours,
-                maxDaysAhead = maxDaysAhead,
-                baseUrl = baseUrl,
-                dayHoursJson = dayHoursJson
-            )
-            result.onSuccess { saved ->
-                if (closeSheetOnSuccess) {
-                    showBookingLinkSheet.value = false
+            isSavingBookingLink.value = true
+            try {
+                val activeUid = _currentUser.value?.uid
+                if (!activeUid.isNullOrBlank()) {
+                    syncManager.setBusinessPlanAccess(activeUid, hasBusinessAccess.value)
                 }
-                showToast(
-                    if (saved.onlineBookingEnabled) {
-                        "Link de agendamento ativado e sincronizado!"
-                    } else {
-                        "Configurações salvas. Link desativado."
-                    }
+                val result = repository.saveOnlineBookingConfig(
+                    enabled = enabled,
+                    requestedSlug = slug,
+                    workingDays = workingDays,
+                    startHour = startHour,
+                    endHour = endHour,
+                    slotStepMinutes = slotStepMinutes,
+                    minAdvanceHours = minAdvanceHours,
+                    maxDaysAhead = maxDaysAhead,
+                    baseUrl = baseUrl,
+                    dayHoursJson = dayHoursJson
                 )
-            }.onFailure { err ->
-                showToast(err.message ?: "Não foi possível salvar o link de agendamento.")
+                result.onSuccess { saved ->
+                    if (closeSheetOnSuccess) {
+                        showBookingLinkSheet.value = false
+                    }
+                    showToast(
+                        if (saved.onlineBookingEnabled) {
+                            "Link de agendamento ativado e publicado!"
+                        } else {
+                            "Configurações salvas. Link desativado."
+                        }
+                    )
+                }.onFailure { err ->
+                    showToast(err.message ?: "Não foi possível publicar o link de agendamento.")
+                }
+            } finally {
+                isSavingBookingLink.value = false
             }
         }
     }
@@ -1832,12 +1843,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             triggerBusinessUpgrade("Agendamento por Link")
             return
         }
+        if (isSavingBookingLink.value) return
         safeLaunch {
-            val result = repository.rotateBookingSlug(customSlug)
-            result.onSuccess {
-                showToast("Novo link exclusivo gerado!")
-            }.onFailure { err ->
-                showToast(err.message ?: "Não foi possível gerar novo link.")
+            isSavingBookingLink.value = true
+            try {
+                val activeUid = _currentUser.value?.uid
+                if (!activeUid.isNullOrBlank()) {
+                    syncManager.setBusinessPlanAccess(activeUid, hasBusinessAccess.value)
+                }
+                val result = repository.rotateBookingSlug(customSlug)
+                result.onSuccess {
+                    showToast("Novo link exclusivo gerado e publicado!")
+                }.onFailure { err ->
+                    showToast(err.message ?: "Não foi possível gerar e publicar o novo link.")
+                }
+            } finally {
+                isSavingBookingLink.value = false
             }
         }
     }

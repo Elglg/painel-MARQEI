@@ -637,4 +637,82 @@ class PublicBooking20Test {
         composeRule.onNodeWithTag("service_photo_guidelines").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("service_photo_vitrine_preview").performScrollTo().assertIsDisplayed()
     }
+
+    @Test
+    fun businessLogoUtils_toJpegDataUrlStripsWhitespaceAndRejectsInvalidPayloads() {
+        assertEquals(
+            "data:image/jpeg;base64,YWJj/w==",
+            BusinessLogoUtils.toJpegDataUrl("YWJj\n/w==\r ")
+        )
+        assertEquals(
+            "data:image/png;base64,iVBORw0KGgo=",
+            BusinessLogoUtils.toJpegDataUrl(" DATA:IMAGE/PNG;BASE64, iVBOR\nw0KGgo= ")
+        )
+        assertEquals(
+            "https://cdn.example.com/photo.jpg",
+            BusinessLogoUtils.toJpegDataUrl("https://cdn.example.com/photo.jpg")
+        )
+        assertEquals("", BusinessLogoUtils.toJpegDataUrl("javascript:alert(1)"))
+        assertEquals("", BusinessLogoUtils.toJpegDataUrl("data:image/svg+xml;base64,PHN2Zz4="))
+        assertEquals("", BusinessLogoUtils.toJpegDataUrl("not valid base64!@#"))
+    }
+
+    @Test
+    fun bookingLinkSheet_blocksSharingDraftBeforePublishAndShowsPublishedWhenActive() {
+        var shareCallbackCount = 0
+        composeRule.setContent {
+            MyApplicationTheme {
+                BookingLinkSheet(
+                    settings = AppSettings(
+                        ownerUid = uidOwner,
+                        businessName = "Keila Fidencio",
+                        bookingSlug = "",
+                        onlineBookingEnabled = false
+                    ),
+                    userUid = uidOwner,
+                    servicesCount = 2,
+                    pendingRequestsCount = 0,
+                    onDismiss = {},
+                    onOpenRequests = {},
+                    onSaveConfig = { _, _, _, _, _, _, _, _, _, _ -> },
+                    onRotateSlug = {},
+                    onLinkShared = { shareCallbackCount++ }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("booking_publish_status_badge").performScrollTo().assertIsDisplayed()
+        // Copy / share on an unpublished draft link must NOT trigger onLinkShared
+        composeRule.onNodeWithTag("booking_copy_link_button").performScrollTo().performClick()
+        assertEquals(0, shareCallbackCount)
+    }
+
+    @Test
+    fun bookingLinkSheet_allowsCopyingWhenPublishedAndMatchesPersistedSlug() {
+        var shareCallbackCount = 0
+        composeRule.setContent {
+            MyApplicationTheme {
+                BookingLinkSheet(
+                    settings = AppSettings(
+                        ownerUid = uidOwner,
+                        businessName = "Keila Fidencio",
+                        bookingSlug = "keila-fidencio-w7xdl1",
+                        onlineBookingEnabled = true
+                    ),
+                    userUid = uidOwner,
+                    servicesCount = 2,
+                    pendingRequestsCount = 0,
+                    onDismiss = {},
+                    onOpenRequests = {},
+                    onSaveConfig = { _, _, _, _, _, _, _, _, _, _ -> },
+                    onRotateSlug = {},
+                    onLinkShared = { shareCallbackCount++ }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("booking_copy_link_button").performScrollTo().performClick()
+        assertEquals(1, shareCallbackCount)
+    }
 }
+

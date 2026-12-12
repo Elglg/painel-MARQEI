@@ -340,6 +340,7 @@ fun MainAppContent(viewModel: MainViewModel) {
     val showBackupDialog by viewModel.showBackupDialog.collectAsStateWithLifecycle()
     val showServiceStatsSheet by viewModel.showServiceStatsSheet.collectAsStateWithLifecycle()
     val showBookingLinkSheet by viewModel.showBookingLinkSheet.collectAsStateWithLifecycle()
+    val isSavingBookingLink by viewModel.isSavingBookingLink.collectAsStateWithLifecycle()
     val showOnlineBookingRequestsSheet by viewModel.showOnlineBookingRequestsSheet.collectAsStateWithLifecycle()
     val onlineBookingRequests by viewModel.onlineBookingRequests.collectAsStateWithLifecycle()
     val pendingBookingRequests by viewModel.pendingBookingRequests.collectAsStateWithLifecycle()
@@ -1112,7 +1113,8 @@ fun MainAppContent(viewModel: MainViewModel) {
                     closeSheetOnSuccess = close,
                     dayHoursJson = dayHoursJson
                 )
-            }
+            },
+            isSaving = isSavingBookingLink
         )
     }
 

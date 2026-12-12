@@ -38,6 +38,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -115,7 +116,8 @@ fun BookingLinkSheet(
         maxDaysAhead: Int,
         baseUrl: String,
         closeOnSuccess: Boolean
-    ) -> Unit)? = null
+    ) -> Unit)? = null,
+    isSaving: Boolean = false
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -150,6 +152,22 @@ fun BookingLinkSheet(
     val slugValid = remember(sanitizedPreviewSlug) { BookingLinkUtils.isValidSlug(sanitizedPreviewSlug) }
     val shareableUrl = remember(sanitizedPreviewSlug, baseUrl) {
         BookingLinkUtils.buildBookingUrl(sanitizedPreviewSlug, baseUrl)
+    }
+    val persistedSlug = remember(settings.bookingSlug) { BookingLinkUtils.sanitizeSlug(settings.bookingSlug) }
+    val isPublishedAndReady = settings.onlineBookingEnabled &&
+        BookingLinkUtils.isValidSlug(persistedSlug) &&
+        enabled &&
+        sanitizedPreviewSlug == persistedSlug &&
+        !isSaving
+    val publishStatusMessage = when {
+        isSaving -> "Publicando link na nuvem..."
+        isPublishedAndReady -> "Link publicado e ativo para clientes"
+        !settings.onlineBookingEnabled || !BookingLinkUtils.isValidSlug(persistedSlug) ->
+            "Prévia do link · Toque em \"Salvar e publicar link\" abaixo para ativar"
+        !enabled -> "Link marcado para desativar · Salve abaixo para confirmar"
+        sanitizedPreviewSlug != persistedSlug ->
+            "Identificador alterado · Salve abaixo antes de compartilhar"
+        else -> "Salve abaixo para publicar"
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -434,16 +452,31 @@ fun BookingLinkSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(OrangeSoft.copy(alpha = 0.65f))
-                            .border(1.dp, OrangePrimary.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                            .background(
+                                if (isPublishedAndReady) GreenSoft.copy(alpha = 0.7f)
+                                else OrangeSoft.copy(alpha = 0.65f)
+                            )
+                            .border(
+                                1.dp,
+                                if (isPublishedAndReady) GreenSuccess.copy(alpha = 0.45f)
+                                else OrangePrimary.copy(alpha = 0.4f),
+                                RoundedCornerShape(12.dp)
+                            )
                             .padding(12.dp)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
+                                text = publishStatusMessage,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isPublishedAndReady) GreenSuccess else OrangeDeep,
+                                modifier = Modifier.testTag("booking_publish_status_badge")
+                            )
+                            Text(
                                 text = shareableUrl,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = OrangeDeep,
+                                color = if (isPublishedAndReady) TextPrimary else OrangeDeep,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.testTag("booking_shareable_url_text")
@@ -454,6 +487,14 @@ fun BookingLinkSheet(
                             ) {
                                 OutlinedButton(
                                     onClick = {
+                                        if (!isPublishedAndReady) {
+                                            Toast.makeText(
+                                                context,
+                                                "Ative e toque em \"Salvar e publicar link\" abaixo antes de copiar.",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                            return@OutlinedButton
+                                        }
                                         clipboardManager.setText(AnnotatedString(shareableUrl))
                                         Toast.makeText(context, "Link copiado!", Toast.LENGTH_SHORT).show()
                                         onLinkShared()
@@ -464,15 +505,36 @@ fun BookingLinkSheet(
                                         .testTag("booking_copy_link_button"),
                                     shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 8.dp),
-                                    border = BorderStroke(1.dp, OrangePrimary)
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isPublishedAndReady) OrangePrimary else AppBorder
+                                    )
                                 ) {
-                                    Icon(Icons.Default.ContentCopy, contentDescription = "Copiar link", tint = OrangeDeep, modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        Icons.Default.ContentCopy,
+                                        contentDescription = "Copiar link",
+                                        tint = if (isPublishedAndReady) OrangeDeep else TextSoft,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Copiar", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OrangeDeep)
+                                    Text(
+                                        "Copiar",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isPublishedAndReady) OrangeDeep else TextSoft
+                                    )
                                 }
 
                                 OutlinedButton(
                                     onClick = {
+                                        if (!isPublishedAndReady) {
+                                            Toast.makeText(
+                                                context,
+                                                "Ative e toque em \"Salvar e publicar link\" abaixo antes de enviar aos clientes.",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                            return@OutlinedButton
+                                        }
                                         val shareText = "Agende seu horário em ${settings.businessName} pelo link:\n$shareableUrl"
                                         val intent = Intent(Intent.ACTION_SEND).apply {
                                             type = "text/plain"
@@ -487,15 +549,36 @@ fun BookingLinkSheet(
                                         .testTag("booking_share_link_button"),
                                     shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 8.dp),
-                                    border = BorderStroke(1.dp, OrangePrimary)
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isPublishedAndReady) OrangePrimary else AppBorder
+                                    )
                                 ) {
-                                    Icon(Icons.Default.Share, contentDescription = "Enviar link", tint = OrangeDeep, modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        Icons.Default.Share,
+                                        contentDescription = "Enviar link",
+                                        tint = if (isPublishedAndReady) OrangeDeep else TextSoft,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Enviar", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OrangeDeep)
+                                    Text(
+                                        "Enviar",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isPublishedAndReady) OrangeDeep else TextSoft
+                                    )
                                 }
 
                                 OutlinedButton(
                                     onClick = {
+                                        if (!isPublishedAndReady) {
+                                            Toast.makeText(
+                                                context,
+                                                "Ative e toque em \"Salvar e publicar link\" abaixo antes de abrir.",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                            return@OutlinedButton
+                                        }
                                         try {
                                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(shareableUrl)))
                                         } catch (_: Throwable) {
@@ -509,7 +592,12 @@ fun BookingLinkSheet(
                                     contentPadding = PaddingValues(horizontal = 10.dp),
                                     border = BorderStroke(1.dp, AppBorder)
                                 ) {
-                                    Icon(Icons.Default.OpenInBrowser, contentDescription = "Abrir no navegador", tint = TextPrimary, modifier = Modifier.size(18.dp))
+                                    Icon(
+                                        Icons.Default.OpenInBrowser,
+                                        contentDescription = "Abrir no navegador",
+                                        tint = if (isPublishedAndReady) TextPrimary else TextSoft,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
                         }
@@ -911,6 +999,7 @@ fun BookingLinkSheet(
                         )
                     }
                 },
+                enabled = !isSaving,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 52.dp)
@@ -918,12 +1007,27 @@ fun BookingLinkSheet(
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = OrangePrimary)
             ) {
-                Text(
-                    text = if (enabled) "Salvar e publicar link" else "Salvar (manter link desativado)",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (enabled) "Publicando link..." else "Salvando...",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                } else {
+                    Text(
+                        text = if (enabled) "Salvar e publicar link" else "Salvar (manter link desativado)",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
             }
         }
     }

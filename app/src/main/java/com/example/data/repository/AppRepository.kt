@@ -982,11 +982,35 @@ class AppRepository(
         )
 
         dao.insertSettings(updated)
-        if (oldSlug.isNotBlank() && oldSlug != resolvedSlug) {
-            syncManager?.pushSettings(updated, uid)
-            syncManager?.rotatePublicBookingSlug(uid, oldSlug, resolvedSlug)
-        } else {
-            syncManager?.pushSettings(updated, uid)
+        if (syncManager != null) {
+            if (oldSlug.isNotBlank() && oldSlug != resolvedSlug) {
+                val pushRes = syncManager.pushSettingsAndWait(updated, uid, waitForPublicMirror = false)
+                if (pushRes.isFailure) {
+                    return Result.failure(
+                        pushRes.exceptionOrNull()
+                            ?: IllegalStateException("Não foi possível salvar as configurações na nuvem.")
+                    )
+                }
+                val rotateRes = syncManager.rotatePublicBookingSlugResult(uid, oldSlug, resolvedSlug)
+                if (rotateRes.isFailure) {
+                    return Result.failure(
+                        rotateRes.exceptionOrNull()
+                            ?: IllegalStateException("Não foi possível publicar o novo link online.")
+                    )
+                }
+            } else {
+                val pushRes = syncManager.pushSettingsAndWait(
+                    updated,
+                    uid,
+                    waitForPublicMirror = enabled || oldSlug.isNotBlank()
+                )
+                if (pushRes.isFailure) {
+                    return Result.failure(
+                        pushRes.exceptionOrNull()
+                            ?: IllegalStateException("Não foi possível publicar o link online.")
+                    )
+                }
+            }
         }
         return Result.success(updated)
     }
@@ -1019,8 +1043,22 @@ class AppRepository(
             ownerUid = uid
         )
         dao.insertSettings(updated)
-        syncManager?.pushSettings(updated, uid)
-        syncManager?.rotatePublicBookingSlug(uid, oldSlug, candidate)
+        if (syncManager != null) {
+            val pushRes = syncManager.pushSettingsAndWait(updated, uid, waitForPublicMirror = false)
+            if (pushRes.isFailure) {
+                return Result.failure(
+                    pushRes.exceptionOrNull()
+                        ?: IllegalStateException("Não foi possível atualizar o novo link na nuvem.")
+                )
+            }
+            val rotateRes = syncManager.rotatePublicBookingSlugResult(uid, oldSlug, candidate)
+            if (rotateRes.isFailure) {
+                return Result.failure(
+                    rotateRes.exceptionOrNull()
+                        ?: IllegalStateException("Não foi possível publicar o novo link online.")
+                )
+            }
+        }
         return Result.success(updated)
     }
 

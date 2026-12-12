@@ -939,3 +939,57 @@ test("Public booking per-weekday hours (dayHours): accepts valid overrides and r
     })
   );
 });
+
+test("Business plan parity: supports trial_business with legacy planType ('trial' or '') and case-insensitive business active plans", async () => {
+  const adminDb = testEnv.authenticatedContext("admin_uid", { email: "becca2julia@gmail.com" }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  // Admin grants trial_business while legacy planType remains "trial"
+  await assertSucceeds(
+    adminDb.collection("subscriptions").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      status: "trial_business",
+      planType: "trial",
+      trialEndDate: Date.now() + 7 * 24 * 60 * 60 * 1000
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("public_booking").doc("keila-studio-w7xdl1").set(
+      buildValidPublicBooking(ALICE_UID, "keila-studio-w7xdl1", true)
+    )
+  );
+  await assertSucceeds(unauthDb.collection("public_booking").doc("keila-studio-w7xdl1").get());
+
+  // Admin grants active plan with capitalized "Business_Mensal" or bare "business"
+  await assertSucceeds(
+    adminDb.collection("subscriptions").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      status: "active",
+      planType: "Business_Mensal",
+      validUntil: 0
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("public_booking").doc("keila-studio-w7xdl1").set(
+      buildValidPublicBooking(ALICE_UID, "keila-studio-w7xdl1", true)
+    )
+  );
+  await assertSucceeds(unauthDb.collection("public_booking").doc("keila-studio-w7xdl1").get());
+
+  await assertSucceeds(
+    adminDb.collection("subscriptions").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      status: "active",
+      planType: "business",
+      validUntil: 0
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("public_booking").doc("keila-studio-w7xdl1").set(
+      buildValidPublicBooking(ALICE_UID, "keila-studio-w7xdl1", true)
+    )
+  );
+  await assertSucceeds(unauthDb.collection("public_booking").doc("keila-studio-w7xdl1").get());
+});
+

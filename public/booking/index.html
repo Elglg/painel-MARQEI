@@ -4078,7 +4078,11 @@
             initialLoadTimer = null;
           }
           if (!snap.exists()) {
-            showUnavailable();
+            showUnavailable(
+              "Link indisponível no momento",
+              "O estabelecimento ainda não finalizou a publicação ou o link está desativado. Tente novamente em instantes.",
+              true
+            );
             return;
           }
           applyProfileSnapshot(snap.data());
@@ -4090,11 +4094,19 @@
             initialLoadTimer = null;
           }
           if (!profile) {
-            showUnavailable(
-              "Erro ao carregar agenda",
-              "Verifique sua conexão com a internet e tente novamente.",
-              true
-            );
+            if (err && err.code === "permission-denied") {
+              showUnavailable(
+                "Agendamento indisponível",
+                "Este link está temporariamente desativado ou aguardando confirmação do estabelecimento.",
+                true
+              );
+            } else {
+              showUnavailable(
+                "Erro ao carregar agenda",
+                "Verifique sua conexão com a internet e tente novamente.",
+                true
+              );
+            }
           }
         }
       );

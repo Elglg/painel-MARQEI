@@ -20,17 +20,21 @@ import com.example.notifications.NotificationHelper
 import com.example.util.BookingLinkUtils
 import com.example.util.BusinessLogoUtils
 import com.example.util.ClientVisitUtils
+import com.example.data.model.UserSubscription
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentChange
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,6 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 import java.util.Locale
 
 class FirestoreSyncManager(
@@ -1743,6 +1748,70 @@ class FirestoreSyncManager(
             settings.updatedAt > 0L
     }
 
+    private suspend fun ensureBusinessPlanAccessResolved(userId: String): Boolean {
+        confirmedBusinessPlanAccess?.let { return it }
+        if (!isSessionActive(userId)) return false
+        val currentEmail = try {
+            auth?.currentUser?.takeIf { it.uid == userId }?.email
+        } catch (_: Throwable) {
+            null
+        }
+        if (currentEmail.equals("becca2julia@gmail.com", ignoreCase = true)) {
+            confirmedBusinessPlanAccess = true
+            return true
+        }
+        val firestore = db ?: return false
+        return try {
+            val snap = withTimeout(8_000L) {
+                firestore.collection("subscriptions").document(userId).get().await()
+            }
+            if (!snap.exists()) {
+                confirmedBusinessPlanAccess = false
+                false
+            } else {
+                val sub = UserSubscription(
+                    userId = userId,
+                    userEmail = snap.getString("userEmail") ?: currentEmail.orEmpty(),
+                    userName = snap.getString("userName") ?: "",
+                    status = snap.getString("status") ?: "trial",
+                    trialStartDate = snap.getLong("trialStartDate") ?: 0L,
+                    trialEndDate = snap.getLong("trialEndDate") ?: 0L,
+                    validUntil = snap.getLong("validUntil") ?: 0L,
+                    planType = snap.getString("planType") ?: "trial"
+                )
+                val allowed = sub.hasBusinessAccess(isAdmin = false)
+                confirmedBusinessPlanAccess = allowed
+                allowed
+            }
+        } catch (te: TimeoutCancellationException) {
+            Log.w(TAG, "Timeout resolving business plan access for $userId", te)
+            false
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Throwable) {
+            Log.w(TAG, "Could not resolve business plan access for $userId", e)
+            false
+        }
+    }
+
+    private fun friendlyFirestorePublishError(error: Throwable): String {
+        return when (error) {
+            is TimeoutCancellationException ->
+                "O servidor demorou para responder (verifique sua internet). Toque em 'Salvar e publicar link' novamente quando conectar."
+            is FirebaseFirestoreException -> when (error.code) {
+                FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                    "Permissão negada ao publicar o link. Verifique se o Plano Business está ativo e tente novamente."
+                FirebaseFirestoreException.Code.UNAVAILABLE,
+                FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
+                    "Sem resposta do servidor (verifique sua internet) e tente publicar novamente."
+                FirebaseFirestoreException.Code.INVALID_ARGUMENT ->
+                    "Algum dado ou imagem excedeu o limite permitido para publicação. Revise e tente novamente."
+                else -> error.localizedMessage ?: "Não foi possível sincronizar o link com o servidor."
+            }
+            else -> error.localizedMessage ?: "Não foi possível sincronizar o link com o servidor."
+        }
+    }
+
     fun pushSettings(settings: AppSettings, userId: String? = activeUserId ?: auth?.currentUser?.uid) {
         val uid = userId?.takeIf { it.isNotBlank() } ?: return
         if (!isSessionActive(uid)) return
@@ -1760,13 +1829,83 @@ class FirestoreSyncManager(
                     .collection("settings").document(AppSettings.DEFAULT_ID.toString())
                     .set(stamped, SetOptions.merge())
                     .await()
-                if (confirmedBusinessPlanAccess == true) {
+                if (ensureBusinessPlanAccessResolved(uid)) {
                     syncAllStaffAccessForOwner(uid)
                     syncPublicBookingMirror(uid)
+                } else if (confirmedBusinessPlanAccess == null) {
+                    pendingMirrorSyncUserId = uid
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Throwable) {
+                if (stamped.onlineBookingEnabled) {
+                    pendingMirrorSyncUserId = uid
+                }
                 Log.e(TAG, "Error pushing settings", e)
             }
+        }
+    }
+
+    suspend fun pushSettingsAndWait(
+        settings: AppSettings,
+        userId: String? = activeUserId ?: auth?.currentUser?.uid,
+        waitForPublicMirror: Boolean = false
+    ): Result<Unit> {
+        val uid = userId?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("Sessão expirada. Faça login novamente."))
+        if (!isSessionActive(uid)) {
+            return Result.failure(IllegalStateException("Sessão inativa. Faça login novamente."))
+        }
+        if (settings.ownerUid.isNotBlank() && settings.ownerUid != uid) {
+            return Result.failure(IllegalStateException("Configurações pertencem a outra conta."))
+        }
+        val firestore = db
+            ?: return Result.failure(IllegalStateException("Serviço de nuvem indisponível no momento."))
+
+        val hasBusiness = ensureBusinessPlanAccessResolved(uid)
+        if (waitForPublicMirror && settings.onlineBookingEnabled && !hasBusiness) {
+            return Result.failure(
+                IllegalStateException("Seu Plano Business ainda não foi confirmado no servidor. Tente novamente em instantes.")
+            )
+        }
+
+        val safeOnlineEnabled = if (!hasBusiness && confirmedBusinessPlanAccess == false) false else settings.onlineBookingEnabled
+        val stamped = settings.copy(ownerUid = uid, onlineBookingEnabled = safeOnlineEnabled)
+        if (hasBusiness && BookingLinkUtils.isValidSlug(stamped.bookingSlug)) {
+            scope?.let { ensureBookingRequestsListener(uid, stamped.bookingSlug, it) }
+        }
+
+        return try {
+            withTimeout(15_000L) {
+                firestore.collection("users").document(uid)
+                    .collection("settings").document(AppSettings.DEFAULT_ID.toString())
+                    .set(stamped, SetOptions.merge())
+                    .await()
+            }
+            if (hasBusiness) {
+                scope?.launch { syncAllStaffAccessForOwner(uid) }
+                if (waitForPublicMirror) {
+                    val mirrorRes = syncPublicBookingMirrorResult(uid)
+                    if (mirrorRes.isFailure) return mirrorRes
+                } else {
+                    syncPublicBookingMirror(uid)
+                }
+            }
+            Result.success(Unit)
+        } catch (te: TimeoutCancellationException) {
+            pendingMirrorSyncUserId = uid
+            val msg = friendlyFirestorePublishError(te)
+            Log.e(TAG, "Timeout pushing settings", te)
+            _lastSyncError.value = msg
+            Result.failure(IllegalStateException(msg, te))
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Throwable) {
+            pendingMirrorSyncUserId = uid
+            val msg = friendlyFirestorePublishError(e)
+            Log.e(TAG, "Error pushing settings", e)
+            _lastSyncError.value = msg
+            Result.failure(IllegalStateException(msg, e))
         }
     }
 
@@ -1946,22 +2085,38 @@ class FirestoreSyncManager(
     }
 
     suspend fun syncPublicBookingMirror(userId: String) {
-        if (!isSessionActive(userId)) return
-        if (confirmedBusinessPlanAccess == false) return
-        if (confirmedBusinessPlanAccess == null) {
-            pendingMirrorSyncUserId = userId
-            return
-        }
-        val firestore = db ?: return
+        syncPublicBookingMirrorResult(userId)
+    }
 
-        mirrorSyncMutex.withLock {
-            if (!isSessionActive(userId) || confirmedBusinessPlanAccess != true) return@withLock
-            val settings = dao.getSettingsSync(userId) ?: return@withLock
+    suspend fun syncPublicBookingMirrorResult(userId: String): Result<Unit> {
+        if (!isSessionActive(userId)) {
+            return Result.failure(IllegalStateException("Sessão inativa. Faça login novamente."))
+        }
+        val hasBusiness = ensureBusinessPlanAccessResolved(userId)
+        if (!hasBusiness) {
+            if (confirmedBusinessPlanAccess == null) {
+                pendingMirrorSyncUserId = userId
+            }
+            return Result.failure(
+                IllegalStateException("Seu Plano Business ainda não foi confirmado para publicar o link.")
+            )
+        }
+        val firestore = db
+            ?: return Result.failure(IllegalStateException("Serviço de nuvem indisponível no momento."))
+
+        return mirrorSyncMutex.withLock {
+            if (!isSessionActive(userId) || confirmedBusinessPlanAccess != true) {
+                return@withLock Result.failure(IllegalStateException("Sessão ou assinatura Business inativa."))
+            }
+            val settings = dao.getSettingsSync(userId)
+                ?: return@withLock Result.failure(IllegalStateException("Configurações não encontradas."))
             val slug = BookingLinkUtils.sanitizeSlug(settings.bookingSlug)
-            if (!BookingLinkUtils.isValidSlug(slug)) return@withLock
+            if (!BookingLinkUtils.isValidSlug(slug)) {
+                return@withLock Result.failure(IllegalArgumentException("Identificador do link inválido."))
+            }
 
             try {
-                val enabled = settings.onlineBookingEnabled && (confirmedBusinessPlanAccess != false)
+                val enabled = settings.onlineBookingEnabled && (confirmedBusinessPlanAccess == true)
                 val activeProfessionals = dao.getAllProfessionalsSync(userId).filter { it.active }
                 val servicesPayload = if (enabled) {
                     dao.getAllServicesSync(userId).take(50).map { service ->
@@ -2020,8 +2175,14 @@ class FirestoreSyncManager(
                     emptyList()
                 }
 
-                val startHour = settings.bookingStartHour.takeIf { BookingLinkUtils.isValidHourMinute(it) } ?: "08:00"
-                val endHour = settings.bookingEndHour.takeIf { BookingLinkUtils.isValidHourMinute(it) } ?: "19:00"
+                var startHour = settings.bookingStartHour.trim().takeIf { BookingLinkUtils.isValidHourMinute(it) } ?: "08:00"
+                var endHour = settings.bookingEndHour.trim().takeIf {
+                    BookingLinkUtils.isValidHourMinute(it) && BookingLinkUtils.timeToMinutes(it) > BookingLinkUtils.timeToMinutes(startHour)
+                } ?: "19:00"
+                if (BookingLinkUtils.timeToMinutes(endHour) <= BookingLinkUtils.timeToMinutes(startHour)) {
+                    startHour = "08:00"
+                    endHour = "19:00"
+                }
                 val workingDays = BookingLinkUtils.parseWorkingDays(settings.bookingWorkingDays)
                 val dayHoursPayload = BookingLinkUtils.buildPublicDayHoursPayload(
                     workingDays = workingDays,
@@ -2067,22 +2228,53 @@ class FirestoreSyncManager(
                 )
                 BookingLinkUtils.fitPublicBookingPayloadToBudget(payload)
 
-                firestore.collection("public_booking").document(slug).set(payload).await()
+                withTimeout(15_000L) {
+                    firestore.collection("public_booking").document(slug).set(payload).await()
+                }
+                pendingMirrorSyncUserId = null
+                _lastSyncError.value = null
+                Result.success(Unit)
+            } catch (te: TimeoutCancellationException) {
+                pendingMirrorSyncUserId = userId
+                val msg = friendlyFirestorePublishError(te)
+                Log.e(TAG, "Timeout syncing public_booking mirror for slug=$slug", te)
+                _lastSyncError.value = msg
+                Result.failure(IllegalStateException(msg, te))
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Throwable) {
+                pendingMirrorSyncUserId = userId
+                val msg = friendlyFirestorePublishError(e)
                 Log.e(TAG, "Error syncing public_booking mirror for slug=$slug", e)
+                _lastSyncError.value = msg
+                Result.failure(IllegalStateException(msg, e))
             }
         }
     }
 
     suspend fun rotatePublicBookingSlug(userId: String, oldSlug: String, newSlug: String) {
-        if (!isSessionActive(userId)) return
-        if (confirmedBusinessPlanAccess != true) return
-        val firestore = db ?: return
+        rotatePublicBookingSlugResult(userId, oldSlug, newSlug)
+    }
+
+    suspend fun rotatePublicBookingSlugResult(userId: String, oldSlug: String, newSlug: String): Result<Unit> {
+        if (!isSessionActive(userId)) {
+            return Result.failure(IllegalStateException("Sessão inativa. Faça login novamente."))
+        }
+        if (!ensureBusinessPlanAccessResolved(userId)) {
+            return Result.failure(
+                IllegalStateException("Seu Plano Business ainda não foi confirmado para publicar o link.")
+            )
+        }
+        val firestore = db
+            ?: return Result.failure(IllegalStateException("Serviço de nuvem indisponível no momento."))
         val cleanNew = BookingLinkUtils.sanitizeSlug(newSlug)
         val cleanOld = BookingLinkUtils.sanitizeSlug(oldSlug)
-        if (!BookingLinkUtils.isValidSlug(cleanNew)) return
+        if (!BookingLinkUtils.isValidSlug(cleanNew)) {
+            return Result.failure(IllegalArgumentException("Identificador do novo link inválido."))
+        }
 
-        syncPublicBookingMirror(userId)
+        val syncResult = syncPublicBookingMirrorResult(userId)
+        if (syncResult.isFailure) return syncResult
         scope?.let { ensureBookingRequestsListener(userId, cleanNew, it) }
 
         if (cleanOld.isNotBlank() && cleanOld != cleanNew && BookingLinkUtils.isValidSlug(cleanOld)) {
@@ -2092,6 +2284,7 @@ class FirestoreSyncManager(
                 Log.w(TAG, "Could not remove previous public_booking slug=$cleanOld", e)
             }
         }
+        return Result.success(Unit)
     }
 
     fun pushBookingRequestDecision(

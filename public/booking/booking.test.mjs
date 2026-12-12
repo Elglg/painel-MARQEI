@@ -356,3 +356,10 @@ test("Per-weekday operating hours (dayHours): Sunday 08:00-14:00, Mon-Fri 08:00-
   assert.equal(rows[6].rangeText, "Fechado");
 });
 
+test("Unavailable & permission-denied states allow user retry when link is still propagating", () => {
+  const scriptBlock = htmlContent.slice(htmlContent.indexOf("<script type=\"module\">"));
+  assert.ok(scriptBlock.includes('err.code === "permission-denied"'), "Must handle permission-denied separately from offline errors");
+  assert.ok(/if\s*\(!snap\.exists\(\)\)\s*\{\s*showUnavailable\([^)]*true\s*\)/s.test(scriptBlock), "Missing snapshot must render retry action");
+});
+
+

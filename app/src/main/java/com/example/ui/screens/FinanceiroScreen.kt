@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,8 +20,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,13 +29,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,18 +55,22 @@ import com.example.data.model.Appointment
 import com.example.data.model.Client
 import com.example.data.model.Professional
 import com.example.data.model.Transaction
+import com.example.ui.theme.AppBackground
 import com.example.ui.theme.AppBorder
 import com.example.ui.theme.GreenSoft
 import com.example.ui.theme.GreenSuccess
 import com.example.ui.theme.OrangeDeep
 import com.example.ui.theme.OrangePrimary
-import com.example.ui.theme.OrangeSoft
 import com.example.ui.theme.RedDanger
 import com.example.ui.theme.RedSoft
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSoft
-import com.example.ui.theme.TextSoft2
-import com.example.util.BusinessStatsUtils
+import com.example.util.FinanceAnalyticsUtils
+import com.example.util.FinancePeriodPreset
+import com.example.util.FinancePeriodSelection
+import com.example.util.safeCopyToClipboard
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 @Composable
 fun FinanceiroScreen(
@@ -72,315 +82,201 @@ fun FinanceiroScreen(
     onNewTransactionClick: () -> Unit,
     isBusinessPlan: Boolean = false,
     appointments: List<Appointment> = emptyList(),
-    professionals: List<Professional> = emptyList()
+    professionals: List<Professional> = emptyList(),
+    initialPeriodSelection: FinancePeriodSelection = FinancePeriodSelection(preset = FinancePeriodPreset.THIS_MONTH)
 ) {
-    val filtered = when (currentFilter) {
-        "entrada" -> transactions.filter { it.type == "entrada" }
-        "saida" -> transactions.filter { it.type == "saida" }
-        else -> transactions
-    }.sortedWith(compareByDescending<Transaction> { it.date }.thenByDescending { it.createdAt })
+    val context = LocalContext.current
+    var periodSelection by remember { mutableStateOf(initialPeriodSelection) }
+    var showCustomRangeDialog by remember { mutableStateOf(false) }
+    var showExportSheet by remember { mutableStateOf(false) }
 
-    val totalEntrada = transactions.filter { it.type == "entrada" }.sumOf { it.value }
-    val totalSaida = transactions.filter { it.type == "saida" }.sumOf { it.value }
-    val totalSaldo = totalEntrada - totalSaida
+    val analytics = remember(transactions, appointments, professionals, periodSelection) {
+        FinanceAnalyticsUtils.computeAnalytics(
+            transactions = transactions,
+            appointments = appointments,
+            professionals = professionals,
+            selection = periodSelection
+        )
+    }
+
+    val clientMap = remember(clients) { clients.associateBy { it.id } }
+
+    val filtered = remember(analytics.filteredTransactions, currentFilter) {
+        when (currentFilter) {
+            "entrada" -> analytics.filteredTransactions.filter { it.type == "entrada" }
+            "saida" -> analytics.filteredTransactions.filter { it.type == "saida" }
+            else -> analytics.filteredTransactions
+        }
+    }
+
+    val csvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val csvContent = FinanceAnalyticsUtils.buildFinancialCsvReport(
+                    analytics = analytics,
+                    clients = clients,
+                    isBusinessPlan = isBusinessPlan
+                )
+                context.contentResolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(csvContent.toByteArray(Charsets.UTF_8))
+                }
+                Toast.makeText(context, "Planilha financeira salva com sucesso!", Toast.LENGTH_SHORT).show()
+            } catch (_: Throwable) {
+                Toast.makeText(context, "Não foi possível salvar a planilha.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF6F6F8))
+            .background(AppBackground)
             .testTag("financeiro_screen")
     ) {
         LazyColumn(
             modifier = Modifier
+                .align(Alignment.TopCenter)
+                .widthIn(max = 880.dp)
                 .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 16.dp)
+                .testTag("financeiro_list"),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            item { Spacer(modifier = Modifier.height(6.dp)) }
-
-            // Balance Card
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, AppBorder)
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Saldo Geral", fontSize = 12.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = formatMoney(totalSaldo),
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (totalSaldo >= 0) GreenSuccess else RedDanger
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Entradas", fontSize = 11.5.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    formatMoney(totalEntrada),
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = GreenSuccess,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                horizontalAlignment = Alignment.End
-                            ) {
-                                Text("Saídas", fontSize = 11.5.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    formatMoney(totalSaida),
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = RedDanger,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
+                FinanceHeaderBar(
+                    periodDescription = analytics.periodDescription,
+                    onExportClick = { showExportSheet = true }
+                )
             }
 
-            // Plano Business: Comissões e Equipe (somente atendimentos concluídos)
+            item {
+                FinancePeriodSelectorBar(
+                    selection = periodSelection,
+                    onSelectPreset = { preset ->
+                        if (preset == FinancePeriodPreset.CUSTOM) {
+                            showCustomRangeDialog = true
+                        } else {
+                            periodSelection = FinancePeriodSelection(preset = preset)
+                        }
+                    }
+                )
+            }
+
+            item {
+                FinanceHeroCashflowCard(analytics = analytics)
+            }
+
             val showCommissionCard = isBusinessPlan && (
                 professionals.isNotEmpty() ||
                     appointments.any { !it.professionalId.isNullOrBlank() || it.professionalNameSnapshot.isNotBlank() }
                 )
             if (showCommissionCard) {
                 item {
-                    var commissionPeriod by remember { mutableStateOf("month") }
-                    val summaries = remember(appointments, professionals, commissionPeriod) {
-                        BusinessStatsUtils.summarizeByProfessional(
-                            appointments = appointments,
-                            professionals = professionals,
-                            periodFilter = commissionPeriod
+                    ProfessionalContributionCard(
+                        analytics = analytics,
+                        activePreset = periodSelection.preset,
+                        onSelectMonthPreset = {
+                            periodSelection = FinancePeriodSelection(preset = FinancePeriodPreset.THIS_MONTH)
+                        },
+                        onSelectAllPreset = {
+                            periodSelection = FinancePeriodSelection(preset = FinancePeriodPreset.ALL)
+                        }
+                    )
+                }
+            }
+
+            item {
+                FinanceAttendanceKpiSection(analytics = analytics)
+            }
+
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Lançamentos",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "${filtered.size} no período",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextSoft
                         )
                     }
-                    Card(
+
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("financeiro_business_commissions_card"),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, AppBorder)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(Color(0xFFDBEAFE)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Groups,
-                                            contentDescription = null,
-                                            tint = Color(0xFF1D4ED8),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Column {
-                                        Text(
-                                            text = "Comissões e Equipe",
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = TextPrimary
-                                        )
-                                        Text(
-                                            text = "Baseado em atendimentos finalizados",
-                                            fontSize = 11.sp,
-                                            color = TextSoft
-                                        )
-                                    }
-                                }
-
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(if (commissionPeriod == "month") OrangePrimary else Color(0xFFF3F4F6))
-                                            .clickable { commissionPeriod = "month" }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                            .testTag("commission_period_month")
-                                    ) {
-                                        Text(
-                                            text = "Mês",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (commissionPeriod == "month") Color.White else TextPrimary
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(if (commissionPeriod == "all") OrangePrimary else Color(0xFFF3F4F6))
-                                            .clickable { commissionPeriod = "all" }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                            .testTag("commission_period_all")
-                                    ) {
-                                        Text(
-                                            text = "Tudo",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (commissionPeriod == "all") Color.White else TextPrimary
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (summaries.isEmpty()) {
-                                Text(
-                                    text = "Nenhum atendimento finalizado vinculado à equipe neste período.",
-                                    fontSize = 12.sp,
-                                    color = TextSoft
-                                )
-                            } else {
-                                summaries.forEach { item ->
-                                    val dotColor = BusinessStatsUtils.parseColorSafe(item.colorHex)
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(Color(0xFFF9FAFB))
-                                            .border(1.dp, AppBorder, RoundedCornerShape(12.dp))
-                                            .padding(12.dp)
-                                            .testTag("commission_summary_row_${item.professionalId}"),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(10.dp)
-                                                        .clip(CircleShape)
-                                                        .background(dotColor)
-                                                )
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text(
-                                                    text = item.professionalName,
-                                                    fontSize = 13.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = TextPrimary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            Text(
-                                                text = "${item.finalizedCount} atend.",
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = TextSoft
-                                            )
-                                        }
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Column {
-                                                Text("Bruto", fontSize = 10.5.sp, color = TextSoft)
-                                                Text(
-                                                    formatMoney(item.grossRevenue),
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = TextPrimary
-                                                )
-                                            }
-                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                Text("Comissão", fontSize = 10.5.sp, color = TextSoft)
-                                                Text(
-                                                    formatMoney(item.commissionDue),
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    color = OrangeDeep
-                                                )
-                                            }
-                                            Column(horizontalAlignment = Alignment.End) {
-                                                Text("Líquido Salão", fontSize = 10.5.sp, color = TextSoft)
-                                                Text(
-                                                    formatMoney(item.salonNet),
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = GreenSuccess
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        FinFilterChip(
+                            label = "Todos",
+                            selected = currentFilter == "todos" || currentFilter == "all",
+                            onClick = { onFilterChange("todos") }
+                        )
+                        FinFilterChip(
+                            label = "Entradas",
+                            selected = currentFilter == "entrada",
+                            onClick = { onFilterChange("entrada") }
+                        )
+                        FinFilterChip(
+                            label = "Saídas",
+                            selected = currentFilter == "saida",
+                            onClick = { onFilterChange("saida") }
+                        )
                     }
                 }
             }
 
-            // Filter chips
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FinFilterChip(
-                        label = "Todos",
-                        selected = currentFilter == "todos",
-                        onClick = { onFilterChange("todos") }
-                    )
-                    FinFilterChip(
-                        label = "Entradas",
-                        selected = currentFilter == "entrada",
-                        onClick = { onFilterChange("entrada") }
-                    )
-                    FinFilterChip(
-                        label = "Saídas",
-                        selected = currentFilter == "saida",
-                        onClick = { onFilterChange("saida") }
-                    )
-                }
-            }
-
-            // Transactions list card
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = Color.White),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, AppBorder)
+                    border = BorderStroke(1.dp, AppBorder)
                 ) {
                     if (filtered.isEmpty()) {
-                        EmptyBox("Sem lançamentos", "Toque no botão \"+\" para registrar uma nova entrada ou saída.")
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            EmptyBox(
+                                title = "Sem lançamentos neste período",
+                                subtitle = if (transactions.isNotEmpty() && periodSelection.preset != FinancePeriodPreset.ALL) {
+                                    "Há lançamentos em outras datas ou filtros. Toque em \"+\" para adicionar."
+                                } else {
+                                    "Toque no botão \"+\" para registrar uma nova entrada ou saída."
+                                }
+                            )
+                            if (transactions.isNotEmpty() && periodSelection.preset != FinancePeriodPreset.ALL) {
+                                TextButton(
+                                    onClick = {
+                                        periodSelection = FinancePeriodSelection(preset = FinancePeriodPreset.ALL)
+                                        onFilterChange("todos")
+                                    },
+                                    modifier = Modifier.padding(bottom = 12.dp)
+                                ) {
+                                    Text(
+                                        text = "Ver todo o histórico",
+                                        color = OrangeDeep,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
                     } else {
                         Column {
                             filtered.forEachIndexed { index, trans ->
-                                val client = clients.find { it.id == trans.clientId }
+                                val client = trans.clientId?.let { clientMap[it] }
                                 val isEntrada = trans.type == "entrada"
                                 Row(
                                     modifier = Modifier
@@ -423,6 +319,7 @@ fun FinanceiroScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = "${if (isEntrada) "+" else "-"} ${formatMoney(trans.value)}",
                                         fontWeight = FontWeight.Bold,
@@ -444,10 +341,15 @@ fun FinanceiroScreen(
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(84.dp)) }
+            if (analytics.paymentMethods.isNotEmpty()) {
+                item {
+                    PaymentMethodBreakdownCard(paymentMethods = analytics.paymentMethods)
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(88.dp)) }
         }
 
-        // FAB to add transaction
         FloatingActionButton(
             onClick = onNewTransactionClick,
             containerColor = OrangePrimary,
@@ -465,6 +367,66 @@ fun FinanceiroScreen(
             )
         }
     }
+
+    if (showCustomRangeDialog) {
+        CustomPeriodRangeDialog(
+            initialStartIso = periodSelection.customStartIso,
+            initialEndIso = periodSelection.customEndIso,
+            onDismiss = { showCustomRangeDialog = false },
+            onApply = { startIso, endIso ->
+                periodSelection = FinancePeriodSelection(
+                    preset = FinancePeriodPreset.CUSTOM,
+                    customStartIso = startIso,
+                    customEndIso = endIso
+                )
+                showCustomRangeDialog = false
+            }
+        )
+    }
+
+    if (showExportSheet) {
+        FinanceExportSheet(
+            periodDescription = analytics.periodDescription,
+            onDismiss = { showExportSheet = false },
+            onSaveCsv = {
+                showExportSheet = false
+                val todayTag = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+                try {
+                    csvLauncher.launch("marqei_financeiro_$todayTag.csv")
+                } catch (_: Throwable) {
+                    Toast.makeText(context, "Não foi possível abrir o seletor de arquivos.", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onShareSummary = {
+                showExportSheet = false
+                try {
+                    val summary = FinanceAnalyticsUtils.buildFinancialShareSummary(
+                        analytics = analytics,
+                        isBusinessPlan = isBusinessPlan
+                    )
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, summary)
+                    }
+                    context.startActivity(Intent.createChooser(sendIntent, "Compartilhar resumo financeiro"))
+                } catch (_: Throwable) {
+                    Toast.makeText(context, "Não foi possível abrir o compartilhamento.", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onCopySummary = {
+                showExportSheet = false
+                val summary = FinanceAnalyticsUtils.buildFinancialShareSummary(
+                    analytics = analytics,
+                    isBusinessPlan = isBusinessPlan
+                )
+                context.safeCopyToClipboard(
+                    label = "Resumo Financeiro MARQEI",
+                    text = summary,
+                    successMessage = "Resumo financeiro copiado!"
+                )
+            }
+        )
+    }
 }
 
 @Composable
@@ -479,7 +441,8 @@ private fun FinFilterChip(
             .background(if (selected) OrangePrimary else Color.White)
             .border(1.dp, if (selected) OrangePrimary else AppBorder, RoundedCornerShape(20.dp))
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 7.dp)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,

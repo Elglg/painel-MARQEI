@@ -33,13 +33,16 @@ service cloud.firestore {
       return /databases/$(database)/documents/subscriptions/$(userId);
     }
 
+    function isBusinessPlanType(planType) {
+      return planType is string && planType.matches('(?i)^business([_\\-].*)?$');
+    }
+
     function hasActiveBusinessPlan(userId) {
       return (isOwner(userId) && isAdmin()) || (
         exists(subscriptionDocPath(userId)) && (
           (
             get(subscriptionDocPath(userId)).data.status == 'active' &&
-            get(subscriptionDocPath(userId)).data.planType is string &&
-            get(subscriptionDocPath(userId)).data.planType.matches('^business_.*') &&
+            isBusinessPlanType(get(subscriptionDocPath(userId)).data.planType) &&
             (
               !('validUntil' in get(subscriptionDocPath(userId)).data) ||
               get(subscriptionDocPath(userId)).data.validUntil == null ||
@@ -52,9 +55,15 @@ service cloud.firestore {
             )
           ) || (
             get(subscriptionDocPath(userId)).data.status == 'trial_business' &&
-            get(subscriptionDocPath(userId)).data.planType == 'business_trial' &&
+            (
+              !('planType' in get(subscriptionDocPath(userId)).data) ||
+              get(subscriptionDocPath(userId)).data.planType == null ||
+              get(subscriptionDocPath(userId)).data.planType == '' ||
+              get(subscriptionDocPath(userId)).data.planType == 'trial' ||
+              isBusinessPlanType(get(subscriptionDocPath(userId)).data.planType)
+            ) &&
             ('trialEndDate' in get(subscriptionDocPath(userId)).data) &&
-            get(subscriptionDocPath(userId)).data.trialEndDate is int &&
+            get(subscriptionDocPath(userId)).data.trialEndDate is number &&
             request.time.toMillis() <= get(subscriptionDocPath(userId)).data.trialEndDate
           )
         )

@@ -205,14 +205,27 @@ object BusinessLogoUtils {
         return decodeBase64ToBitmap(base64)?.asImageBitmap()
     }
 
+    private val VALID_IMAGE_DATA_URL_REGEX =
+        Regex("^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$")
+
     fun toJpegDataUrl(rawOrDataUrl: String, maxChars: Int = 150_000): String {
         val trimmed = rawOrDataUrl.trim()
         if (trimmed.isEmpty()) return ""
-        val normalized = if (trimmed.startsWith("data:image/", ignoreCase = true)) {
-            trimmed
-        } else {
-            "data:image/jpeg;base64,$trimmed"
+        if (trimmed.startsWith("https://", ignoreCase = true)) {
+            return if (trimmed.length <= maxChars) trimmed else ""
         }
+        val normalized = if (trimmed.startsWith("data:image/", ignoreCase = true)) {
+            val commaIdx = trimmed.indexOf(',')
+            if (commaIdx <= 0) return ""
+            val header = trimmed.substring(0, commaIdx).replace(Regex("\\s+"), "").lowercase()
+            val body = trimmed.substring(commaIdx + 1).replace(Regex("\\s+"), "")
+            "$header,$body"
+        } else {
+            val cleanRaw = trimmed.replace(Regex("\\s+"), "")
+            if (cleanRaw.isEmpty()) return ""
+            "data:image/jpeg;base64,$cleanRaw"
+        }
+        if (!VALID_IMAGE_DATA_URL_REGEX.matches(normalized)) return ""
         return if (normalized.length <= maxChars) normalized else ""
     }
 
