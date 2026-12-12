@@ -3752,39 +3752,49 @@
       if (!profile || profile.enabled !== true) {
         showUnavailable(
           "Agendamento indisponível",
-          "O estabelecimento desativou temporariamente este link de agendamento."
+          "O estabelecimento desativou temporariamente este link de agendamento.",
+          true
         );
         return;
       }
 
-      applyAdaptiveTheme(profile);
-      reconcileSelectionsWithProfile();
+      try {
+        applyAdaptiveTheme(profile);
+        reconcileSelectionsWithProfile();
 
-      loadingBox.classList.add("hidden");
-      unavailableBox.classList.add("hidden");
-      storefrontContent.classList.remove("hidden");
+        loadingBox.classList.add("hidden");
+        unavailableBox.classList.add("hidden");
+        storefrontContent.classList.remove("hidden");
 
-      renderHeroAndHeader();
-      renderServiceCatalog();
-      renderTeamShowcase();
-      renderFooterAndGallery();
+        renderHeroAndHeader();
+        renderServiceCatalog();
+        renderTeamShowcase();
+        renderFooterAndGallery();
 
-      if (currentStepKey === "review" || currentStepKey === "details") {
-        const { totalDuration } = getServiceTotals(selectedServices);
-        if (selectedServices.length === 0) {
-          goToStep("services", false);
-          return;
+        if (currentStepKey === "review" || currentStepKey === "details") {
+          const { totalDuration } = getServiceTotals(selectedServices);
+          if (selectedServices.length === 0) {
+            goToStep("services", false);
+            return;
+          }
+          if (!selectedDate || !selectedTime || !isSpecificSlotFree(profile, selectedDate, selectedTime, totalDuration, selectedProfessional, localOptimisticBusy)) {
+            selectedTime = "";
+            slotsLiveAlert.textContent = "Este horário acabou de ser ocupado. Escolha outro horário livre.";
+            slotsLiveAlert.classList.remove("hidden");
+            goToStep("datetime", false);
+            return;
+          }
         }
-        if (!selectedDate || !selectedTime || !isSpecificSlotFree(profile, selectedDate, selectedTime, totalDuration, selectedProfessional, localOptimisticBusy)) {
-          selectedTime = "";
-          slotsLiveAlert.textContent = "Este horário acabou de ser ocupado. Escolha outro horário livre.";
-          slotsLiveAlert.classList.remove("hidden");
-          goToStep("datetime", false);
-          return;
-        }
+
+        goToStep(currentStepKey, false);
+      } catch (renderErr) {
+        console.error(renderErr);
+        showUnavailable(
+          "Erro ao exibir agenda",
+          "Ocorreu um problema ao carregar os dados desta página. Tente novamente em instantes.",
+          true
+        );
       }
-
-      goToStep(currentStepKey, false);
     }
 
     // Event bindings

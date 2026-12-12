@@ -76,6 +76,9 @@ class PublicBooking20Test {
 
         assertEquals("https://instagram.com/studio_marqei/", BookingLinkUtils.normalizeInstagramHandleOrUrl("https://instagram.com/studio_marqei/"))
         assertEquals("@studiomarqei", BookingLinkUtils.normalizeInstagramHandleOrUrl("studiomarqei"))
+        val longInsta = BookingLinkUtils.normalizeInstagramHandleOrUrl("a".repeat(90))
+        assertEquals(80, longInsta.length)
+        assertTrue(longInsta.startsWith("@"))
 
         val hugePhoto = "data:image/jpeg;base64," + "A".repeat(320_000)
         val payload = hashMapOf<String, Any>(

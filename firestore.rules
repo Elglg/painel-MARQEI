@@ -34,14 +34,16 @@ service cloud.firestore {
     }
 
     function isBusinessPlanType(planType) {
-      return planType is string && planType.matches('(?i)^business([_\\-].*)?$');
+      return planType is string && planType.trim().matches('(?i)^business.*');
     }
 
     function hasActiveBusinessPlan(userId) {
       return (isOwner(userId) && isAdmin()) || (
-        exists(subscriptionDocPath(userId)) && (
+        exists(subscriptionDocPath(userId)) &&
+        ('status' in get(subscriptionDocPath(userId)).data) && (
           (
             get(subscriptionDocPath(userId)).data.status == 'active' &&
+            ('planType' in get(subscriptionDocPath(userId)).data) &&
             isBusinessPlanType(get(subscriptionDocPath(userId)).data.planType) &&
             (
               !('validUntil' in get(subscriptionDocPath(userId)).data) ||

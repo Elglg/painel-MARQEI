@@ -991,5 +991,35 @@ test("Business plan parity: supports trial_business with legacy planType ('trial
     )
   );
   await assertSucceeds(unauthDb.collection("public_booking").doc("keila-studio-w7xdl1").get());
+
+  // Trimmed / space-separated Business planType works just like Kotlin UserSubscription.isBusinessPlan()
+  await assertSucceeds(
+    adminDb.collection("subscriptions").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      status: "active",
+      planType: "  Business Mensal ",
+      validUntil: 0
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("public_booking").doc("keila-studio-w7xdl1").set(
+      buildValidPublicBooking(ALICE_UID, "keila-studio-w7xdl1", true)
+    )
+  );
+  await assertSucceeds(unauthDb.collection("public_booking").doc("keila-studio-w7xdl1").get());
+
+  // Legacy subscription missing planType cleanly denies Business publish instead of throwing runtime error
+  await assertSucceeds(
+    adminDb.collection("subscriptions").doc(BOB_UID).set({
+      userId: BOB_UID,
+      status: "active"
+    })
+  );
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertFails(
+    bobDb.collection("public_booking").doc("bob-studio-legacy").set(
+      buildValidPublicBooking(BOB_UID, "bob-studio-legacy", true)
+    )
+  );
 });
 

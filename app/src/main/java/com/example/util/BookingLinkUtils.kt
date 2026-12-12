@@ -443,10 +443,10 @@ object BookingLinkUtils {
         return if (trimmed.startsWith("https://", ignoreCase = true) ||
             trimmed.startsWith("http://", ignoreCase = true)
         ) {
-            trimmed
+            trimmed.take(80)
         } else {
             val handle = trimmed.removePrefix("@").replace(Regex("\\s+"), "")
-            if (handle.isEmpty()) "" else "@$handle"
+            if (handle.isEmpty()) "" else "@$handle".take(80)
         }
     }
 
