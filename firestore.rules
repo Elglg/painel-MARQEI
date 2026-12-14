@@ -123,8 +123,8 @@ service cloud.firestore {
       return slug is string && slug.size() >= 4 && slug.size() <= 40 && slug.matches('^[a-z0-9][a-z0-9\\-]{2,38}[a-z0-9]$');
     }
 
-    function isValidOptText(data, key, maxLen) {
-      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    function isValidOptStrVal(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
     }
 
     function isValidOptionalHexColor(val) {
@@ -135,8 +135,7 @@ service cloud.firestore {
       return val == null || (
         val is string && val.size() <= maxLen && (
           val == '' ||
-          val.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\\s]+$') ||
-          val.matches('^https://.*')
+          val.matches('^(data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\\s]+|https://.*)$')
         )
       );
     }
@@ -164,7 +163,8 @@ service cloud.firestore {
     }
 
     function isValidDayHoursMap(dh) {
-      return dh is map &&
+      return dh == null || (
+        dh is map &&
         dh.size() <= 7 &&
         dh.keys().hasOnly(['0', '1', '2', '3', '4', '5', '6', '7']) &&
         (!('0' in dh) || isValidDayHourWindow(dh['0'])) &&
@@ -174,7 +174,8 @@ service cloud.firestore {
         (!('4' in dh) || isValidDayHourWindow(dh['4'])) &&
         (!('5' in dh) || isValidDayHourWindow(dh['5'])) &&
         (!('6' in dh) || isValidDayHourWindow(dh['6'])) &&
-        (!('7' in dh) || isValidDayHourWindow(dh['7']));
+        (!('7' in dh) || isValidDayHourWindow(dh['7']))
+      );
     }
 
     function isValidPublicBookingProfile(data, slug) {
@@ -192,41 +193,42 @@ service cloud.firestore {
         'address', 'whatsapp', 'instagram',
         'businessAddress', 'businessWhatsapp', 'businessInstagram',
         'bookingBaseUrl', 'bookingUrl', 'baseUrl',
-        'galleryPhotos'
+        'galleryPhotos', 'autoConfirmOnlineBooking'
       ]) &&
       data.slug == slug &&
       data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
       data.enabled is bool &&
+      data.get('autoConfirmOnlineBooking', null) in [null, true, false] &&
       data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 80 &&
-      isValidOptText(data, 'businessSubtitle', 500) &&
+      isValidOptStrVal(data.get('businessSubtitle', null), 500) &&
       data.workingDays is list && data.workingDays.size() <= 7 &&
       (data.workingDays.size() == 0 || data.workingDays[0] is int) &&
       isValidHourMinuteStr(data.startHour) &&
       isValidHourMinuteStr(data.endHour) &&
-      (!('dayHours' in data) || data.dayHours == null || isValidDayHoursMap(data.dayHours)) &&
+      isValidDayHoursMap(data.get('dayHours', null)) &&
       data.slotStepMinutes is int && data.slotStepMinutes >= 15 && data.slotStepMinutes <= 120 &&
-      (!('minAdvanceHours' in data) || data.minAdvanceHours == null || (data.minAdvanceHours is int && data.minAdvanceHours >= 0 && data.minAdvanceHours <= 168)) &&
-      (!('maxDaysAhead' in data) || data.maxDaysAhead == null || (data.maxDaysAhead is int && data.maxDaysAhead >= 1 && data.maxDaysAhead <= 90)) &&
+      (data.get('minAdvanceHours', null) == null || (data.minAdvanceHours is int && data.minAdvanceHours >= 0 && data.minAdvanceHours <= 168)) &&
+      (data.get('maxDaysAhead', null) == null || (data.maxDaysAhead is int && data.maxDaysAhead >= 1 && data.maxDaysAhead <= 90)) &&
       data.services is list && data.services.size() <= 50 &&
       (data.services.size() == 0 || data.services[0] is map) &&
-      (!('busySlots' in data) || data.busySlots == null || (data.busySlots is list && data.busySlots.size() <= 400 && (data.busySlots.size() == 0 || data.busySlots[0] is map))) &&
-      (!('professionals' in data) || data.professionals == null || (data.professionals is list && data.professionals.size() <= 50 && (data.professionals.size() == 0 || data.professionals[0] is map))) &&
-      (!('primaryColorHex' in data) || isValidOptionalHexColor(data.primaryColorHex)) &&
-      (!('secondaryColorHex' in data) || isValidOptionalHexColor(data.secondaryColorHex)) &&
-      (!('backgroundColorHex' in data) || isValidOptionalHexColor(data.backgroundColorHex)) &&
-      (!('logoDataUrl' in data) || isValidOptionalImageDataOrUrl(data.logoDataUrl, 300000)) &&
-      (!('coverPhotoDataUrl' in data) || isValidOptionalImageDataOrUrl(data.coverPhotoDataUrl, 300000)) &&
-      isValidOptText(data, 'address', 160) &&
-      isValidOptText(data, 'whatsapp', 32) &&
-      isValidOptText(data, 'instagram', 80) &&
-      isValidOptText(data, 'businessAddress', 160) &&
-      isValidOptText(data, 'businessWhatsapp', 32) &&
-      isValidOptText(data, 'businessInstagram', 80) &&
-      isValidOptText(data, 'bookingBaseUrl', 200) &&
-      isValidOptText(data, 'bookingUrl', 240) &&
-      isValidOptText(data, 'baseUrl', 200) &&
-      (!('updatedAtMs' in data) || data.updatedAtMs == null || (data.updatedAtMs is int && data.updatedAtMs >= 0)) &&
-      (!('galleryPhotos' in data) || data.galleryPhotos == null || (
+      (data.get('busySlots', null) == null || (data.busySlots is list && data.busySlots.size() <= 400 && (data.busySlots.size() == 0 || data.busySlots[0] is map))) &&
+      (data.get('professionals', null) == null || (data.professionals is list && data.professionals.size() <= 50 && (data.professionals.size() == 0 || data.professionals[0] is map))) &&
+      isValidOptionalHexColor(data.get('primaryColorHex', null)) &&
+      isValidOptionalHexColor(data.get('secondaryColorHex', null)) &&
+      isValidOptionalHexColor(data.get('backgroundColorHex', null)) &&
+      isValidOptionalImageDataOrUrl(data.get('logoDataUrl', null), 300000) &&
+      isValidOptionalImageDataOrUrl(data.get('coverPhotoDataUrl', null), 300000) &&
+      isValidOptStrVal(data.get('address', null), 160) &&
+      isValidOptStrVal(data.get('whatsapp', null), 32) &&
+      isValidOptStrVal(data.get('instagram', null), 80) &&
+      isValidOptStrVal(data.get('businessAddress', null), 160) &&
+      isValidOptStrVal(data.get('businessWhatsapp', null), 32) &&
+      isValidOptStrVal(data.get('businessInstagram', null), 80) &&
+      isValidOptStrVal(data.get('bookingBaseUrl', null), 200) &&
+      isValidOptStrVal(data.get('bookingUrl', null), 240) &&
+      isValidOptStrVal(data.get('baseUrl', null), 200) &&
+      (data.get('updatedAtMs', null) == null || (data.updatedAtMs is int && data.updatedAtMs >= 0)) &&
+      (data.get('galleryPhotos', null) == null || (
         data.galleryPhotos is list &&
         data.galleryPhotos.size() <= 4 &&
         (data.galleryPhotos.size() < 1 || isValidOptionalImageDataOrUrl(data.galleryPhotos[0], 200000)) &&
@@ -447,11 +449,20 @@ service cloud.firestore {
           !('onlineBookingEnabled' in incoming()) ||
           incoming().onlineBookingEnabled != true ||
           hasActiveBusinessPlan(userId)
+        ) && (
+          !('autoConfirmOnlineBooking' in incoming()) ||
+          incoming().autoConfirmOnlineBooking != true ||
+          hasActiveBusinessPlan(userId)
         );
         allow update: if isOwner(userId) && (
           !('onlineBookingEnabled' in incoming()) ||
           incoming().onlineBookingEnabled != true ||
           (resource != null && existing().onlineBookingEnabled == true) ||
+          hasActiveBusinessPlan(userId)
+        ) && (
+          !('autoConfirmOnlineBooking' in incoming()) ||
+          incoming().autoConfirmOnlineBooking != true ||
+          (resource != null && 'autoConfirmOnlineBooking' in resource.data && existing().autoConfirmOnlineBooking == true) ||
           hasActiveBusinessPlan(userId)
         );
         allow delete: if isOwner(userId);

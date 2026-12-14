@@ -182,6 +182,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         safeLaunch(fallbackMessage = null) {
+            syncManager.lastPublishOutcome.collect { outcome ->
+                if (_currentUser.value != null) {
+                    _bookingPublishWarning.value = outcome?.warningMessage
+                }
+            }
+        }
+        safeLaunch(fallbackMessage = null) {
             appointments.collect {
                 val activeUid = _currentUser.value?.uid
                 if (!activeUid.isNullOrBlank()) {
@@ -858,6 +865,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val showBackupDialog = MutableStateFlow(false)
     val showServiceStatsSheet = MutableStateFlow(false)
     val showBookingLinkSheet = MutableStateFlow(false)
+    private val _bookingPublishWarning = MutableStateFlow<String?>(null)
+    val bookingPublishWarning: StateFlow<String?> = _bookingPublishWarning.asStateFlow()
+
+    fun clearBookingPublishWarning() {
+        _bookingPublishWarning.value = null
+    }
     val showOnlineBookingRequestsSheet = MutableStateFlow(false)
     val showTeamSheet = MutableStateFlow(false)
     val editingProfessional = MutableStateFlow<Professional?>(null)
@@ -1792,13 +1805,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         maxDaysAhead: Int,
         baseUrl: String,
         closeSheetOnSuccess: Boolean = false,
-        dayHoursJson: String = settings.value.bookingDayHoursJson
+        dayHoursJson: String = settings.value.bookingDayHoursJson,
+        autoConfirmOnlineBooking: Boolean = settings.value.autoConfirmOnlineBooking
     ) {
         if (!hasBusinessAccess.value) {
             triggerBusinessUpgrade("Agendamento por Link")
             return
         }
         if (isSavingBookingLink.value) return
+        _bookingPublishWarning.value = null
         safeLaunch {
             isSavingBookingLink.value = true
             try {
@@ -1816,19 +1831,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     minAdvanceHours = minAdvanceHours,
                     maxDaysAhead = maxDaysAhead,
                     baseUrl = baseUrl,
-                    dayHoursJson = dayHoursJson
+                    dayHoursJson = dayHoursJson,
+                    autoConfirmOnlineBooking = autoConfirmOnlineBooking
                 )
                 result.onSuccess { saved ->
-                    if (closeSheetOnSuccess) {
-                        showBookingLinkSheet.value = false
-                    }
-                    showToast(
-                        if (saved.onlineBookingEnabled) {
-                            "Link de agendamento ativado e publicado!"
-                        } else {
-                            "Configurações salvas. Link desativado."
+                    val warning = syncManager.lastPublishOutcome.value?.warningMessage
+                    _bookingPublishWarning.value = warning
+                    if (warning != null) {
+                        showToast(warning)
+                    } else {
+                        if (closeSheetOnSuccess) {
+                            showBookingLinkSheet.value = false
                         }
-                    )
+                        showToast(
+                            when {
+                                saved.onlineBookingEnabled && saved.autoConfirmOnlineBooking ->
+                                    "Link publicado com confirmação automática na agenda!"
+                                saved.onlineBookingEnabled ->
+                                    "Link de agendamento ativado e publicado!"
+                                else ->
+                                    "Configurações salvas. Link desativado."
+                            }
+                        )
+                    }
                 }.onFailure { err ->
                     showToast(err.message ?: "Não foi possível publicar o link de agendamento.")
                 }
@@ -1844,6 +1869,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (isSavingBookingLink.value) return
+        _bookingPublishWarning.value = null
         safeLaunch {
             isSavingBookingLink.value = true
             try {
@@ -1853,7 +1879,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val result = repository.rotateBookingSlug(customSlug)
                 result.onSuccess {
-                    showToast("Novo link exclusivo gerado e publicado!")
+                    val warning = syncManager.lastPublishOutcome.value?.warningMessage
+                    _bookingPublishWarning.value = warning
+                    showToast(warning ?: "Novo link exclusivo gerado e publicado!")
                 }.onFailure { err ->
                     showToast(err.message ?: "Não foi possível gerar e publicar o novo link.")
                 }

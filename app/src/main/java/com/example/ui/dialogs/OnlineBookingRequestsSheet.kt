@@ -90,7 +90,8 @@ fun OnlineBookingRequestsSheet(
     onOpenLinkSettings: () -> Unit,
     onCheckConflict: (date: String, time: String, durationMinutes: Int, professionalId: String?) -> String?,
     onApproveRequest: (requestId: String) -> Unit,
-    onRejectRequest: (requestId: String, reason: String?) -> Unit
+    onRejectRequest: (requestId: String, reason: String?) -> Unit,
+    autoConfirmEnabled: Boolean = false
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -166,7 +167,11 @@ fun OnlineBookingRequestsSheet(
                             color = TextPrimary
                         )
                         Text(
-                            text = if (onlineBookingEnabled) "Link público ativo" else "Link público desativado",
+                            text = when {
+                                !onlineBookingEnabled -> "Link público desativado"
+                                autoConfirmEnabled -> "Link ativo · confirmação automática na agenda"
+                                else -> "Link público ativo"
+                            },
                             fontSize = 12.sp,
                             color = if (onlineBookingEnabled) GreenSuccess else TextSoft
                         )
@@ -245,10 +250,15 @@ fun OnlineBookingRequestsSheet(
                         color = TextPrimary
                     )
                     Text(
-                        text = if (onlineBookingEnabled) {
-                            "Quando clientes pedirem horários pelo seu link, eles aparecerão aqui para você aprovar."
-                        } else {
-                            "Ative o Agendamento por Link quando quiser receber pedidos de horário por link."
+                        text = when {
+                            !onlineBookingEnabled ->
+                                "Ative o Agendamento por Link quando quiser receber pedidos de horário por link."
+                            autoConfirmEnabled && selectedTab == "pending" ->
+                                "Com a confirmação automática ativada, novos agendamentos caem direto na agenda e ficam registrados em Histórico."
+                            autoConfirmEnabled ->
+                                "Agendamentos confirmados automaticamente pelo link aparecerão aqui."
+                            else ->
+                                "Quando clientes pedirem horários pelo seu link, eles aparecerão aqui para você aprovar."
                         },
                         fontSize = 12.5.sp,
                         color = TextSoft
@@ -334,7 +344,12 @@ fun OnlineBookingRequestsSheet(
                                     }
                                 }
 
+                                val isAutoApproved = req.isApproved && (
+                                    req.autoConfirmed ||
+                                        req.appointmentId?.startsWith("auto_") == true
+                                    )
                                 val (badgeText, badgeBg, badgeFg) = when {
+                                    isAutoApproved -> Triple("Confirmado auto", GreenSoft, GreenSuccess)
                                     req.isApproved -> Triple("Confirmado", GreenSoft, GreenSuccess)
                                     req.isRejected -> Triple("Recusado", RedSoft, RedDanger)
                                     else -> Triple("Pendente", OrangeSoft, OrangeDeep)

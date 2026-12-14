@@ -49,7 +49,8 @@ data class AppSettings(
     val businessAddress: String = "",
     val businessWhatsapp: String = "",
     val businessInstagram: String = "",
-    val galleryPhotosJson: String = ""
+    val galleryPhotosJson: String = "",
+    val autoConfirmOnlineBooking: Boolean = false
 ) {
     val companyName: String get() = businessName
     val subtitle: String get() = businessSubtitle

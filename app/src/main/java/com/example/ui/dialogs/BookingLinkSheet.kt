@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -117,7 +118,22 @@ fun BookingLinkSheet(
         baseUrl: String,
         closeOnSuccess: Boolean
     ) -> Unit)? = null,
-    isSaving: Boolean = false
+    isSaving: Boolean = false,
+    publishWarning: String? = null,
+    onSaveConfigFull: ((
+        enabled: Boolean,
+        slug: String,
+        workingDays: List<Int>,
+        startHour: String,
+        endHour: String,
+        dayHoursJson: String,
+        slotStepMinutes: Int,
+        minAdvanceHours: Int,
+        maxDaysAhead: Int,
+        baseUrl: String,
+        autoConfirmOnlineBooking: Boolean,
+        closeOnSuccess: Boolean
+    ) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -129,6 +145,9 @@ fun BookingLinkSheet(
     }
 
     var enabled by remember(settings.onlineBookingEnabled) { mutableStateOf(settings.onlineBookingEnabled) }
+    var autoConfirmOnlineBooking by remember(settings.autoConfirmOnlineBooking) {
+        mutableStateOf(settings.autoConfirmOnlineBooking)
+    }
     var slugText by remember(settings.bookingSlug) { mutableStateOf(initialSlug) }
     var workingDays by remember(settings.bookingWorkingDays) {
         mutableStateOf(BookingLinkUtils.parseWorkingDays(settings.bookingWorkingDays))
@@ -159,8 +178,11 @@ fun BookingLinkSheet(
         enabled &&
         sanitizedPreviewSlug == persistedSlug &&
         !isSaving
+    val hasPublishWarning = !publishWarning.isNullOrBlank()
     val publishStatusMessage = when {
         isSaving -> "Publicando link na nuvem..."
+        isPublishedAndReady && hasPublishWarning ->
+            "Link ativo com ajustes do servidor · Veja o aviso abaixo"
         isPublishedAndReady -> "Link publicado e ativo para clientes"
         !settings.onlineBookingEnabled || !BookingLinkUtils.isValidSlug(persistedSlug) ->
             "Prévia do link · Toque em \"Salvar e publicar link\" abaixo para ativar"
@@ -336,6 +358,58 @@ fun BookingLinkSheet(
                 }
             }
 
+            // Auto-confirm directly onto schedule opt-in switch card
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (autoConfirmOnlineBooking) OrangeSoft else Color(0xFFF6F6F8)
+                ),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (autoConfirmOnlineBooking) OrangePrimary.copy(alpha = 0.55f) else AppBorder
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            text = "Confirmação automática na agenda",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (autoConfirmOnlineBooking) OrangeDeep else TextPrimary
+                        )
+                        Text(
+                            text = if (autoConfirmOnlineBooking) {
+                                "Pedidos pelo link caem confirmados direto na sua agenda sem precisar aprovar."
+                            } else {
+                                "Desativado: você aprova ou recusa manualmente cada pedido antes de entrar na agenda."
+                            },
+                            fontSize = 12.sp,
+                            color = TextSoft
+                        )
+                    }
+                    Switch(
+                        checked = autoConfirmOnlineBooking,
+                        onCheckedChange = { newValue ->
+                            autoConfirmOnlineBooking = newValue
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = OrangePrimary,
+                            uncheckedThumbColor = Color.White,
+                            uncheckedTrackColor = Color(0xFFB5B5C0)
+                        ),
+                        modifier = Modifier.testTag("booking_auto_confirm_toggle")
+                    )
+                }
+            }
+
             // Security / privacy reassurance box
             Row(
                 modifier = Modifier
@@ -354,7 +428,11 @@ fun BookingLinkSheet(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Proteção automática: seus clientes, telefones e valores financeiros nunca são publicados no link. Apenas serviços e intervalos ocupados ficam visíveis, e todo pedido passa pela sua aprovação.",
+                    text = if (autoConfirmOnlineBooking) {
+                        "Proteção automática: seus clientes, telefones e valores financeiros nunca são publicados no link. Apenas serviços e intervalos ocupados ficam visíveis, e o servidor checa conflitos antes de confirmar na agenda."
+                    } else {
+                        "Proteção automática: seus clientes, telefones e valores financeiros nunca são publicados no link. Apenas serviços e intervalos ocupados ficam visíveis, e todo pedido passa pela sua aprovação."
+                    },
                     fontSize = 11.5.sp,
                     color = TextSoft,
                     lineHeight = 16.sp
@@ -954,6 +1032,46 @@ fun BookingLinkSheet(
                 )
             }
 
+            if (!publishWarning.isNullOrBlank()) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("booking_publish_fallback_warning"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF8E1)),
+                    border = BorderStroke(1.dp, Color(0xFFF59E0B))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.WarningAmber,
+                            contentDescription = "Aviso de publicação parcial",
+                            tint = Color(0xFFB45309),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = "Publicação com ajuste automático",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF92400E)
+                            )
+                            Text(
+                                text = publishWarning,
+                                fontSize = 12.sp,
+                                color = Color(0xFF78350F),
+                                lineHeight = 17.sp
+                            )
+                        }
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(4.dp))
 
             Button(
@@ -970,7 +1088,22 @@ fun BookingLinkSheet(
                         }
                     }
                     val encodedCustomDayHours = if (customObj.length() > 0) customObj.toString() else ""
-                    if (onSaveConfigWithSchedule != null) {
+                    if (onSaveConfigFull != null) {
+                        onSaveConfigFull(
+                            enabled,
+                            slugText,
+                            workingDays,
+                            startHour,
+                            endHour,
+                            encodedCustomDayHours,
+                            slotStepMinutes,
+                            minAdvanceHours,
+                            maxDaysAhead,
+                            baseUrl,
+                            autoConfirmOnlineBooking,
+                            true
+                        )
+                    } else if (onSaveConfigWithSchedule != null) {
                         onSaveConfigWithSchedule(
                             enabled,
                             slugText,

@@ -1857,7 +1857,7 @@
             <form id="stepPanelReview" class="step-panel hidden" novalidate>
               <div class="step-heading">
                 <h3 class="step-title">Revisão e confirmação</h3>
-                <p class="step-hint">Confira todos os detalhes antes de confirmar sua solicitação.</p>
+                <p id="reviewStepHint" class="step-hint">Confira todos os detalhes antes de confirmar sua solicitação.</p>
               </div>
 
               <div id="reviewSummaryBox" class="summary-box"></div>
@@ -1874,8 +1874,8 @@
           <div id="successBox" class="card hidden">
             <div class="success-hero">
               <div class="success-badge">✓</div>
-              <h3 style="font-size:21px; font-weight:800;">Agendamento enviado!</h3>
-              <p class="step-hint">Sua solicitação foi registrada para o horário escolhido e aguarda confirmação do estabelecimento.</p>
+              <h3 id="successTitleEl" style="font-size:21px; font-weight:800;">Agendamento enviado!</h3>
+              <p id="successSubtitleEl" class="step-hint">Sua solicitação foi registrada para o horário escolhido e aguarda confirmação do estabelecimento.</p>
             </div>
             <div id="successSummaryCard" class="summary-box"></div>
             <a id="successWhatsappBtn" class="secondary-btn hidden" target="_blank" rel="noopener noreferrer">Enviar mensagem no WhatsApp</a>
@@ -2616,6 +2616,54 @@
       return payload;
     }
 
+    function getConfirmationCopy(profData) {
+      const isAuto = Boolean(profData && profData.autoConfirmOnlineBooking === true);
+      if (isAuto) {
+        return {
+          isAutoConfirm: true,
+          stepHint: "Confirmação imediata diretamente na agenda do estabelecimento.",
+          submitLabel: "Agendar e confirmar →",
+          submittingLabel: "Confirmando na agenda...",
+          successTitle: "Horário confirmado!",
+          successSubtitle: "Seu agendamento foi confirmado automaticamente na agenda para o horário escolhido."
+        };
+      }
+      return {
+        isAutoConfirm: false,
+        stepHint: "Confira todos os detalhes antes de confirmar sua solicitação.",
+        submitLabel: "Confirmar agendamento →",
+        submittingLabel: "Enviando solicitação...",
+        successTitle: "Agendamento enviado!",
+        successSubtitle: "Sua solicitação foi registrada para o horário escolhido e aguarda confirmação do estabelecimento."
+      };
+    }
+
+    function resolveAutoConfirmApiOutcome(httpStatus, data) {
+      if (httpStatus === 409 || (data && data.status === "rejected_conflict")) {
+        return {
+          outcome: "conflict",
+          message:
+            (data && typeof data.message === "string" && data.message.trim()) ||
+            "Este horário acabou de ser ocupado na agenda. Por favor, escolha outro horário livre."
+        };
+      }
+      if (
+        httpStatus >= 200 &&
+        httpStatus < 300 &&
+        data &&
+        (data.status === "confirmed" || data.status === "already_confirmed")
+      ) {
+        return {
+          outcome: "confirmed",
+          copy: getConfirmationCopy({ autoConfirmOnlineBooking: true })
+        };
+      }
+      return {
+        outcome: "pending_fallback",
+        copy: getConfirmationCopy({ autoConfirmOnlineBooking: false })
+      };
+    }
+
     function withTimeout(promise, ms, timeoutMessage = "Tempo limite excedido na conexão.") {
       let timerId = null;
       const timeoutPromise = new Promise((_, reject) => {
@@ -2709,10 +2757,13 @@
     const detailsBackBtn = document.getElementById("detailsBackBtn");
     const detailsContinueBtn = document.getElementById("detailsContinueBtn");
 
+    const reviewStepHint = document.getElementById("reviewStepHint");
     const reviewSummaryBox = document.getElementById("reviewSummaryBox");
     const formError = document.getElementById("formError");
     const reviewBackBtn = document.getElementById("reviewBackBtn");
     const submitBtn = document.getElementById("submitBtn");
+    const successTitleEl = document.getElementById("successTitleEl");
+    const successSubtitleEl = document.getElementById("successSubtitleEl");
     const successSummaryCard = document.getElementById("successSummaryCard");
     const successWhatsappBtn = document.getElementById("successWhatsappBtn");
     const newRequestBtn = document.getElementById("newRequestBtn");
@@ -3778,6 +3829,12 @@
         renderTeamShowcase();
         renderFooterAndGallery();
 
+        const confirmCopy = getConfirmationCopy(profile);
+        if (reviewStepHint) reviewStepHint.textContent = confirmCopy.stepHint;
+        if (submitBtn && !isSubmittingBooking) submitBtn.textContent = confirmCopy.submitLabel;
+        if (successTitleEl) successTitleEl.textContent = confirmCopy.successTitle;
+        if (successSubtitleEl) successSubtitleEl.textContent = confirmCopy.successSubtitle;
+
         if (currentStepKey === "review" || currentStepKey === "details") {
           const { totalDuration } = getServiceTotals(selectedServices);
           if (selectedServices.length === 0) {
@@ -3982,7 +4039,8 @@
           return;
         }
 
-        submitBtn.textContent = "Confirmando agendamento...";
+        const confirmCopy = getConfirmationCopy(profile);
+        submitBtn.textContent = confirmCopy.submittingLabel;
 
         const payload = buildBookingRequestPayload({
           slug,
@@ -4005,6 +4063,49 @@
           "Tempo limite excedido ao enviar solicitação."
         );
 
+        let finalConfirmCopy = confirmCopy;
+        if (confirmCopy.isAutoConfirm) {
+          let apiOutcome = resolveAutoConfirmApiOutcome(0, null);
+          try {
+            const apiResponse = await withTimeout(
+              fetch("/api/auto-confirm", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ slug, requestId: requestDocRef.id })
+              }),
+              10000,
+              "Tempo limite excedido ao confirmar na agenda."
+            );
+            let apiData = null;
+            try {
+              apiData = await apiResponse.json();
+            } catch (_) {
+              apiData = null;
+            }
+            apiOutcome = resolveAutoConfirmApiOutcome(apiResponse.status, apiData);
+          } catch (_) {
+            apiOutcome = resolveAutoConfirmApiOutcome(0, null);
+          }
+
+          if (apiOutcome.outcome === "conflict") {
+            try {
+              const latestSnap = await withTimeout(getDocFromServer(docRef), 5000, "");
+              if (latestSnap && latestSnap.exists() && latestSnap.data()) {
+                profile = latestSnap.data();
+                localOptimisticBusy = reconcileLocalOptimisticBusy(localOptimisticBusy, profile?.busySlots);
+              }
+            } catch (_) {
+              // ignore refresh failure; UI still navigates back to slot selector
+            }
+            selectedTime = "";
+            slotsLiveAlert.textContent = apiOutcome.message;
+            slotsLiveAlert.classList.remove("hidden");
+            goToStep("datetime", true);
+            return;
+          }
+          finalConfirmCopy = apiOutcome.copy;
+        }
+
         localOptimisticBusy.push({
           date: selectedDate,
           startTime: minutesToTime(timeToMinutes(selectedTime)),
@@ -4015,6 +4116,8 @@
         });
         localStorage.setItem(cooldownKey, String(Date.now()));
 
+        if (successTitleEl) successTitleEl.textContent = finalConfirmCopy.successTitle;
+        if (successSubtitleEl) successSubtitleEl.textContent = finalConfirmCopy.successSubtitle;
         successSummaryCard.replaceChildren(buildSummaryDom(true));
         const waHref = buildWhatsappHref(profile.whatsapp || profile.businessWhatsapp);
         if (waHref) {
@@ -4042,7 +4145,7 @@
       } finally {
         isSubmittingBooking = false;
         submitBtn.disabled = false;
-        submitBtn.textContent = "Confirmar agendamento →";
+        submitBtn.textContent = getConfirmationCopy(profile).submitLabel;
       }
     });
 

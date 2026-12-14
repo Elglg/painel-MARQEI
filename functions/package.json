@@ -1,0 +1,17 @@
+{
+  "name": "marqei-functions",
+  "description": "Cloud Functions for automatic online booking confirmation",
+  "scripts": {
+    "test": "node --test functions.test.mjs",
+    "lint": "node --check index.js && node --check bookingProcessor.js && node --check autoConfirmCore.js"
+  },
+  "engines": {
+    "node": "22"
+  },
+  "main": "index.js",
+  "dependencies": {
+    "firebase-admin": "^13.2.0",
+    "firebase-functions": "^6.3.2"
+  },
+  "private": true
+}

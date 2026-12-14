@@ -18,14 +18,18 @@ import kotlin.math.roundToInt
 
 object BusinessLogoUtils {
 
-    private const val DEFAULT_MAX_DIMENSION = 256
+    private const val DEFAULT_MAX_DIMENSION = 224
     private const val DEFAULT_JPEG_QUALITY = 78
-    private const val MAX_ENCODED_BYTES = 90_000
+    private const val MAX_ENCODED_BYTES = 28_000
 
-    const val COVER_MAX_DIMENSION = 760
-    const val COVER_MAX_BYTES = 60_000
-    const val GALLERY_MAX_DIMENSION = 560
-    const val GALLERY_MAX_BYTES = 45_000
+    const val LOGO_MAX_DIMENSION = DEFAULT_MAX_DIMENSION
+    const val LOGO_MAX_BYTES = MAX_ENCODED_BYTES
+    const val COMPACT_LOGO_MAX_DIMENSION = 150
+    const val COMPACT_LOGO_MAX_BYTES = 12_000
+    const val COVER_MAX_DIMENSION = 680
+    const val COVER_MAX_BYTES = 48_000
+    const val GALLERY_MAX_DIMENSION = 480
+    const val GALLERY_MAX_BYTES = 36_000
     const val THUMBNAIL_MAX_DIMENSION = 480
     const val THUMBNAIL_MAX_BYTES = 34_000
     const val SERVICE_PHOTO_MAX_WIDTH = 640
@@ -160,32 +164,39 @@ object BusinessLogoUtils {
         val h = bitmap.height
         if (w <= 0 || h <= 0) return ""
 
-        val scaledBitmap = if (w > maxDimension || h > maxDimension) {
-            val scale = minOf(maxDimension.toFloat() / w, maxDimension.toFloat() / h)
-            val targetW = (w * scale).roundToInt().coerceAtLeast(1)
-            val targetH = (h * scale).roundToInt().coerceAtLeast(1)
-            Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
-        } else {
-            bitmap
+        val dimensionFactors = floatArrayOf(1.0f, 0.8f, 0.64f, 0.5f)
+        val qualitySteps = intArrayOf(jpegQuality.coerceIn(30, 95), 62, 48, 36, 28).distinct().toIntArray()
+        var bestBytes = ByteArray(0)
+
+        for (factor in dimensionFactors) {
+            val stepMaxDim = (maxDimension * factor).roundToInt().coerceAtLeast(48)
+            val scaledBitmap = if (w > stepMaxDim || h > stepMaxDim) {
+                val scale = minOf(stepMaxDim.toFloat() / w, stepMaxDim.toFloat() / h)
+                val targetW = (w * scale).roundToInt().coerceAtLeast(1)
+                val targetH = (h * scale).roundToInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+            } else {
+                bitmap
+            }
+
+            try {
+                for (q in qualitySteps) {
+                    val bytes = compressToJpegBytes(scaledBitmap, q)
+                    if (bytes.isNotEmpty() && (bestBytes.isEmpty() || bytes.size < bestBytes.size)) {
+                        bestBytes = bytes
+                    }
+                    if (bytes.isNotEmpty() && bytes.size <= maxEncodedBytes) {
+                        return Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    }
+                }
+            } finally {
+                if (scaledBitmap !== bitmap && !scaledBitmap.isRecycled) {
+                    scaledBitmap.recycle()
+                }
+            }
         }
 
-        return try {
-            var bytes = compressToJpegBytes(scaledBitmap, jpegQuality.coerceIn(30, 95))
-            if (bytes.size > maxEncodedBytes) {
-                bytes = compressToJpegBytes(scaledBitmap, 62)
-            }
-            if (bytes.size > maxEncodedBytes) {
-                bytes = compressToJpegBytes(scaledBitmap, 48)
-            }
-            if (bytes.size > maxEncodedBytes) {
-                bytes = compressToJpegBytes(scaledBitmap, 36)
-            }
-            if (bytes.isEmpty()) "" else Base64.encodeToString(bytes, Base64.NO_WRAP)
-        } finally {
-            if (scaledBitmap !== bitmap && !scaledBitmap.isRecycled) {
-                scaledBitmap.recycle()
-            }
-        }
+        return if (bestBytes.isEmpty()) "" else Base64.encodeToString(bestBytes, Base64.NO_WRAP)
     }
 
     fun decodeBase64ToBitmap(base64: String): Bitmap? {
@@ -227,6 +238,52 @@ object BusinessLogoUtils {
         }
         if (!VALID_IMAGE_DATA_URL_REGEX.matches(normalized)) return ""
         return if (normalized.length <= maxChars) normalized else ""
+    }
+
+    fun optimizeImageToJpegDataUrl(
+        rawOrDataUrl: String,
+        maxDimension: Int,
+        maxEncodedBytes: Int
+    ): String {
+        val trimmed = rawOrDataUrl.trim()
+        if (trimmed.isEmpty()) return ""
+        val maxDataUrlChars = ((maxEncodedBytes * 4) / 3) + 64
+        if (trimmed.startsWith("https://", ignoreCase = true)) {
+            return if (trimmed.length <= 300_000) trimmed else ""
+        }
+
+        val normalized = toJpegDataUrl(trimmed, maxChars = 2_000_000)
+        if (normalized.isEmpty()) return ""
+
+        val decodedBitmap = decodeBase64ToBitmap(normalized)
+        if (decodedBitmap != null) {
+            try {
+                val base64Body = normalized.substringAfter("base64,", "")
+                val approxBytes = (base64Body.length * 3) / 4
+                val needsRecompress =
+                    approxBytes > maxEncodedBytes ||
+                        decodedBitmap.width > maxDimension ||
+                        decodedBitmap.height > maxDimension ||
+                        !normalized.startsWith("data:image/jpeg;base64,")
+                if (needsRecompress) {
+                    val reencoded = encodeBitmapToOptimizedBase64(
+                        bitmap = decodedBitmap,
+                        maxDimension = maxDimension,
+                        jpegQuality = DEFAULT_JPEG_QUALITY,
+                        maxEncodedBytes = maxEncodedBytes
+                    )
+                    if (reencoded.isNotEmpty()) {
+                        return "data:image/jpeg;base64,$reencoded"
+                    }
+                }
+            } finally {
+                if (!decodedBitmap.isRecycled) {
+                    decodedBitmap.recycle()
+                }
+            }
+        }
+
+        return if (normalized.length <= maxDataUrlChars) normalized else ""
     }
 
     fun decodeGalleryJson(rawJson: String): List<String> {

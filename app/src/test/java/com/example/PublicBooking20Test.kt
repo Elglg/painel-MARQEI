@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
@@ -27,6 +28,7 @@ import com.example.ui.dialogs.ServiceDialog
 import com.example.ui.theme.MyApplicationTheme
 import com.example.util.BookingLinkUtils
 import com.example.util.BusinessLogoUtils
+import com.example.util.PublicBookingPublishLayer
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -717,5 +719,412 @@ class PublicBooking20Test {
         composeRule.onNodeWithTag("booking_copy_link_button").performScrollTo().performClick()
         assertEquals(1, shareCallbackCount)
     }
-}
 
+    @Test
+    fun businessLogoUtils_optimizeImageToJpegDataUrlShrinksLargeBitmapsWithoutDropping() {
+        val largeBitmap = Bitmap.createBitmap(960, 720, Bitmap.Config.ARGB_8888)
+        val rawLargeBase64 = BusinessLogoUtils.encodeBitmapToOptimizedBase64(
+            bitmap = largeBitmap,
+            maxDimension = 960,
+            jpegQuality = 92,
+            maxEncodedBytes = 250_000
+        )
+        largeBitmap.recycle()
+
+        val logoDataUrl = BusinessLogoUtils.optimizeImageToJpegDataUrl(
+            rawOrDataUrl = rawLargeBase64,
+            maxDimension = BusinessLogoUtils.LOGO_MAX_DIMENSION,
+            maxEncodedBytes = BusinessLogoUtils.LOGO_MAX_BYTES
+        )
+        val compactLogoDataUrl = BusinessLogoUtils.optimizeImageToJpegDataUrl(
+            rawOrDataUrl = rawLargeBase64,
+            maxDimension = BusinessLogoUtils.COMPACT_LOGO_MAX_DIMENSION,
+            maxEncodedBytes = BusinessLogoUtils.COMPACT_LOGO_MAX_BYTES
+        )
+        val coverDataUrl = BusinessLogoUtils.optimizeImageToJpegDataUrl(
+            rawOrDataUrl = rawLargeBase64,
+            maxDimension = BusinessLogoUtils.COVER_MAX_DIMENSION,
+            maxEncodedBytes = BusinessLogoUtils.COVER_MAX_BYTES
+        )
+        val galleryDataUrl = BusinessLogoUtils.optimizeImageToJpegDataUrl(
+            rawOrDataUrl = rawLargeBase64,
+            maxDimension = BusinessLogoUtils.GALLERY_MAX_DIMENSION,
+            maxEncodedBytes = BusinessLogoUtils.GALLERY_MAX_BYTES
+        )
+
+        assertTrue(logoDataUrl.startsWith("data:image/jpeg;base64,"))
+        assertTrue(compactLogoDataUrl.startsWith("data:image/jpeg;base64,"))
+        assertTrue(coverDataUrl.startsWith("data:image/jpeg;base64,"))
+        assertTrue(galleryDataUrl.startsWith("data:image/jpeg;base64,"))
+
+        fun decodedBytesCount(dataUrl: String): Int {
+            val b64 = dataUrl.substringAfter("base64,")
+            return android.util.Base64.decode(b64, android.util.Base64.DEFAULT).size
+        }
+
+        assertTrue(decodedBytesCount(logoDataUrl) <= BusinessLogoUtils.LOGO_MAX_BYTES)
+        assertTrue(decodedBytesCount(compactLogoDataUrl) <= BusinessLogoUtils.COMPACT_LOGO_MAX_BYTES)
+        assertTrue(decodedBytesCount(coverDataUrl) <= BusinessLogoUtils.COVER_MAX_BYTES)
+        assertTrue(decodedBytesCount(galleryDataUrl) <= BusinessLogoUtils.GALLERY_MAX_BYTES)
+    }
+
+    @Test
+    fun bookingLinkUtils_layeredCandidatesOmitEmptyMediaAndGenerateOrderedFallbacks() {
+        val sampleLogo = "data:image/jpeg;base64,TE9HTw=="
+        val sampleCompactLogo = "data:image/jpeg;base64,Q09NUEFDVA=="
+        val sampleCover = "data:image/jpeg;base64,Q09WRVI="
+        val sampleGallery = listOf("data:image/jpeg;base64,RzE=", "data:image/jpeg;base64,RzI=")
+        val sampleSvcPhoto = "data:image/jpeg;base64,U1ZD"
+        val sampleProfPhoto = "data:image/jpeg;base64,UFJPRg=="
+
+        val candidates = BookingLinkUtils.buildPublicBookingLayerCandidates(
+            slug = "keila-studio",
+            ownerUid = uidOwner,
+            enabled = true,
+            businessName = "Keila Studio",
+            businessSubtitle = "Cabelos e estética",
+            workingDays = listOf(1, 2, 3, 4, 5),
+            startHour = "09:00",
+            endHour = "18:00",
+            dayHours = mapOf("1" to mapOf("startHour" to "09:00", "endHour" to "18:00")),
+            slotStepMinutes = 30,
+            minAdvanceHours = 2,
+            maxDaysAhead = 30,
+            services = listOf(
+                mapOf(
+                    "id" to "s1",
+                    "name" to "Escova",
+                    "price" to 80.0,
+                    "durationMinutes" to 45,
+                    "description" to "Com finalização",
+                    "category" to "Cabelo",
+                    "photoDataUrl" to sampleSvcPhoto
+                )
+            ),
+            busySlots = emptyList(),
+            professionals = listOf(
+                mapOf(
+                    "id" to "p1",
+                    "name" to "Keila",
+                    "specialty" to "Hair",
+                    "colorHex" to "#FF6B00",
+                    "photoDataUrl" to sampleProfPhoto
+                )
+            ),
+            primaryColorHex = "#FF7A1A",
+            secondaryColorHex = "#18181D",
+            backgroundColorHex = "#FFFFFF",
+            logoDataUrl = sampleLogo,
+            compactLogoDataUrl = sampleCompactLogo,
+            coverPhotoDataUrl = sampleCover,
+            address = "Rua A, 123",
+            whatsapp = "11999998888",
+            instagram = "@keilastudio",
+            galleryPhotos = sampleGallery,
+            updatedAtValue = 123456L
+        )
+
+        assertEquals(
+            listOf(
+                PublicBookingPublishLayer.FULL,
+                PublicBookingPublishLayer.WITHOUT_DAY_HOURS,
+                PublicBookingPublishLayer.COMPACT_STOREFRONT,
+                PublicBookingPublishLayer.NO_IMAGES,
+                PublicBookingPublishLayer.MINIMAL_LEGACY
+            ),
+            candidates.map { it.layer }
+        )
+
+        // Layer 1: FULL
+        val full = candidates[0].payload
+        assertTrue(full.containsKey("dayHours"))
+        assertEquals(sampleLogo, full["logoDataUrl"])
+        assertEquals(sampleCover, full["coverPhotoDataUrl"])
+        assertEquals(sampleGallery, full["galleryPhotos"])
+
+        // Layer 2: WITHOUT_DAY_HOURS
+        val noDayHours = candidates[1].payload
+        assertFalse(noDayHours.containsKey("dayHours"))
+        assertEquals(sampleLogo, noDayHours["logoDataUrl"])
+        assertEquals(sampleCover, noDayHours["coverPhotoDataUrl"])
+        assertEquals(sampleGallery, noDayHours["galleryPhotos"])
+
+        // Layer 3: COMPACT_STOREFRONT
+        val compact = candidates[2].payload
+        assertFalse(compact.containsKey("dayHours"))
+        assertFalse(compact.containsKey("coverPhotoDataUrl"))
+        assertFalse(compact.containsKey("galleryPhotos"))
+        assertEquals(sampleCompactLogo, compact["logoDataUrl"])
+        assertEquals("#FF7A1A", compact["primaryColorHex"])
+        assertEquals("11999998888", compact["whatsapp"])
+
+        // Layer 4: NO_IMAGES
+        val noImages = candidates[3].payload
+        assertFalse(noImages.containsKey("dayHours"))
+        assertFalse(noImages.containsKey("logoDataUrl"))
+        assertFalse(noImages.containsKey("coverPhotoDataUrl"))
+        assertFalse(noImages.containsKey("galleryPhotos"))
+        assertEquals("#FF7A1A", noImages["primaryColorHex"])
+        @Suppress("UNCHECKED_CAST")
+        val noImgServices = noImages["services"] as List<Map<String, Any>>
+        assertFalse(noImgServices.first().containsKey("photoDataUrl"))
+        @Suppress("UNCHECKED_CAST")
+        val noImgProfs = noImages["professionals"] as List<Map<String, Any>>
+        assertFalse(noImgProfs.first().containsKey("photoDataUrl"))
+
+        // Layer 5: MINIMAL_LEGACY (exact 15 base fields)
+        val minimal = candidates[4].payload
+        assertEquals(
+            setOf(
+                "slug", "ownerUid", "enabled", "businessName", "businessSubtitle",
+                "workingDays", "startHour", "endHour", "slotStepMinutes",
+                "minAdvanceHours", "maxDaysAhead", "services", "busySlots",
+                "professionals", "updatedAt"
+            ),
+            minimal.keys
+        )
+
+        // Empty media fields must be omitted entirely (never "" or [])
+        val emptyMediaCandidates = BookingLinkUtils.buildPublicBookingLayerCandidates(
+            slug = "keila-studio",
+            ownerUid = uidOwner,
+            enabled = true,
+            businessName = "Keila Studio",
+            businessSubtitle = "Sub",
+            workingDays = listOf(1, 2, 3),
+            startHour = "09:00",
+            endHour = "18:00",
+            dayHours = emptyMap(),
+            slotStepMinutes = 30,
+            minAdvanceHours = 2,
+            maxDaysAhead = 30,
+            services = emptyList(),
+            busySlots = emptyList(),
+            professionals = emptyList(),
+            primaryColorHex = "",
+            secondaryColorHex = "",
+            backgroundColorHex = "",
+            logoDataUrl = "",
+            compactLogoDataUrl = "",
+            coverPhotoDataUrl = "",
+            address = "",
+            whatsapp = "",
+            instagram = "",
+            galleryPhotos = emptyList(),
+            updatedAtValue = 123L
+        )
+        val firstEmpty = emptyMediaCandidates.first().payload
+        assertFalse(firstEmpty.containsKey("logoDataUrl"))
+        assertFalse(firstEmpty.containsKey("coverPhotoDataUrl"))
+        assertFalse(firstEmpty.containsKey("galleryPhotos"))
+        assertFalse(firstEmpty.containsKey("dayHours"))
+        // Deduplication skips identical layers (FULL==WITHOUT_DAY_HOURS==COMPACT==NO_IMAGES when empty)
+        assertEquals(
+            listOf(PublicBookingPublishLayer.FULL, PublicBookingPublishLayer.MINIMAL_LEGACY),
+            emptyMediaCandidates.map { it.layer }
+        )
+    }
+
+    @Test
+    fun bookingLinkUtils_fallbackWarningsAreNullOnFullAndClearOnFallbacks() {
+        assertNull(BookingLinkUtils.buildFallbackWarningMessage(PublicBookingPublishLayer.FULL))
+        listOf(
+            PublicBookingPublishLayer.WITHOUT_DAY_HOURS,
+            PublicBookingPublishLayer.COMPACT_STOREFRONT,
+            PublicBookingPublishLayer.NO_IMAGES,
+            PublicBookingPublishLayer.MINIMAL_LEGACY
+        ).forEach { layer ->
+            val msg = BookingLinkUtils.buildFallbackWarningMessage(layer)
+            assertTrue("Expected warning for $layer", !msg.isNullOrBlank())
+        }
+    }
+
+    @Test
+    fun bookingLinkSheet_displaysClearFallbackWarningBannerWhenProvided() {
+        val warningText = BookingLinkUtils.buildFallbackWarningMessage(PublicBookingPublishLayer.NO_IMAGES)!!
+        composeRule.setContent {
+            MyApplicationTheme {
+                BookingLinkSheet(
+                    settings = AppSettings(
+                        ownerUid = uidOwner,
+                        businessName = "Keila Fidencio",
+                        bookingSlug = "keila-fidencio-w7xdl1",
+                        onlineBookingEnabled = true
+                    ),
+                    userUid = uidOwner,
+                    servicesCount = 2,
+                    pendingRequestsCount = 0,
+                    onDismiss = {},
+                    onOpenRequests = {},
+                    onSaveConfig = { _, _, _, _, _, _, _, _, _, _ -> },
+                    onRotateSlug = {},
+                    publishWarning = warningText
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("booking_publish_fallback_warning").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(warningText).assertIsDisplayed()
+    }
+
+    @Test
+    fun roomMigration14To15_preservesDataAndAddsAutoConfirmColumns() {
+        val dbName = "migration_14_15_test.db"
+        context.deleteDatabase(dbName)
+
+        val callback = object : SupportSQLiteOpenHelper.Callback(14) {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS app_settings (
+                        id INTEGER NOT NULL,
+                        ownerUid TEXT NOT NULL,
+                        businessName TEXT NOT NULL,
+                        onlineBookingEnabled INTEGER NOT NULL,
+                        bookingDayHoursJson TEXT NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY(ownerUid, id)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS online_booking_requests (
+                        id TEXT NOT NULL,
+                        ownerUid TEXT NOT NULL,
+                        clientName TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        PRIMARY KEY(ownerUid, id)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("INSERT INTO app_settings VALUES (1, '$uidOwner', 'Studio Auto', 1, '', 5000)")
+                db.execSQL("INSERT INTO online_booking_requests VALUES ('req_old', '$uidOwner', 'Julia', 'pendente')")
+            }
+
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+        }
+
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(callback)
+                .build()
+        )
+        val sqlite = helper.writableDatabase
+        AppDatabase.MIGRATION_14_15.migrate(sqlite)
+
+        val sCursor = sqlite.query("SELECT businessName, autoConfirmOnlineBooking FROM app_settings WHERE id = 1")
+        assertTrue(sCursor.moveToFirst())
+        assertEquals("Studio Auto", sCursor.getString(0))
+        assertEquals(0, sCursor.getInt(1))
+        sCursor.close()
+
+        val rCursor = sqlite.query("SELECT clientName, autoConfirmed FROM online_booking_requests WHERE id = 'req_old'")
+        assertTrue(rCursor.moveToFirst())
+        assertEquals("Julia", rCursor.getString(0))
+        assertEquals(0, rCursor.getInt(1))
+        rCursor.close()
+
+        helper.close()
+        context.deleteDatabase(dbName)
+    }
+
+    @Test
+    fun bookingLinkUtils_layers1To4IncludeAutoConfirmAndLayer5OmitsIt() {
+        val candidates = BookingLinkUtils.buildPublicBookingLayerCandidates(
+            slug = "studio-auto",
+            ownerUid = uidOwner,
+            enabled = true,
+            businessName = "Studio Auto",
+            businessSubtitle = "Sub",
+            workingDays = listOf(1, 2, 3, 4, 5),
+            startHour = "09:00",
+            endHour = "18:00",
+            dayHours = mapOf("1" to mapOf("startHour" to "09:00", "endHour" to "19:00")),
+            slotStepMinutes = 30,
+            minAdvanceHours = 2,
+            maxDaysAhead = 30,
+            services = listOf(mapOf("id" to "s1", "name" to "Corte", "price" to 60.0, "durationMinutes" to 30)),
+            busySlots = emptyList(),
+            professionals = emptyList(),
+            primaryColorHex = "#FF7A1A",
+            secondaryColorHex = "#18181D",
+            backgroundColorHex = "#FFFFFF",
+            logoDataUrl = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD=",
+            compactLogoDataUrl = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD=",
+            coverPhotoDataUrl = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD=",
+            address = "Rua A, 10",
+            whatsapp = "11999998888",
+            instagram = "@studio",
+            galleryPhotos = listOf("data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD="),
+            updatedAtValue = 1234L,
+            autoConfirmOnlineBooking = true
+        )
+
+        candidates.dropLast(1).forEach { candidate ->
+            assertEquals("Layer ${candidate.layer} must include autoConfirmOnlineBooking = true", true, candidate.payload["autoConfirmOnlineBooking"])
+        }
+        val legacy = candidates.last()
+        assertEquals(PublicBookingPublishLayer.MINIMAL_LEGACY, legacy.layer)
+        assertFalse(legacy.payload.containsKey("autoConfirmOnlineBooking"))
+    }
+
+    @Test
+    fun repository_saveOnlineBookingConfigPersistsAutoConfirmOnlineBooking() = runBlocking {
+        repository.setActiveUser(uidOwner)
+        val res = repository.saveOnlineBookingConfig(
+            enabled = true,
+            requestedSlug = "studio-auto-repo",
+            workingDays = listOf(1, 2, 3, 4, 5),
+            startHour = "08:00",
+            endHour = "19:00",
+            slotStepMinutes = 30,
+            minAdvanceHours = 2,
+            maxDaysAhead = 30,
+            baseUrl = "",
+            autoConfirmOnlineBooking = true
+        )
+        assertTrue(res.isSuccess)
+        val saved = repository.getSettingsSync()
+        assertTrue(saved.onlineBookingEnabled)
+        assertTrue(saved.autoConfirmOnlineBooking)
+    }
+
+    @Test
+    fun bookingLinkSheet_togglesAndSavesAutoConfirmOnlineBooking() {
+        var capturedAutoConfirm: Boolean? = null
+        var capturedEnabled: Boolean? = null
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                BookingLinkSheet(
+                    settings = AppSettings(
+                        ownerUid = uidOwner,
+                        businessName = "Studio Marqei",
+                        bookingSlug = "studio-marqei",
+                        onlineBookingEnabled = true,
+                        autoConfirmOnlineBooking = false
+                    ),
+                    userUid = uidOwner,
+                    servicesCount = 2,
+                    pendingRequestsCount = 0,
+                    onDismiss = {},
+                    onOpenRequests = {},
+                    onSaveConfig = { _, _, _, _, _, _, _, _, _, _ -> },
+                    onRotateSlug = {},
+                    onSaveConfigFull = { enabled, _, _, _, _, _, _, _, _, _, autoConfirm, _ ->
+                        capturedEnabled = enabled
+                        capturedAutoConfirm = autoConfirm
+                    }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("booking_auto_confirm_toggle").performScrollTo().performClick()
+        composeRule.onNodeWithTag("booking_save_button").performScrollTo().performClick()
+
+        assertEquals(true, capturedEnabled)
+        assertEquals(true, capturedAutoConfirm)
+    }
+}

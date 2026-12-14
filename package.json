@@ -1,0 +1,13 @@
+{
+  "name": "marqei-booking-web",
+  "private": true,
+  "engines": {
+    "node": "22.x"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.2.0"
+  },
+  "scripts": {
+    "test": "node --test api/auto-confirm.test.mjs public/booking/booking.test.mjs functions/functions.test.mjs"
+  }
+}

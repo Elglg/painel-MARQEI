@@ -771,6 +771,71 @@ object NotificationHelper {
         }
     }
 
+    fun showAutoConfirmedBookingNotification(
+        context: Context,
+        requestId: String,
+        appointmentId: String?,
+        clientName: String,
+        serviceName: String,
+        date: String,
+        time: String,
+        targetUserUid: String
+    ): Boolean {
+        if (targetUserUid.isBlank() || requestId.isBlank()) return false
+        return try {
+            val prefs = context.applicationContext.getSharedPreferences(PREF_ONLINE_REQUEST_LEDGER, Context.MODE_PRIVATE)
+            val ledgerKey = "$targetUserUid|auto_$requestId"
+            if (prefs.getBoolean(ledgerKey, false)) {
+                return false
+            }
+
+            if (!canPostNotifications(context)) return false
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+            createNotificationChannel(context)
+
+            val resolvedApptId = appointmentId?.takeIf { it.isNotBlank() } ?: "auto_$requestId"
+            val openAppIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("target_appointment_id", resolvedApptId)
+                putExtra("target_user_uid", targetUserUid)
+            }
+            val openPendingIntent = PendingIntent.getActivity(
+                context,
+                ("auto_booking_" + ledgerKey).hashCode(),
+                openAppIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val dateFormatted = com.example.util.BookingLinkUtils.formatIsoDateShort(date)
+            val cleanClient = clientName.ifBlank { "Cliente" }
+            val cleanService = serviceName.ifBlank { "Atendimento" }
+            val title = "✅ Novo agendamento confirmado"
+            val subtitle = "$cleanClient agendou $cleanService em $dateFormatted às $time"
+            val bigText = "Agendamento confirmado automaticamente pelo seu link.\nCliente: $cleanClient\nServiço: $cleanService\nHorário: $dateFormatted às $time\nToque para abrir na agenda."
+
+            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification_marqei)
+                .setContentTitle(title)
+                .setContentText(subtitle)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setSound(soundUri)
+                .setVibrate(longArrayOf(0, 350, 200, 350))
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setAutoCancel(true)
+                .setContentIntent(openPendingIntent)
+
+            manager.notify(("auto_booking_" + ledgerKey).hashCode(), builder.build())
+            prefs.edit().putBoolean(ledgerKey, true).apply()
+            playAudibleSound(context)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     /**
      * Tests the real 30-minute (or configured minutesBefore) upcoming appointment reminder flow
      * using ONLY real appointments and linked real clients. Never creates or falls back to fake/demo data.

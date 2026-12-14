@@ -902,12 +902,14 @@ class AppRepository(
         minAdvanceHours: Int,
         maxDaysAhead: Int,
         baseUrl: String,
-        dayHoursJson: String? = null
+        dayHoursJson: String? = null,
+        autoConfirmOnlineBooking: Boolean? = null
     ): Result<AppSettings> {
         val uid = requireActiveUid()
             ?: return Result.failure(IllegalStateException("Faça login para configurar o link de agendamento."))
 
         val current = getSettingsSync()
+        val effectiveAutoConfirm = autoConfirmOnlineBooking ?: current.autoConfirmOnlineBooking
         val effectiveDayHoursJson = dayHoursJson ?: current.bookingDayHoursJson
         val oldSlug = current.bookingSlug.trim()
         val sanitizedRequested = BookingLinkUtils.sanitizeSlug(requestedSlug)
@@ -977,6 +979,7 @@ class AppRepository(
             bookingMinAdvanceHours = minAdvanceHours.coerceIn(0, 168),
             bookingMaxDaysAhead = maxDaysAhead.coerceIn(1, 90),
             bookingBaseUrl = BookingLinkUtils.normalizeBaseUrl(baseUrl),
+            autoConfirmOnlineBooking = effectiveAutoConfirm,
             updatedAt = maxOf(now, current.updatedAt + 1L),
             ownerUid = uid
         )

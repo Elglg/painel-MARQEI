@@ -20,6 +20,7 @@ import com.example.notifications.NotificationHelper
 import com.example.util.BookingLinkUtils
 import com.example.util.BusinessLogoUtils
 import com.example.util.ClientVisitUtils
+import com.example.util.PublicBookingSyncOutcome
 import com.example.data.model.UserSubscription
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentChange
@@ -35,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -91,6 +93,9 @@ class FirestoreSyncManager(
 
     private val _lastSyncTime = MutableStateFlow<Long>(0L)
     val lastSyncTime: StateFlow<Long> = _lastSyncTime.asStateFlow()
+
+    private val _lastPublishOutcome = MutableStateFlow<PublicBookingSyncOutcome?>(null)
+    val lastPublishOutcome: StateFlow<PublicBookingSyncOutcome?> = _lastPublishOutcome.asStateFlow()
 
     @Volatile
     private var activeUserId: String? = null
@@ -221,6 +226,7 @@ class FirestoreSyncManager(
         _isSyncing.value = false
         _lastSyncError.value = null
         _lastSyncTime.value = 0L
+        _lastPublishOutcome.value = null
     }
 
     @Synchronized
@@ -1665,7 +1671,8 @@ class FirestoreSyncManager(
             snapshot.contains("businessAddress") ||
             snapshot.contains("businessWhatsapp") ||
             snapshot.contains("businessInstagram") ||
-            snapshot.contains("galleryPhotosJson")
+            snapshot.contains("galleryPhotosJson") ||
+            snapshot.contains("autoConfirmOnlineBooking")
     }
 
     private fun mergeSettingsFromSnapshot(
@@ -1717,6 +1724,7 @@ class FirestoreSyncManager(
             businessWhatsapp = snapshot.getString("businessWhatsapp") ?: base.businessWhatsapp,
             businessInstagram = snapshot.getString("businessInstagram") ?: base.businessInstagram,
             galleryPhotosJson = snapshot.getString("galleryPhotosJson") ?: base.galleryPhotosJson,
+            autoConfirmOnlineBooking = snapshot.getBoolean("autoConfirmOnlineBooking") ?: base.autoConfirmOnlineBooking,
             updatedAt = updatedAt,
             ownerUid = userId
         )
@@ -1735,6 +1743,7 @@ class FirestoreSyncManager(
             settings.businessInstagram.isNotBlank() ||
             settings.galleryPhotosJson.isNotBlank() ||
             settings.onlineBookingEnabled ||
+            settings.autoConfirmOnlineBooking ||
             settings.bookingSlug.isNotBlank() ||
             settings.bookingDayHoursJson.isNotBlank() ||
             settings.bookingBaseUrl.isNotBlank() ||
@@ -1953,16 +1962,48 @@ class FirestoreSyncManager(
                                         dao.insertOnlineBookingRequest(req)
                                         hasChanges = true
                                     }
-                                    if (shouldNotify && req.isPending && (local == null || local.isPending)) {
-                                        NotificationHelper.showOnlineBookingRequestNotification(
-                                            context = context,
-                                            requestId = req.id,
-                                            clientName = req.clientName,
-                                            serviceName = req.serviceName,
-                                            date = req.date,
-                                            time = req.time,
-                                            targetUserUid = userId
-                                        )
+                                    if (shouldNotify) {
+                                        if (req.isApproved && req.autoConfirmed) {
+                                            NotificationHelper.showAutoConfirmedBookingNotification(
+                                                context = context,
+                                                requestId = req.id,
+                                                appointmentId = req.appointmentId,
+                                                clientName = req.clientName,
+                                                serviceName = req.serviceName,
+                                                date = req.date,
+                                                time = req.time,
+                                                targetUserUid = userId
+                                            )
+                                        } else if (req.isPending && (local == null || local.isPending)) {
+                                            if (settings?.autoConfirmOnlineBooking == true) {
+                                                sessionScope.launch {
+                                                    delay(4_500L)
+                                                    if (!isSessionActive(userId)) return@launch
+                                                    val fresh = dao.getOnlineBookingRequestById(req.id, userId)
+                                                    if (fresh != null && fresh.isPending) {
+                                                        NotificationHelper.showOnlineBookingRequestNotification(
+                                                            context = context,
+                                                            requestId = fresh.id,
+                                                            clientName = fresh.clientName,
+                                                            serviceName = fresh.serviceName,
+                                                            date = fresh.date,
+                                                            time = fresh.time,
+                                                            targetUserUid = userId
+                                                        )
+                                                    }
+                                                }
+                                            } else {
+                                                NotificationHelper.showOnlineBookingRequestNotification(
+                                                    context = context,
+                                                    requestId = req.id,
+                                                    clientName = req.clientName,
+                                                    serviceName = req.serviceName,
+                                                    date = req.date,
+                                                    time = req.time,
+                                                    targetUserUid = userId
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                                 DocumentChange.Type.REMOVED -> {
@@ -2003,16 +2044,29 @@ class FirestoreSyncManager(
                 } else if (local == null || req.updatedAt >= local.updatedAt) {
                     dao.insertOnlineBookingRequest(req)
                 }
-                if (shouldNotify && req.isPending && local == null) {
-                    NotificationHelper.showOnlineBookingRequestNotification(
-                        context = context,
-                        requestId = req.id,
-                        clientName = req.clientName,
-                        serviceName = req.serviceName,
-                        date = req.date,
-                        time = req.time,
-                        targetUserUid = userId
-                    )
+                if (shouldNotify) {
+                    if (req.isApproved && req.autoConfirmed) {
+                        NotificationHelper.showAutoConfirmedBookingNotification(
+                            context = context,
+                            requestId = req.id,
+                            appointmentId = req.appointmentId,
+                            clientName = req.clientName,
+                            serviceName = req.serviceName,
+                            date = req.date,
+                            time = req.time,
+                            targetUserUid = userId
+                        )
+                    } else if (req.isPending && local == null && settings?.autoConfirmOnlineBooking != true) {
+                        NotificationHelper.showOnlineBookingRequestNotification(
+                            context = context,
+                            requestId = req.id,
+                            clientName = req.clientName,
+                            serviceName = req.serviceName,
+                            date = req.date,
+                            time = req.time,
+                            targetUserUid = userId
+                        )
+                    }
                 }
             }
         } catch (e: Throwable) {
@@ -2080,7 +2134,9 @@ class FirestoreSyncManager(
             updatedAt = updatedAt,
             professionalId = doc.getString("professionalId"),
             professionalName = doc.getString("professionalName") ?: "",
-            servicesJson = resolvedServicesJson
+            servicesJson = resolvedServicesJson,
+            autoConfirmed = doc.getBoolean("autoConfirmed")
+                ?: (doc.getString("appointmentId")?.startsWith("auto_") == true)
         )
     }
 
@@ -2089,6 +2145,10 @@ class FirestoreSyncManager(
     }
 
     suspend fun syncPublicBookingMirrorResult(userId: String): Result<Unit> {
+        return syncPublicBookingMirrorOutcomeResult(userId).map { }
+    }
+
+    suspend fun syncPublicBookingMirrorOutcomeResult(userId: String): Result<PublicBookingSyncOutcome> {
         if (!isSessionActive(userId)) {
             return Result.failure(IllegalStateException("Sessão inativa. Faça login novamente."))
         }
@@ -2129,7 +2189,11 @@ class FirestoreSyncManager(
                             if (desc.isNotEmpty()) put("description", desc)
                             val cat = service.category.trim().take(40)
                             if (cat.isNotEmpty()) put("category", cat)
-                            val photoUrl = BusinessLogoUtils.toJpegDataUrl(service.photoBase64, 80_000)
+                            val photoUrl = BusinessLogoUtils.optimizeImageToJpegDataUrl(
+                                rawOrDataUrl = service.photoBase64,
+                                maxDimension = BusinessLogoUtils.THUMBNAIL_MAX_DIMENSION,
+                                maxEncodedBytes = BusinessLogoUtils.THUMBNAIL_MAX_BYTES
+                            )
                             if (photoUrl.isNotEmpty()) put("photoDataUrl", photoUrl)
                         }
                     }
@@ -2167,7 +2231,11 @@ class FirestoreSyncManager(
                                 put("name", prof.name.trim().take(80))
                                 put("specialty", prof.specialty.trim().take(80))
                                 put("colorHex", prof.colorHex.trim().ifBlank { "#FF6B00" }.take(16))
-                                val photoUrl = BusinessLogoUtils.toJpegDataUrl(prof.photoBase64, 80_000)
+                                val photoUrl = BusinessLogoUtils.optimizeImageToJpegDataUrl(
+                                    rawOrDataUrl = prof.photoBase64,
+                                    maxDimension = BusinessLogoUtils.THUMBNAIL_MAX_DIMENSION,
+                                    maxEncodedBytes = BusinessLogoUtils.THUMBNAIL_MAX_BYTES
+                                )
                                 if (photoUrl.isNotEmpty()) put("photoDataUrl", photoUrl)
                             }
                         }
@@ -2191,50 +2259,115 @@ class FirestoreSyncManager(
                     rawDayHoursJson = settings.bookingDayHoursJson
                 )
 
+                val logoDataUrl = if (enabled) {
+                    BusinessLogoUtils.optimizeImageToJpegDataUrl(
+                        rawOrDataUrl = settings.businessLogoBase64,
+                        maxDimension = BusinessLogoUtils.LOGO_MAX_DIMENSION,
+                        maxEncodedBytes = BusinessLogoUtils.LOGO_MAX_BYTES
+                    )
+                } else {
+                    ""
+                }
+                val compactLogoDataUrl = if (enabled) {
+                    BusinessLogoUtils.optimizeImageToJpegDataUrl(
+                        rawOrDataUrl = settings.businessLogoBase64,
+                        maxDimension = BusinessLogoUtils.COMPACT_LOGO_MAX_DIMENSION,
+                        maxEncodedBytes = BusinessLogoUtils.COMPACT_LOGO_MAX_BYTES
+                    )
+                } else {
+                    ""
+                }
+                val coverPhotoDataUrl = if (enabled) {
+                    BusinessLogoUtils.optimizeImageToJpegDataUrl(
+                        rawOrDataUrl = settings.coverPhotoBase64,
+                        maxDimension = BusinessLogoUtils.COVER_MAX_DIMENSION,
+                        maxEncodedBytes = BusinessLogoUtils.COVER_MAX_BYTES
+                    )
+                } else {
+                    ""
+                }
                 val galleryDataUrls = if (enabled) {
                     BusinessLogoUtils.decodeGalleryJson(settings.galleryPhotosJson)
-                        .mapNotNull { raw -> BusinessLogoUtils.toJpegDataUrl(raw, 135_000).takeIf { it.isNotEmpty() } }
+                        .mapNotNull { raw ->
+                            BusinessLogoUtils.optimizeImageToJpegDataUrl(
+                                rawOrDataUrl = raw,
+                                maxDimension = BusinessLogoUtils.GALLERY_MAX_DIMENSION,
+                                maxEncodedBytes = BusinessLogoUtils.GALLERY_MAX_BYTES
+                            ).takeIf { it.isNotEmpty() }
+                        }
                         .take(BusinessLogoUtils.MAX_GALLERY_PHOTOS)
                 } else {
                     emptyList()
                 }
 
-                val payload = hashMapOf<String, Any>(
-                    "slug" to slug,
-                    "ownerUid" to userId,
-                    "enabled" to enabled,
-                    "businessName" to settings.businessName.trim().ifBlank { "Meu Negócio" }.take(80),
-                    "businessSubtitle" to settings.businessSubtitle.trim().take(500),
-                    "workingDays" to workingDays,
-                    "startHour" to startHour,
-                    "endHour" to endHour,
-                    "dayHours" to dayHoursPayload,
-                    "slotStepMinutes" to settings.bookingSlotStepMinutes.coerceIn(15, 120),
-                    "minAdvanceHours" to settings.bookingMinAdvanceHours.coerceIn(0, 168),
-                    "maxDaysAhead" to settings.bookingMaxDaysAhead.coerceIn(1, 90),
-                    "services" to servicesPayload,
-                    "busySlots" to busySlotsPayload,
-                    "professionals" to professionalsPayload,
-                    "primaryColorHex" to BookingLinkUtils.normalizeOptionalHexColor(settings.primaryColorHex),
-                    "secondaryColorHex" to BookingLinkUtils.normalizeOptionalHexColor(settings.secondaryColorHex),
-                    "backgroundColorHex" to BookingLinkUtils.normalizeOptionalHexColor(settings.backgroundColorHex),
-                    "logoDataUrl" to if (enabled) BusinessLogoUtils.toJpegDataUrl(settings.businessLogoBase64, 155_000) else "",
-                    "coverPhotoDataUrl" to if (enabled) BusinessLogoUtils.toJpegDataUrl(settings.coverPhotoBase64, 175_000) else "",
-                    "address" to if (enabled) settings.businessAddress.trim().take(160) else "",
-                    "whatsapp" to if (enabled) settings.businessWhatsapp.trim().take(32) else "",
-                    "instagram" to if (enabled) BookingLinkUtils.normalizeInstagramHandleOrUrl(settings.businessInstagram) else "",
-                    "galleryPhotos" to galleryDataUrls,
-                    "updatedAt" to FieldValue.serverTimestamp()
+                val candidates = BookingLinkUtils.buildPublicBookingLayerCandidates(
+                    slug = slug,
+                    ownerUid = userId,
+                    enabled = enabled,
+                    businessName = settings.businessName.trim().ifBlank { "Meu Negócio" }.take(80),
+                    businessSubtitle = settings.businessSubtitle.trim().take(500),
+                    workingDays = workingDays,
+                    startHour = startHour,
+                    endHour = endHour,
+                    dayHours = dayHoursPayload,
+                    slotStepMinutes = settings.bookingSlotStepMinutes.coerceIn(15, 120),
+                    minAdvanceHours = settings.bookingMinAdvanceHours.coerceIn(0, 168),
+                    maxDaysAhead = settings.bookingMaxDaysAhead.coerceIn(1, 90),
+                    services = servicesPayload,
+                    busySlots = busySlotsPayload,
+                    professionals = professionalsPayload,
+                    primaryColorHex = BookingLinkUtils.normalizeOptionalHexColor(settings.primaryColorHex),
+                    secondaryColorHex = BookingLinkUtils.normalizeOptionalHexColor(settings.secondaryColorHex),
+                    backgroundColorHex = BookingLinkUtils.normalizeOptionalHexColor(settings.backgroundColorHex),
+                    logoDataUrl = logoDataUrl,
+                    compactLogoDataUrl = compactLogoDataUrl,
+                    coverPhotoDataUrl = coverPhotoDataUrl,
+                    address = if (enabled) settings.businessAddress.trim().take(160) else "",
+                    whatsapp = if (enabled) settings.businessWhatsapp.trim().take(32) else "",
+                    instagram = if (enabled) BookingLinkUtils.normalizeInstagramHandleOrUrl(settings.businessInstagram) else "",
+                    galleryPhotos = galleryDataUrls,
+                    updatedAtValue = FieldValue.serverTimestamp(),
+                    autoConfirmOnlineBooking = settings.autoConfirmOnlineBooking
                 )
-                BookingLinkUtils.fitPublicBookingPayloadToBudget(payload)
 
-                withTimeout(15_000L) {
-                    firestore.collection("public_booking").document(slug).set(payload).await()
+                var lastFallbackError: Throwable? = null
+                for ((index, candidate) in candidates.withIndex()) {
+                    try {
+                        withTimeout(15_000L) {
+                            firestore.collection("public_booking").document(slug).set(candidate.payload).await()
+                        }
+                        val warning = BookingLinkUtils.buildFallbackWarningMessage(candidate.layer)
+                        val outcome = PublicBookingSyncOutcome(
+                            layer = candidate.layer,
+                            warningMessage = warning
+                        )
+                        _lastPublishOutcome.value = outcome
+                        pendingMirrorSyncUserId = null
+                        _lastSyncError.value = null
+                        if (warning != null) {
+                            Log.w(TAG, "public_booking/$slug published via fallback layer ${candidate.layer}: $warning")
+                        }
+                        return@withLock Result.success(outcome)
+                    } catch (te: TimeoutCancellationException) {
+                        throw te
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Throwable) {
+                        if (isFallbackEligibleFirestoreError(e) && index < candidates.lastIndex) {
+                            lastFallbackError = e
+                            Log.w(
+                                TAG,
+                                "public_booking/$slug rejected on layer ${candidate.layer}, trying next fallback",
+                                e
+                            )
+                            continue
+                        }
+                        throw e
+                    }
                 }
-                pendingMirrorSyncUserId = null
-                _lastSyncError.value = null
-                Result.success(Unit)
+                throw (lastFallbackError ?: IllegalStateException("Não foi possível publicar o link online."))
             } catch (te: TimeoutCancellationException) {
+                _lastPublishOutcome.value = null
                 pendingMirrorSyncUserId = userId
                 val msg = friendlyFirestorePublishError(te)
                 Log.e(TAG, "Timeout syncing public_booking mirror for slug=$slug", te)
@@ -2243,6 +2376,7 @@ class FirestoreSyncManager(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Throwable) {
+                _lastPublishOutcome.value = null
                 pendingMirrorSyncUserId = userId
                 val msg = friendlyFirestorePublishError(e)
                 Log.e(TAG, "Error syncing public_booking mirror for slug=$slug", e)
@@ -2250,6 +2384,14 @@ class FirestoreSyncManager(
                 Result.failure(IllegalStateException(msg, e))
             }
         }
+    }
+
+    private fun isFallbackEligibleFirestoreError(error: Throwable): Boolean {
+        val firestoreEx = error as? FirebaseFirestoreException
+            ?: error.cause as? FirebaseFirestoreException
+            ?: return false
+        return firestoreEx.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+            firestoreEx.code == FirebaseFirestoreException.Code.INVALID_ARGUMENT
     }
 
     suspend fun rotatePublicBookingSlug(userId: String, oldSlug: String, newSlug: String) {

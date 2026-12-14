@@ -23,6 +23,24 @@ data class DayScheduleWindow(
     val endHour: String
 )
 
+enum class PublicBookingPublishLayer(val labelPt: String) {
+    FULL("Completo"),
+    WITHOUT_DAY_HOURS("Sem horários por dia"),
+    COMPACT_STOREFRONT("Vitrine compacta"),
+    NO_IMAGES("Vitrine sem imagens"),
+    MINIMAL_LEGACY("Mínimo básico")
+}
+
+data class PublicBookingLayerCandidate(
+    val layer: PublicBookingPublishLayer,
+    val payload: MutableMap<String, Any>
+)
+
+data class PublicBookingSyncOutcome(
+    val layer: PublicBookingPublishLayer = PublicBookingPublishLayer.FULL,
+    val warningMessage: String? = null
+)
+
 object BookingLinkUtils {
 
     const val DEFAULT_HOSTING_BASE_URL = "https://marqeiagendamento.vercel.app"
@@ -480,25 +498,187 @@ object BookingLinkUtils {
             if (estimateSize() <= maxBytes) return payload
         }
 
-        // Step 3: shrink gallery photos one by one
+        // Step 3: shrink gallery photos one by one, removing key if empty
         @Suppress("UNCHECKED_CAST")
         val gallery = (payload["galleryPhotos"] as? List<String>)?.toMutableList()
         if (gallery != null) {
             while (gallery.isNotEmpty() && estimateSize() > maxBytes) {
                 gallery.removeAt(gallery.lastIndex)
+            }
+            if (gallery.isEmpty()) {
+                payload.remove("galleryPhotos")
+            } else {
                 payload["galleryPhotos"] = gallery.toList()
             }
             if (estimateSize() <= maxBytes) return payload
         }
 
-        // Step 4: drop cover photo as last resort before shrinking logo
+        // Step 4: drop cover photo and logo keys as last resort
         if (estimateSize() > maxBytes) {
-            payload["coverPhotoDataUrl"] = ""
+            payload.remove("coverPhotoDataUrl")
         }
         if (estimateSize() > maxBytes) {
-            payload["logoDataUrl"] = ""
+            payload.remove("logoDataUrl")
         }
         return payload
+    }
+
+    fun buildPublicBookingLayerCandidates(
+        slug: String,
+        ownerUid: String,
+        enabled: Boolean,
+        businessName: String,
+        businessSubtitle: String,
+        workingDays: List<Int>,
+        startHour: String,
+        endHour: String,
+        dayHours: Map<String, Map<String, String>>,
+        slotStepMinutes: Int,
+        minAdvanceHours: Int,
+        maxDaysAhead: Int,
+        services: List<Map<String, Any>>,
+        busySlots: List<Map<String, Any>>,
+        professionals: List<Map<String, Any>>,
+        primaryColorHex: String,
+        secondaryColorHex: String,
+        backgroundColorHex: String,
+        logoDataUrl: String,
+        compactLogoDataUrl: String,
+        coverPhotoDataUrl: String,
+        address: String,
+        whatsapp: String,
+        instagram: String,
+        galleryPhotos: List<String>,
+        updatedAtValue: Any,
+        autoConfirmOnlineBooking: Boolean = false
+    ): List<PublicBookingLayerCandidate> {
+        val cleanLogo = if (enabled) logoDataUrl.trim() else ""
+        val cleanCompactLogo = if (enabled) compactLogoDataUrl.trim() else ""
+        val cleanCover = if (enabled) coverPhotoDataUrl.trim() else ""
+        val cleanGallery = if (enabled) galleryPhotos.map { it.trim() }.filter { it.isNotEmpty() }.take(4) else emptyList()
+
+        val servicesWithoutImages = services.map { svc ->
+            svc.filterKeys { it != "photoDataUrl" }
+        }
+        val professionalsWithoutImages = professionals.map { prof ->
+            prof.filterKeys { it != "photoDataUrl" }
+        }
+        val minimalServices = services.map { svc ->
+            buildMap<String, Any> {
+                svc["id"]?.let { put("id", it) }
+                svc["name"]?.let { put("name", it) }
+                svc["price"]?.let { put("price", it) }
+                svc["durationMinutes"]?.let { put("durationMinutes", it) }
+            }
+        }
+        val minimalProfessionals = professionals.map { prof ->
+            buildMap<String, Any> {
+                prof["id"]?.let { put("id", it) }
+                prof["name"]?.let { put("name", it) }
+                prof["specialty"]?.let { put("specialty", it) }
+                prof["colorHex"]?.let { put("colorHex", it) }
+            }
+        }
+
+        fun baseMap(
+            svcList: List<Map<String, Any>>,
+            profList: List<Map<String, Any>>
+        ): MutableMap<String, Any> = hashMapOf(
+            "slug" to slug,
+            "ownerUid" to ownerUid,
+            "enabled" to enabled,
+            "businessName" to businessName,
+            "businessSubtitle" to businessSubtitle,
+            "workingDays" to workingDays,
+            "startHour" to startHour,
+            "endHour" to endHour,
+            "slotStepMinutes" to slotStepMinutes,
+            "minAdvanceHours" to minAdvanceHours,
+            "maxDaysAhead" to maxDaysAhead,
+            "services" to svcList,
+            "busySlots" to busySlots,
+            "professionals" to profList,
+            "updatedAt" to updatedAtValue
+        )
+
+        fun applyStorefrontThemeAndContacts(target: MutableMap<String, Any>) {
+            target["primaryColorHex"] = primaryColorHex
+            target["secondaryColorHex"] = secondaryColorHex
+            target["backgroundColorHex"] = backgroundColorHex
+            target["address"] = address
+            target["whatsapp"] = whatsapp
+            target["instagram"] = instagram
+            target["autoConfirmOnlineBooking"] = (enabled && autoConfirmOnlineBooking)
+        }
+
+        fun applyOptionalMedia(
+            target: MutableMap<String, Any>,
+            logo: String,
+            cover: String,
+            gallery: List<String>
+        ) {
+            if (logo.isNotEmpty()) target["logoDataUrl"] = logo
+            if (cover.isNotEmpty()) target["coverPhotoDataUrl"] = cover
+            if (gallery.isNotEmpty()) target["galleryPhotos"] = gallery
+        }
+
+        // Layer 1: Full (everything included)
+        val fullPayload = baseMap(services, professionals).apply {
+            if (dayHours.isNotEmpty()) put("dayHours", dayHours)
+            applyStorefrontThemeAndContacts(this)
+            applyOptionalMedia(this, cleanLogo, cleanCover, cleanGallery)
+        }
+        fitPublicBookingPayloadToBudget(fullPayload)
+
+        // Layer 2: Without dayHours (keeps colors, logo, cover, gallery and contacts)
+        val withoutDayHoursPayload = baseMap(services, professionals).apply {
+            applyStorefrontThemeAndContacts(this)
+            applyOptionalMedia(this, cleanLogo, cleanCover, cleanGallery)
+        }
+        fitPublicBookingPayloadToBudget(withoutDayHoursPayload)
+
+        // Layer 3: Compact storefront (no dayHours, cover or gallery; keeps colors, contacts and <=12KB/150px logo)
+        val compactPayload = baseMap(services, professionals).apply {
+            applyStorefrontThemeAndContacts(this)
+            applyOptionalMedia(this, cleanCompactLogo, "", emptyList())
+        }
+        fitPublicBookingPayloadToBudget(compactPayload)
+
+        // Layer 4: No images (keeps colors and contacts, strips all storefront & item images)
+        val noImagesPayload = baseMap(servicesWithoutImages, professionalsWithoutImages).apply {
+            applyStorefrontThemeAndContacts(this)
+        }
+        fitPublicBookingPayloadToBudget(noImagesPayload)
+
+        // Layer 5: Minimal legacy (only the 15 base fields so the booking link never stays offline)
+        val minimalLegacyPayload = baseMap(minimalServices, minimalProfessionals)
+        fitPublicBookingPayloadToBudget(minimalLegacyPayload)
+
+        val ordered = listOf(
+            PublicBookingLayerCandidate(PublicBookingPublishLayer.FULL, fullPayload),
+            PublicBookingLayerCandidate(PublicBookingPublishLayer.WITHOUT_DAY_HOURS, withoutDayHoursPayload),
+            PublicBookingLayerCandidate(PublicBookingPublishLayer.COMPACT_STOREFRONT, compactPayload),
+            PublicBookingLayerCandidate(PublicBookingPublishLayer.NO_IMAGES, noImagesPayload),
+            PublicBookingLayerCandidate(PublicBookingPublishLayer.MINIMAL_LEGACY, minimalLegacyPayload)
+        )
+
+        val seenSignatures = HashSet<Map<String, Any>>()
+        return ordered.filter { candidate ->
+            val signature = candidate.payload.filterKeys { it != "updatedAt" }
+            seenSignatures.add(signature)
+        }
+    }
+
+    fun buildFallbackWarningMessage(layer: PublicBookingPublishLayer): String? = when (layer) {
+        PublicBookingPublishLayer.FULL -> null
+        PublicBookingPublishLayer.WITHOUT_DAY_HOURS ->
+            "Link publicado! Porém o servidor recusou os horários específicos por dia; os horários padrão, vitrine, logo e fotos foram publicados."
+        PublicBookingPublishLayer.COMPACT_STOREFRONT ->
+            "Link publicado em modo compacto! Capa, galeria e horários por dia foram recusados pelo servidor, mas logo reduzida, cores e contatos foram mantidos."
+        PublicBookingPublishLayer.NO_IMAGES ->
+            "Link publicado sem imagens! O servidor recusou as fotos e a logo da vitrine, mas sua agenda, cores e contatos estão no ar."
+        PublicBookingPublishLayer.MINIMAL_LEGACY ->
+            "Link publicado no modo básico! Personalizações visuais, contatos e imagens da vitrine foram recusados pelo servidor, mantendo sua agenda ativa."
     }
 
     internal fun estimateAnyUtf8Size(value: Any?): Int {

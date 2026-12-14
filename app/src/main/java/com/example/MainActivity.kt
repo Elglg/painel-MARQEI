@@ -341,6 +341,7 @@ fun MainAppContent(viewModel: MainViewModel) {
     val showServiceStatsSheet by viewModel.showServiceStatsSheet.collectAsStateWithLifecycle()
     val showBookingLinkSheet by viewModel.showBookingLinkSheet.collectAsStateWithLifecycle()
     val isSavingBookingLink by viewModel.isSavingBookingLink.collectAsStateWithLifecycle()
+    val bookingPublishWarning by viewModel.bookingPublishWarning.collectAsStateWithLifecycle()
     val showOnlineBookingRequestsSheet by viewModel.showOnlineBookingRequestsSheet.collectAsStateWithLifecycle()
     val onlineBookingRequests by viewModel.onlineBookingRequests.collectAsStateWithLifecycle()
     val pendingBookingRequests by viewModel.pendingBookingRequests.collectAsStateWithLifecycle()
@@ -1080,7 +1081,10 @@ fun MainAppContent(viewModel: MainViewModel) {
             userUid = currentUser?.uid.orEmpty(),
             servicesCount = services.size,
             pendingRequestsCount = pendingBookingRequests.size,
-            onDismiss = { viewModel.showBookingLinkSheet.value = false },
+            onDismiss = {
+                viewModel.clearBookingPublishWarning()
+                viewModel.showBookingLinkSheet.value = false
+            },
             onOpenRequests = { viewModel.showOnlineBookingRequestsSheet.value = true },
             onSaveConfig = { enabled, slug, days, startH, endH, step, advance, maxDays, baseUrl, close ->
                 viewModel.saveOnlineBookingConfig(
@@ -1114,7 +1118,24 @@ fun MainAppContent(viewModel: MainViewModel) {
                     dayHoursJson = dayHoursJson
                 )
             },
-            isSaving = isSavingBookingLink
+            isSaving = isSavingBookingLink,
+            publishWarning = bookingPublishWarning,
+            onSaveConfigFull = { enabled, slug, days, startH, endH, dayHoursJson, step, advance, maxDays, baseUrl, autoConfirm, close ->
+                viewModel.saveOnlineBookingConfig(
+                    enabled = enabled,
+                    slug = slug,
+                    workingDays = days,
+                    startHour = startH,
+                    endHour = endH,
+                    slotStepMinutes = step,
+                    minAdvanceHours = advance,
+                    maxDaysAhead = maxDays,
+                    baseUrl = baseUrl,
+                    closeSheetOnSuccess = close,
+                    dayHoursJson = dayHoursJson,
+                    autoConfirmOnlineBooking = autoConfirm
+                )
+            }
         )
     }
 
@@ -1129,7 +1150,8 @@ fun MainAppContent(viewModel: MainViewModel) {
                 viewModel.checkConflict(date, time, dur, null, profId)
             },
             onApproveRequest = { reqId -> viewModel.approveBookingRequest(reqId) },
-            onRejectRequest = { reqId, reason -> viewModel.rejectBookingRequest(reqId, reason) }
+            onRejectRequest = { reqId, reason -> viewModel.rejectBookingRequest(reqId, reason) },
+            autoConfirmEnabled = settings.autoConfirmOnlineBooking
         )
     }
 

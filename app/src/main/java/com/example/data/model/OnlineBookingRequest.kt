@@ -28,7 +28,8 @@ data class OnlineBookingRequest(
     val updatedAt: Long = createdAt,
     val professionalId: String? = null,
     val professionalName: String = "",
-    val servicesJson: String = ""
+    val servicesJson: String = "",
+    val autoConfirmed: Boolean = false
 ) {
     val isPending: Boolean
         get() = status.equals(STATUS_PENDING, ignoreCase = true)

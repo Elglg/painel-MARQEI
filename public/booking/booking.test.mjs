@@ -49,6 +49,8 @@ vm.runInContext(
     formatPhoneBr,
     isValidPhoneBr,
     buildBookingRequestPayload,
+    getConfirmationCopy,
+    resolveAutoConfirmApiOutcome,
     withTimeout
   };`,
   context
@@ -362,4 +364,37 @@ test("Unavailable & permission-denied states allow user retry when link is still
   assert.ok(/if\s*\(!snap\.exists\(\)\)\s*\{\s*showUnavailable\([^)]*true\s*\)/s.test(scriptBlock), "Missing snapshot must render retry action");
 });
 
+test("getConfirmationCopy adapts review & confirmation messages based on autoConfirmOnlineBooking", () => {
+  const manual = core.getConfirmationCopy({ ownerUid: "u1", autoConfirmOnlineBooking: false });
+  assert.equal(manual.isAutoConfirm, false);
+  assert.equal(manual.submitLabel, "Confirmar agendamento →");
+  assert.equal(manual.successTitle, "Agendamento enviado!");
+  assert.ok(manual.successSubtitle.includes("aguarda confirmação"));
 
+  const auto = core.getConfirmationCopy({ ownerUid: "u1", autoConfirmOnlineBooking: true });
+  assert.equal(auto.isAutoConfirm, true);
+  assert.equal(auto.submitLabel, "Agendar e confirmar →");
+  assert.equal(auto.successTitle, "Horário confirmado!");
+  assert.ok(auto.successSubtitle.includes("confirmado automaticamente na agenda"));
+});
+
+test("resolveAutoConfirmApiOutcome handles confirmed, 409 conflict, and graceful pending fallback", () => {
+  const confirmed = core.resolveAutoConfirmApiOutcome(200, { ok: true, status: "confirmed" });
+  assert.equal(confirmed.outcome, "confirmed");
+  assert.equal(confirmed.copy.successTitle, "Horário confirmado!");
+
+  const conflict = core.resolveAutoConfirmApiOutcome(409, {
+    ok: false,
+    status: "rejected_conflict",
+    message: "Horário ocupado às 14:00"
+  });
+  assert.equal(conflict.outcome, "conflict");
+  assert.equal(conflict.message, "Horário ocupado às 14:00");
+
+  const fallback503 = core.resolveAutoConfirmApiOutcome(503, { ok: false, status: "server_not_configured" });
+  assert.equal(fallback503.outcome, "pending_fallback");
+  assert.equal(fallback503.copy.successTitle, "Agendamento enviado!");
+
+  const scriptBlock = htmlContent.slice(htmlContent.indexOf("<script type=\"module\">"));
+  assert.ok(scriptBlock.includes('fetch("/api/auto-confirm"'), "Booking page must call /api/auto-confirm when autoConfirm is active");
+});

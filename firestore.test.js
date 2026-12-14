@@ -1063,4 +1063,81 @@ test("Web Painel MARQEI compatibility: accepts nullable optional fields, int upd
   await assertSucceeds(unauthDb.collection("public_booking").doc("keila-fidencio-w7xdl1").get());
 });
 
+test("Auto-confirm online booking: Business plan gating, boolean validation, and visitor restrictions", async () => {
+  await grantBusinessSubscription(ALICE_UID);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
 
+  // Business owner can enable autoConfirmOnlineBooking in private settings and public_booking mirror
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("1").set({
+      businessName: "Studio Alice",
+      onlineBookingEnabled: true,
+      autoConfirmOnlineBooking: true
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("public_booking").doc("studio-alice").set({
+      ...buildValidPublicBooking(ALICE_UID, "studio-alice", true),
+      autoConfirmOnlineBooking: true
+    })
+  );
+
+  // Visitor can read autoConfirmOnlineBooking flag on enabled profile
+  const snap = await assertSucceeds(unauthDb.collection("public_booking").doc("studio-alice").get());
+  if (snap.data()?.autoConfirmOnlineBooking !== true) {
+    throw new Error("Expected autoConfirmOnlineBooking === true on public profile");
+  }
+
+  // Invalid non-boolean value rejected on public_booking
+  await assertFails(
+    aliceDb.collection("public_booking").doc("studio-alice").set({
+      ...buildValidPublicBooking(ALICE_UID, "studio-alice", true),
+      autoConfirmOnlineBooking: "sim"
+    })
+  );
+
+  // Visitor cannot create a pre-confirmed request (status aprovado or autoConfirmed: true)
+  await assertFails(
+    unauthDb.collection("public_booking").doc("studio-alice").collection("requests").doc("req_bypass").set({
+      ...buildValidBookingRequest(ALICE_UID, "studio-alice"),
+      status: "aprovado",
+      autoConfirmed: true
+    })
+  );
+  await assertFails(
+    unauthDb.collection("public_booking").doc("studio-alice").collection("requests").doc("req_ghost_auto").set({
+      ...buildValidBookingRequest(ALICE_UID, "studio-alice"),
+      autoConfirmed: true
+    })
+  );
+
+  // Individual user CANNOT enable autoConfirmOnlineBooking in settings/1
+  const IND_UID = "ind_auto_test";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("subscriptions").doc(IND_UID).set({
+      userId: IND_UID,
+      status: "active",
+      planType: "mensal",
+      validUntil: 0
+    });
+  });
+  const indDb = testEnv.authenticatedContext(IND_UID).firestore();
+  await assertFails(
+    indDb.collection("users").doc(IND_UID).collection("settings").doc("1").set({
+      businessName: "Indiv",
+      autoConfirmOnlineBooking: true
+    })
+  );
+  await assertSucceeds(
+    indDb.collection("users").doc(IND_UID).collection("settings").doc("1").set({
+      businessName: "Indiv",
+      autoConfirmOnlineBooking: false
+    })
+  );
+  await assertFails(
+    indDb.collection("users").doc(IND_UID).collection("settings").doc("1").update({
+      autoConfirmOnlineBooking: true
+    })
+  );
+});
