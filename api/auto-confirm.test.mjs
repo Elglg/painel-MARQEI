@@ -255,3 +255,75 @@ test("rate limiter blocks bursts above threshold within window", () => {
   assert.equal(isRateLimited("1.2.3.4", base + 500, bucket), true);
   assert.equal(isRateLimited("1.2.3.4", base + 61_000, bucket), false);
 });
+
+test("auto-confirm handler confirms standalone product_order and returns 409 rejected_stock when out of stock", async () => {
+  const db = createInMemoryFirestore({
+    "subscriptions/owner_1": { status: "active", planType: "business_mensal", validUntil: 0 },
+    "users/owner_1/settings/1": { autoConfirmOnlineBooking: true },
+    "users/owner_1/products/prod_1": { id: "prod_1", name: "Balm Labial", price: 28, qty: 2, forSale: true },
+    "public_booking/studio-a": {
+      slug: "studio-a",
+      ownerUid: "owner_1",
+      enabled: true,
+      autoConfirmOnlineBooking: true,
+      busySlots: [],
+      products: [{ id: "prod_1", name: "Balm Labial", price: 28, qty: 2 }],
+    },
+    "public_booking/studio-a/requests/req_order_ok": {
+      slug: "studio-a",
+      ownerUid: "owner_1",
+      requestType: "product_order",
+      clientName: "Patrícia",
+      clientPhone: "11977771111",
+      products: [{ productId: "prod_1", name: "Balm Labial", unitPrice: 28, qty: 2 }],
+      productsTotal: 56,
+      date: "",
+      time: "",
+      status: "pendente",
+    },
+    "public_booking/studio-a/requests/req_order_empty_stock": {
+      slug: "studio-a",
+      ownerUid: "owner_1",
+      requestType: "product_order",
+      clientName: "Camila",
+      clientPhone: "11966662222",
+      products: [{ productId: "prod_1", name: "Balm Labial", unitPrice: 28, qty: 1 }],
+      productsTotal: 28,
+      date: "",
+      time: "",
+      status: "pendente",
+    },
+  });
+
+  const handler = createAutoConfirmHandler({
+    getFirebaseContext: () => ({
+      db,
+      auth: null,
+      serverTimestamp: () => "TS",
+    }),
+    nowProvider: () => 1_700_000_000_000,
+    rateLimiter: () => false,
+  });
+
+  const resOrderOk = createMockRes();
+  await handler(
+    { method: "POST", headers: {}, body: { slug: "studio-a", requestId: "req_order_ok" } },
+    resOrderOk
+  );
+  assert.equal(resOrderOk.statusCode, 200);
+  assert.equal(resOrderOk.body.ok, true);
+  assert.equal(resOrderOk.body.status, "confirmed");
+  assert.equal(resOrderOk.body.requestType, "product_order");
+  assert.equal(resOrderOk.body.transactionId, "order_req_order_ok");
+
+  // Stock is now 0, so second request returns 409 rejected_stock
+  const resStockOut = createMockRes();
+  await handler(
+    { method: "POST", headers: {}, body: { slug: "studio-a", requestId: "req_order_empty_stock" } },
+    resStockOut
+  );
+  assert.equal(resStockOut.statusCode, 409);
+  assert.equal(resStockOut.body.ok, false);
+  assert.equal(resStockOut.body.status, "rejected_stock");
+});
+

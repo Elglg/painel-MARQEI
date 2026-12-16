@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.R
 import com.example.data.model.AppSettings
 import com.example.data.model.Appointment
+import com.example.data.model.AppointmentProductEntry
 import com.example.data.model.AppointmentServiceEntry
 import com.example.data.model.BlockedTime
 import com.example.data.model.Professional
@@ -298,6 +299,7 @@ class StaffWorkspaceRepository(private val context: Context) {
                             commissionPercent = snapshot.getDouble("commissionPercent") ?: link.commissionPercent,
                             active = isActive,
                             availableOnline = snapshot.getBoolean("availableOnline") ?: true,
+                            photoBase64 = snapshot.getString("photoBase64") ?: "",
                             createdAt = snapshot.getLong("createdAt") ?: 0L,
                             updatedAt = snapshot.getLong("updatedAt") ?: 0L,
                             ownerUid = link.ownerUid
@@ -375,8 +377,34 @@ class StaffWorkspaceRepository(private val context: Context) {
             updatedAt = updatedAt,
             professionalId = doc.getString("professionalId"),
             professionalNameSnapshot = doc.getString("professionalNameSnapshot") ?: "",
-            commissionPercent = doc.getDouble("commissionPercent")
+            commissionPercent = doc.getDouble("commissionPercent"),
+            productsJson = extractProductsJson(doc),
+            productsTotal = doc.getDouble("productsTotal") ?: 0.0,
+            stockDeducted = doc.getBoolean("stockDeducted") ?: false
         )
+    }
+
+    private fun extractProductsJson(doc: DocumentSnapshot): String {
+        val direct = doc.getString("productsJson")
+        if (!direct.isNullOrBlank()) return direct
+        val rawList = doc.get("products") as? List<*> ?: return ""
+        val parsed = rawList.mapNotNull { item ->
+            val map = item as? Map<*, *> ?: return@mapNotNull null
+            val name = (map["name"] as? String)?.trim().orEmpty()
+            if (name.isEmpty()) return@mapNotNull null
+            val productId = (map["productId"] as? String) ?: (map["id"] as? String) ?: ""
+            val unitPrice = (map["unitPrice"] as? Number)?.toDouble()
+                ?: (map["price"] as? Number)?.toDouble()
+                ?: 0.0
+            val qty = (map["qty"] as? Number)?.toInt() ?: 1
+            AppointmentProductEntry(
+                productId = productId,
+                name = name,
+                unitPrice = unitPrice.coerceAtLeast(0.0),
+                qty = qty.coerceAtLeast(1)
+            )
+        }
+        return Appointment.encodeProducts(parsed)
     }
 
     private fun extractServicesJson(doc: DocumentSnapshot): String {

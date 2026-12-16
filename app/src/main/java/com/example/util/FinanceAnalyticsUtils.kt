@@ -43,7 +43,8 @@ data class ProfessionalPerformanceStat(
     val grossRevenue: Double,
     val commissionDue: Double,
     val salonNet: Double,
-    val shareRatio: Float
+    val shareRatio: Float,
+    val photoBase64: String = ""
 )
 
 data class FinancePeriodAnalytics(
@@ -328,6 +329,7 @@ object FinanceAnalyticsUtils {
             val id: String,
             val name: String,
             val colorHex: String,
+            val photoBase64: String,
             val isDeleted: Boolean,
             val isUnassigned: Boolean,
             var count: Int = 0,
@@ -369,6 +371,7 @@ object FinanceAnalyticsUtils {
                     id = if (isUnassigned) "unassigned" else profId.ifEmpty { bucketKey },
                     name = resolvedName,
                     colorHex = resolvedColor,
+                    photoBase64 = if (isUnassigned) "" else prof?.photoBase64.orEmpty(),
                     isDeleted = !isUnassigned && prof == null,
                     isUnassigned = isUnassigned
                 )
@@ -406,7 +409,8 @@ object FinanceAnalyticsUtils {
                     grossRevenue = acc.gross,
                     commissionDue = acc.commission,
                     salonNet = (acc.gross - acc.commission).coerceAtLeast(0.0),
-                    shareRatio = ratio
+                    shareRatio = ratio,
+                    photoBase64 = acc.photoBase64
                 )
             }
             .sortedWith(compareBy<ProfessionalPerformanceStat> { it.isUnassigned }.thenByDescending { it.grossRevenue })

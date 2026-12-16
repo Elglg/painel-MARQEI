@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.components.StaffAvatar
 import com.example.ui.theme.AppBorder
 import com.example.ui.theme.GreenSoft
 import com.example.ui.theme.GreenSuccess
@@ -731,12 +732,22 @@ private fun ProfessionalStatRow(item: ProfessionalPerformanceStat) {
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(dotColor)
-                )
+                if (item.isUnassigned) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                } else {
+                    StaffAvatar(
+                        name = item.professionalName,
+                        colorHex = item.colorHex,
+                        photoBase64 = item.photoBase64,
+                        size = 28.dp,
+                        borderWidth = 1.5.dp
+                    )
+                }
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = item.professionalName,

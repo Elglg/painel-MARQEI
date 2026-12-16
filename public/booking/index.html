@@ -721,6 +721,99 @@
       color: var(--brand-fg);
     }
 
+    .catalog-stock-tag {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--green);
+      background: var(--green-soft);
+      padding: 3px 9px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .product-qty-stepper {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--surface-subtle);
+      border: 1.5px solid var(--brand-border);
+      border-radius: 999px;
+      padding: 3px;
+    }
+
+    .qty-step-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      border: none;
+      background: var(--brand);
+      color: var(--brand-fg);
+      font-size: 16px;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+    }
+
+    .qty-step-btn.minus {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+    }
+
+    .qty-step-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    .qty-step-val {
+      min-width: 22px;
+      text-align: center;
+      font-size: 13.5px;
+      font-weight: 800;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .wizard-subsection {
+      margin-top: 8px;
+      padding-top: 14px;
+      border-top: 1px solid var(--divider-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .wizard-subsection-title {
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--text);
+    }
+
+    .wizard-subsection-hint {
+      font-size: 12.5px;
+      color: var(--text-soft);
+    }
+
+    .wizard-product-row {
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
+      padding: 11px 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--surface);
+      transition: all 0.14s ease;
+    }
+
+    .wizard-product-row.selected {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+    }
+
     /* ================= SEÇÃO 4: PROFISSIONAIS ================= */
     .team-grid {
       display: grid;
@@ -1651,6 +1744,7 @@
         <nav class="header-nav" aria-label="Navegação principal">
           <a href="#inicio" class="nav-link">Início</a>
           <a href="#servicos" class="nav-link">Serviços</a>
+          <a id="navProductsLink" href="#produtos" class="nav-link hidden">Produtos</a>
           <a id="navTeamLink" href="#equipe" class="nav-link hidden">Profissionais</a>
           <a href="#agendar" class="nav-link">Agendar</a>
         </nav>
@@ -1663,6 +1757,7 @@
       <nav class="header-mobile-links" aria-label="Navegação móvel">
         <a href="#inicio" class="mobile-nav-pill">Início</a>
         <a href="#servicos" class="mobile-nav-pill">Serviços</a>
+        <a id="mobileProductsLink" href="#produtos" class="mobile-nav-pill hidden">Produtos</a>
         <a id="mobileTeamLink" href="#equipe" class="mobile-nav-pill hidden">Profissionais</a>
         <a href="#agendar" class="mobile-nav-pill">Agendar horário</a>
       </nav>
@@ -1734,6 +1829,19 @@
         <div id="catalogContainer"></div>
       </section>
 
+      <!-- SEÇÃO 3B: PRODUTOS DISPONÍVEIS -->
+      <section id="produtos" class="store-section hidden">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">Loja</div>
+            <h2 class="section-title-lg">Produtos disponíveis</h2>
+            <p class="section-sub">Adicione ao seu agendamento ou faça um pedido avulso para retirada.</p>
+          </div>
+        </div>
+        <div id="productCategoryFilterRow" class="cat-filter-row hidden"></div>
+        <div id="productsCatalogContainer"></div>
+      </section>
+
       <!-- SEÇÃO 4: PROFISSIONAIS -->
       <section id="equipe" class="store-section hidden">
         <div class="section-head">
@@ -1751,8 +1859,8 @@
         <div class="section-head">
           <div>
             <div class="section-kicker">Reserva</div>
-            <h2 class="section-title-lg">Agende seu horário</h2>
-            <p class="section-sub">Escolha os detalhes em etapas rápidas com disponibilidade em tempo real.</p>
+            <h2 id="bookingSectionTitle" class="section-title-lg">Agende seu horário</h2>
+            <p id="bookingSectionSub" class="section-sub">Escolha os detalhes em etapas rápidas com disponibilidade em tempo real.</p>
           </div>
         </div>
 
@@ -1760,13 +1868,21 @@
           <div id="bookingFlow" class="card">
             <nav id="stepperNav" class="stepper" aria-label="Etapas do agendamento"></nav>
 
-            <!-- Etapa 1: Serviços -->
+            <!-- Etapa 1: Serviços e Produtos -->
             <div id="stepPanelServices" class="step-panel">
               <div class="step-heading">
-                <h3 class="step-title">1. Seleção de serviços</h3>
-                <p class="step-hint">Selecione um ou mais serviços para calcular o tempo e o valor total.</p>
+                <h3 class="step-title">1. Serviços e produtos</h3>
+                <p class="step-hint">Selecione serviços para agendar um horário ou produtos para incluir/retirar.</p>
               </div>
+              <div id="servicesStockAlert" class="status-box status-error hidden"></div>
               <div id="wizardServicesList" class="wizard-service-list"></div>
+              <div id="wizardProductsWrap" class="wizard-subsection hidden">
+                <div>
+                  <div class="wizard-subsection-title">Produtos para levar ou retirar</div>
+                  <p class="wizard-subsection-hint">Você pode incluir produtos junto ao atendimento ou pedir apenas produtos sem agendar horário.</p>
+                </div>
+                <div id="wizardProductsList" class="wizard-service-list"></div>
+              </div>
               <button id="servicesContinueBtn" class="primary-btn" type="button" disabled>Continuar →</button>
             </div>
 
@@ -2348,11 +2464,34 @@
       return list.filter((p) => p && typeof p.id === "string" && p.id.trim() !== "" && typeof p.name === "string" && p.name.trim() !== "");
     }
 
+    function getOnlineProducts(profData) {
+      const list = Array.isArray(profData && profData.products) ? profData.products : [];
+      return list.filter(
+        (p) =>
+          p &&
+          typeof p.id === "string" &&
+          p.id.trim() !== "" &&
+          typeof p.name === "string" &&
+          p.name.trim() !== "" &&
+          Number(p.price || 0) > 0 &&
+          Math.round(Number(p.qty || 0)) > 0
+      );
+    }
+
     function shouldAutoSkipProfessionalStep(profData) {
       return getOnlineProfessionals(profData).length <= 1;
     }
 
-    function getBookingStepSequence(profData) {
+    function getBookingStepSequence(profData, selectedServicesList = null, selectedProductsList = []) {
+      const hasServices = Array.isArray(selectedServicesList) && selectedServicesList.length > 0;
+      const hasProducts = Array.isArray(selectedProductsList) && selectedProductsList.length > 0;
+      if (Array.isArray(selectedServicesList) && !hasServices && hasProducts) {
+        return [
+          { key: "services", label: "Itens" },
+          { key: "details", label: "Seus dados" },
+          { key: "review", label: "Confirmar" }
+        ];
+      }
       if (shouldAutoSkipProfessionalStep(profData)) {
         return [
           { key: "services", label: "Serviços" },
@@ -2397,6 +2536,30 @@
         groupsMap.get(key).items.push(svc);
       });
       return Array.from(groupsMap.values());
+    }
+
+    function getProductCategories(products) {
+      return getServiceCategories(products);
+    }
+
+    function groupProductsByCategory(products, activeCategory = "ALL") {
+      return groupServicesByCategory(products, activeCategory);
+    }
+
+    function getProductCartTotals(selectedProductsList) {
+      const list = Array.isArray(selectedProductsList) ? selectedProductsList : [];
+      const itemCount = list.filter((p) => p && Math.round(Number(p.qty || 0)) > 0).length;
+      const totalUnits = list.reduce((acc, p) => acc + Math.max(0, Math.round(Number(p?.qty || 0))), 0);
+      const totalPrice = Number(
+        list
+          .reduce((acc, p) => {
+            const qty = Math.max(0, Math.round(Number(p?.qty || 0)));
+            const unitPrice = Math.max(0, Number(p?.unitPrice ?? p?.price ?? 0));
+            return acc + unitPrice * qty;
+          }, 0)
+          .toFixed(2)
+      );
+      return { itemCount, totalUnits, totalPrice };
     }
 
     function getServiceTotals(selectedServicesList) {
@@ -2571,7 +2734,8 @@
     function buildBookingRequestPayload({
       slug,
       profile,
-      selectedServices,
+      selectedServices = [],
+      selectedProducts = [],
       selectedProfessional,
       selectedDate,
       selectedTime,
@@ -2581,12 +2745,48 @@
       createdAtValue,
       updatedAtValue
     }) {
-      const normalizedItems = selectedServices.slice(0, 20).map((svc) => ({
+      const normalizedItems = (Array.isArray(selectedServices) ? selectedServices : []).slice(0, 20).map((svc) => ({
         serviceId: String(svc.id || "custom").slice(0, 80),
         name: String(svc.name || "Serviço").trim().slice(0, 80),
         price: Math.max(0, Number(svc.price || 0)),
         durationMinutes: Math.max(5, Math.min(720, Math.round(Number(svc.durationMinutes || 30))))
       }));
+      const normalizedProducts = (Array.isArray(selectedProducts) ? selectedProducts : [])
+        .filter((prod) => prod && Math.round(Number(prod.qty || 0)) > 0)
+        .slice(0, 30)
+        .map((prod) => ({
+          productId: String(prod.productId || prod.id || "").slice(0, 80),
+          name: String(prod.name || "Produto").trim().slice(0, 80),
+          unitPrice: Math.max(0, Number(prod.unitPrice ?? prod.price ?? 0)),
+          qty: Math.max(1, Math.min(999, Math.round(Number(prod.qty || 1))))
+        }));
+
+      const { totalPrice: productsTotal } = getProductCartTotals(normalizedProducts);
+      const isProductOrder = normalizedItems.length === 0 && normalizedProducts.length > 0;
+
+      if (isProductOrder) {
+        return {
+          slug,
+          ownerUid: profile.ownerUid,
+          requestType: "product_order",
+          clientName: String(clientName || "").replace(/\s+/g, " ").trim().slice(0, 80),
+          clientPhone: String(clientPhone || "").replace(/\s+/g, " ").trim().slice(0, 20),
+          serviceId: "",
+          serviceName: "Pedido de produtos",
+          servicePrice: 0,
+          durationMinutes: 0,
+          products: normalizedProducts,
+          productsTotal: Math.min(100000, Number(productsTotal.toFixed(2))),
+          date: "",
+          time: "",
+          notes: String(notes || "").trim().slice(0, 300),
+          status: "pendente",
+          source: "web_link",
+          createdAt: createdAtValue,
+          updatedAt: updatedAtValue
+        };
+      }
+
       const { totalDuration, totalPrice } = getServiceTotals(normalizedItems);
       const joinedServiceId = (normalizedItems.map((s) => s.serviceId).filter(Boolean).join(",") || "custom").slice(0, 240);
       const joinedServiceName = (normalizedItems.map((s) => s.name).filter(Boolean).join(" + ") || "Atendimento").slice(0, 240);
@@ -2594,6 +2794,7 @@
       const payload = {
         slug,
         ownerUid: profile.ownerUid,
+        requestType: "service_booking",
         clientName: String(clientName || "").replace(/\s+/g, " ").trim().slice(0, 80),
         clientPhone: String(clientPhone || "").replace(/\s+/g, " ").trim().slice(0, 20),
         serviceId: joinedServiceId,
@@ -2601,6 +2802,7 @@
         servicePrice: Math.min(100000, Number(totalPrice.toFixed(2))),
         durationMinutes: Math.max(5, Math.min(720, Math.round(totalDuration))),
         services: normalizedItems,
+        productsTotal: Math.min(100000, Number(productsTotal.toFixed(2))),
         date: selectedDate,
         time: selectedTime,
         notes: String(notes || "").trim().slice(0, 300),
@@ -2609,6 +2811,9 @@
         createdAt: createdAtValue,
         updatedAt: updatedAtValue
       };
+      if (normalizedProducts.length > 0) {
+        payload.products = normalizedProducts;
+      }
       if (selectedProfessional && selectedProfessional.id) {
         payload.professionalId = String(selectedProfessional.id).slice(0, 128);
         payload.professionalName = String(selectedProfessional.name || "").trim().slice(0, 80);
@@ -2616,11 +2821,34 @@
       return payload;
     }
 
-    function getConfirmationCopy(profData) {
+    function getConfirmationCopy(profData, isProductOrder = false) {
       const isAuto = Boolean(profData && profData.autoConfirmOnlineBooking === true);
+      if (isProductOrder) {
+        if (isAuto) {
+          return {
+            isAutoConfirm: true,
+            isProductOrder: true,
+            stepHint: "Confirmação imediata com reserva dos produtos no estoque.",
+            submitLabel: "Confirmar pedido →",
+            submittingLabel: "Confirmando pedido...",
+            successTitle: "Pedido confirmado!",
+            successSubtitle: "Seu pedido foi confirmado automaticamente para retirada no estabelecimento."
+          };
+        }
+        return {
+          isAutoConfirm: false,
+          isProductOrder: true,
+          stepHint: "Confira os produtos escolhidos antes de enviar seu pedido para retirada.",
+          submitLabel: "Enviar pedido →",
+          submittingLabel: "Enviando pedido...",
+          successTitle: "Pedido enviado!",
+          successSubtitle: "Seu pedido foi registrado para retirada e aguarda confirmação do estabelecimento."
+        };
+      }
       if (isAuto) {
         return {
           isAutoConfirm: true,
+          isProductOrder: false,
           stepHint: "Confirmação imediata diretamente na agenda do estabelecimento.",
           submitLabel: "Agendar e confirmar →",
           submittingLabel: "Confirmando na agenda...",
@@ -2630,6 +2858,7 @@
       }
       return {
         isAutoConfirm: false,
+        isProductOrder: false,
         stepHint: "Confira todos os detalhes antes de confirmar sua solicitação.",
         submitLabel: "Confirmar agendamento →",
         submittingLabel: "Enviando solicitação...",
@@ -2638,7 +2867,15 @@
       };
     }
 
-    function resolveAutoConfirmApiOutcome(httpStatus, data) {
+    function resolveAutoConfirmApiOutcome(httpStatus, data, isProductOrder = false) {
+      if (data && data.status === "rejected_stock") {
+        return {
+          outcome: "stock_conflict",
+          message:
+            (typeof data.message === "string" && data.message.trim()) ||
+            "Um ou mais produtos ficaram sem estoque suficiente. Revise os itens escolhidos."
+        };
+      }
       if (httpStatus === 409 || (data && data.status === "rejected_conflict")) {
         return {
           outcome: "conflict",
@@ -2655,12 +2892,12 @@
       ) {
         return {
           outcome: "confirmed",
-          copy: getConfirmationCopy({ autoConfirmOnlineBooking: true })
+          copy: getConfirmationCopy({ autoConfirmOnlineBooking: true }, isProductOrder)
         };
       }
       return {
         outcome: "pending_fallback",
-        copy: getConfirmationCopy({ autoConfirmOnlineBooking: false })
+        copy: getConfirmationCopy({ autoConfirmOnlineBooking: false }, isProductOrder)
       };
     }
 
@@ -2706,6 +2943,8 @@
     const headerLogoImg = document.getElementById("headerLogoImg");
     const headerLogoFallback = document.getElementById("headerLogoFallback");
     const headerBusinessName = document.getElementById("headerBusinessName");
+    const navProductsLink = document.getElementById("navProductsLink");
+    const mobileProductsLink = document.getElementById("mobileProductsLink");
     const navTeamLink = document.getElementById("navTeamLink");
     const mobileTeamLink = document.getElementById("mobileTeamLink");
 
@@ -2720,9 +2959,14 @@
 
     const categoryFilterRow = document.getElementById("categoryFilterRow");
     const catalogContainer = document.getElementById("catalogContainer");
+    const productsSection = document.getElementById("produtos");
+    const productCategoryFilterRow = document.getElementById("productCategoryFilterRow");
+    const productsCatalogContainer = document.getElementById("productsCatalogContainer");
     const teamSection = document.getElementById("equipe");
     const teamSectionSub = document.getElementById("teamSectionSub");
     const teamShowcaseGrid = document.getElementById("teamShowcaseGrid");
+    const bookingSectionTitle = document.getElementById("bookingSectionTitle");
+    const bookingSectionSub = document.getElementById("bookingSectionSub");
 
     const bookingFlow = document.getElementById("bookingFlow");
     const successBox = document.getElementById("successBox");
@@ -2733,7 +2977,10 @@
     const stepPanelDetails = document.getElementById("stepPanelDetails");
     const stepPanelReview = document.getElementById("stepPanelReview");
 
+    const servicesStockAlert = document.getElementById("servicesStockAlert");
     const wizardServicesList = document.getElementById("wizardServicesList");
+    const wizardProductsWrap = document.getElementById("wizardProductsWrap");
+    const wizardProductsList = document.getElementById("wizardProductsList");
     const servicesContinueBtn = document.getElementById("servicesContinueBtn");
     const professionalsContainer = document.getElementById("professionalsContainer");
     const profBackBtn = document.getElementById("profBackBtn");
@@ -2799,7 +3046,10 @@
     let slug = "";
     let currentStepKey = "services"; // "services" | "professional" | "datetime" | "details" | "review"
     let activeCatalogCategory = "ALL";
+    let activeProductCategory = "ALL";
     let selectedServices = [];
+    let selectedProducts = [];
+    let hasInteractedCatalog = false;
     let selectedProfessional = null;
     let selectedDate = "";
     let selectedTime = "";
@@ -2810,6 +3060,10 @@
     let isSubmittingBooking = false;
     let initialLoadTimer = null;
     let unsubscribeSnapshot = null;
+
+    function isProductOrderMode() {
+      return selectedServices.length === 0 && selectedProducts.length > 0;
+    }
 
     function applyAdaptiveTheme(profData) {
       const tokens = computeThemeTokens(
@@ -2876,7 +3130,40 @@
         .filter((sel) => validIds.has(String(sel.id)))
         .map((sel) => list.find((s) => String(s.id) === String(sel.id)) || sel);
 
-      if (selectedServices.length === 0 && list.length === 1) {
+      const onlineProducts = getOnlineProducts(profile);
+      const productsById = new Map(onlineProducts.map((p) => [String(p.id), p]));
+      const stockMessages = [];
+      const nextProducts = [];
+      selectedProducts.forEach((sel) => {
+        const pid = String(sel.productId || sel.id);
+        const live = productsById.get(pid);
+        if (!live) {
+          stockMessages.push(`${String(sel.name || "Produto").trim()} ficou indisponível.`);
+          return;
+        }
+        const avail = Math.max(0, Math.round(Number(live.qty || 0)));
+        if (avail <= 0) {
+          stockMessages.push(`${String(live.name || "Produto").trim()} esgotou.`);
+          return;
+        }
+        const requestedQty = Math.max(1, Math.round(Number(sel.qty || 1)));
+        const cappedQty = Math.min(requestedQty, avail);
+        if (cappedQty < requestedQty) {
+          stockMessages.push(`${String(live.name || "Produto").trim()} teve quantidade ajustada para ${cappedQty} em estoque.`);
+        }
+        nextProducts.push({
+          productId: live.id,
+          id: live.id,
+          name: String(live.name || "").trim(),
+          unitPrice: Number(live.price || 0),
+          qty: cappedQty,
+          maxQty: avail,
+          photoDataUrl: live.photoDataUrl || ""
+        });
+      });
+      selectedProducts = nextProducts;
+
+      if (!hasInteractedCatalog && selectedServices.length === 0 && selectedProducts.length === 0 && list.length === 1) {
         selectedServices = [list[0]];
       }
 
@@ -2888,9 +3175,13 @@
       } else if (onlineProfs.length === 0) {
         selectedProfessional = null;
       }
+
+      return stockMessages;
     }
 
     function toggleServiceSelection(svc) {
+      hasInteractedCatalog = true;
+      servicesStockAlert.classList.add("hidden");
       const exists = selectedServices.some((s) => String(s.id) === String(svc.id));
       if (exists) {
         selectedServices = selectedServices.filter((s) => String(s.id) !== String(svc.id));
@@ -2901,6 +3192,41 @@
       selectedTime = "";
       renderServiceCatalog();
       renderWizardServices();
+      renderStepper();
+      renderSummaryWidgets();
+    }
+
+    function getSelectedProductQty(productId) {
+      const found = selectedProducts.find((p) => String(p.productId || p.id) === String(productId));
+      return found ? Math.max(0, Math.round(Number(found.qty || 0))) : 0;
+    }
+
+    function setProductQuantity(prod, nextQty) {
+      hasInteractedCatalog = true;
+      servicesStockAlert.classList.add("hidden");
+      const pid = String(prod.id);
+      const maxStock = Math.max(0, Math.round(Number(prod.qty || 0)));
+      const clamped = Math.max(0, Math.min(maxStock, Math.round(Number(nextQty || 0))));
+      const rest = selectedProducts.filter((p) => String(p.productId || p.id) !== pid);
+      if (clamped > 0 && (rest.length < 30 || rest.length !== selectedProducts.length)) {
+        selectedProducts = [
+          ...rest,
+          {
+            productId: pid,
+            id: pid,
+            name: String(prod.name || "Produto").trim(),
+            unitPrice: Number(prod.price || 0),
+            qty: clamped,
+            maxQty: maxStock,
+            photoDataUrl: prod.photoDataUrl || ""
+          }
+        ];
+      } else if (clamped === 0) {
+        selectedProducts = rest;
+      }
+      renderProductCatalog();
+      renderWizardServices();
+      renderStepper();
       renderSummaryWidgets();
     }
 
@@ -3131,6 +3457,192 @@
       });
     }
 
+    function createProductQtyControlEl(prod, compact = false) {
+      const currentQty = getSelectedProductQty(prod.id);
+      const maxStock = Math.max(0, Math.round(Number(prod.qty || 0)));
+
+      if (currentQty <= 0) {
+        const addBtn = document.createElement("button");
+        addBtn.type = "button";
+        addBtn.className = "catalog-select-pill";
+        addBtn.textContent = compact ? "+ Adicionar" : "Adicionar";
+        addBtn.setAttribute("aria-label", `Adicionar ${String(prod.name || "produto").trim()}`);
+        addBtn.addEventListener("click", () => setProductQuantity(prod, 1));
+        return addBtn;
+      }
+
+      const stepper = document.createElement("div");
+      stepper.className = "product-qty-stepper";
+
+      const minusBtn = document.createElement("button");
+      minusBtn.type = "button";
+      minusBtn.className = "qty-step-btn minus";
+      minusBtn.textContent = "−";
+      minusBtn.setAttribute("aria-label", `Remover uma unidade de ${String(prod.name || "produto").trim()}`);
+      minusBtn.addEventListener("click", () => setProductQuantity(prod, currentQty - 1));
+
+      const qtyVal = document.createElement("span");
+      qtyVal.className = "qty-step-val";
+      qtyVal.textContent = String(currentQty);
+
+      const plusBtn = document.createElement("button");
+      plusBtn.type = "button";
+      plusBtn.className = "qty-step-btn";
+      plusBtn.textContent = "+";
+      plusBtn.disabled = currentQty >= maxStock;
+      plusBtn.setAttribute("aria-label", `Adicionar mais uma unidade de ${String(prod.name || "produto").trim()}`);
+      plusBtn.addEventListener("click", () => setProductQuantity(prod, currentQty + 1));
+
+      stepper.appendChild(minusBtn);
+      stepper.appendChild(qtyVal);
+      stepper.appendChild(plusBtn);
+      return stepper;
+    }
+
+    function createProductCardEl(prod) {
+      const currentQty = getSelectedProductQty(prod.id);
+      const isSelected = currentQty > 0;
+      const photoSrc = sanitizeImageSrc(prod.photoDataUrl);
+      const cat = typeof prod.category === "string" ? prod.category.trim() : "";
+      const desc = typeof prod.description === "string" ? prod.description.trim() : "";
+      const maxStock = Math.max(0, Math.round(Number(prod.qty || 0)));
+
+      const card = document.createElement("article");
+      card.className = "catalog-card" + (isSelected ? " selected" : "");
+      card.style.cursor = "default";
+
+      if (photoSrc) {
+        const media = document.createElement("div");
+        media.className = "catalog-media";
+        const img = document.createElement("img");
+        img.src = photoSrc;
+        img.alt = String(prod.name || "Produto");
+        img.loading = "lazy";
+        media.appendChild(img);
+        card.appendChild(media);
+      } else {
+        const strip = document.createElement("div");
+        strip.className = "catalog-no-photo-strip";
+        card.appendChild(strip);
+      }
+
+      const body = document.createElement("div");
+      body.className = "catalog-body";
+
+      const meta = document.createElement("div");
+      meta.className = "catalog-top-meta";
+      if (cat) {
+        const catSpan = document.createElement("span");
+        catSpan.className = "catalog-cat-tag";
+        catSpan.textContent = cat;
+        meta.appendChild(catSpan);
+      } else {
+        meta.appendChild(document.createElement("span"));
+      }
+      const stockSpan = document.createElement("span");
+      stockSpan.className = "catalog-stock-tag";
+      stockSpan.textContent = maxStock === 1 ? "Última unidade" : `${maxStock} disp.`;
+      meta.appendChild(stockSpan);
+      body.appendChild(meta);
+
+      const title = document.createElement("div");
+      title.className = "catalog-name";
+      title.textContent = String(prod.name || "Produto").trim();
+      body.appendChild(title);
+
+      if (desc) {
+        const descEl = document.createElement("div");
+        descEl.className = "catalog-desc";
+        descEl.textContent = desc;
+        body.appendChild(descEl);
+      }
+
+      const footer = document.createElement("div");
+      footer.className = "catalog-footer";
+
+      const price = document.createElement("div");
+      price.className = "catalog-price";
+      price.textContent = formatBRL(prod.price);
+
+      footer.appendChild(price);
+      footer.appendChild(createProductQtyControlEl(prod, false));
+      body.appendChild(footer);
+      card.appendChild(body);
+      return card;
+    }
+
+    function renderProductCatalog() {
+      const onlineProducts = getOnlineProducts(profile);
+      const hasProducts = onlineProducts.length > 0;
+      productsSection.classList.toggle("hidden", !hasProducts);
+      navProductsLink.classList.toggle("hidden", !hasProducts);
+      mobileProductsLink.classList.toggle("hidden", !hasProducts);
+      if (!hasProducts) {
+        productsCatalogContainer.replaceChildren();
+        productCategoryFilterRow.replaceChildren();
+        productCategoryFilterRow.classList.add("hidden");
+        return;
+      }
+
+      const categories = getProductCategories(onlineProducts);
+      if (
+        activeProductCategory !== "ALL" &&
+        !categories.some((c) => c.toLowerCase() === activeProductCategory.toLowerCase())
+      ) {
+        activeProductCategory = "ALL";
+      }
+
+      productCategoryFilterRow.replaceChildren();
+      if (categories.length > 0) {
+        productCategoryFilterRow.classList.remove("hidden");
+        const allBtn = document.createElement("button");
+        allBtn.type = "button";
+        allBtn.className = "cat-pill" + (activeProductCategory === "ALL" ? " active" : "");
+        allBtn.textContent = "Todos";
+        allBtn.addEventListener("click", () => {
+          activeProductCategory = "ALL";
+          renderProductCatalog();
+        });
+        productCategoryFilterRow.appendChild(allBtn);
+
+        categories.forEach((cat) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "cat-pill" + (activeProductCategory.toLowerCase() === cat.toLowerCase() ? " active" : "");
+          btn.textContent = cat;
+          btn.addEventListener("click", () => {
+            activeProductCategory = cat;
+            renderProductCatalog();
+          });
+          productCategoryFilterRow.appendChild(btn);
+        });
+      } else {
+        productCategoryFilterRow.classList.add("hidden");
+      }
+
+      productsCatalogContainer.replaceChildren();
+      const groups = groupProductsByCategory(onlineProducts, activeProductCategory);
+      const showGroupHeaders = categories.length > 0 && activeProductCategory === "ALL";
+
+      groups.forEach((grp) => {
+        if (showGroupHeaders && grp.category) {
+          const h3 = document.createElement("h3");
+          h3.className = "category-group-title";
+          h3.textContent = grp.category;
+          productsCatalogContainer.appendChild(h3);
+        } else if (showGroupHeaders && groups.length > 1) {
+          const h3 = document.createElement("h3");
+          h3.className = "category-group-title";
+          h3.textContent = "Outros produtos";
+          productsCatalogContainer.appendChild(h3);
+        }
+        const grid = document.createElement("div");
+        grid.className = "services-grid";
+        grp.items.forEach((prod) => grid.appendChild(createProductCardEl(prod)));
+        productsCatalogContainer.appendChild(grid);
+      });
+    }
+
     function renderTeamShowcase() {
       const onlineProfs = getOnlineProfessionals(profile);
       const hasProfs = onlineProfs.length > 0;
@@ -3201,25 +3713,76 @@
 
     function renderWizardServices() {
       const list = Array.isArray(profile?.services) ? profile.services : [];
+      const onlineProducts = getOnlineProducts(profile);
       wizardServicesList.replaceChildren();
 
       if (list.length === 0) {
         const p = document.createElement("p");
         p.className = "step-hint";
-        p.textContent = "Nenhum serviço disponível para agendamento online.";
+        p.textContent = onlineProducts.length > 0
+          ? "Nenhum serviço disponível para agendamento online — você pode pedir os produtos abaixo."
+          : "Nenhum serviço disponível para agendamento online.";
         wizardServicesList.appendChild(p);
-        servicesContinueBtn.disabled = true;
-        return;
+      } else {
+        list.forEach((svc) => {
+          const isSelected = selectedServices.some((s) => String(s.id) === String(svc.id));
+          const photoSrc = sanitizeImageSrc(svc.photoDataUrl);
+
+          const row = document.createElement("button");
+          row.type = "button";
+          row.className = "wizard-service-row" + (isSelected ? " selected" : "");
+          row.setAttribute("aria-pressed", isSelected ? "true" : "false");
+
+          const left = document.createElement("div");
+          left.style.display = "flex";
+          left.style.alignItems = "center";
+          left.style.gap = "12px";
+          left.style.minWidth = "0";
+          left.style.flex = "1";
+
+          if (photoSrc) {
+            const thumb = document.createElement("img");
+            thumb.className = "wizard-service-thumb";
+            thumb.src = photoSrc;
+            thumb.alt = String(svc.name || "Serviço");
+            left.appendChild(thumb);
+          }
+
+          const textWrap = document.createElement("div");
+          textWrap.style.minWidth = "0";
+          const nameEl = document.createElement("div");
+          nameEl.style.fontSize = "14.5px";
+          nameEl.style.fontWeight = "700";
+          nameEl.textContent = String(svc.name || "Serviço").trim();
+          const metaEl = document.createElement("div");
+          metaEl.style.fontSize = "12px";
+          metaEl.style.color = "var(--text-soft)";
+          metaEl.textContent = `${Math.max(5, Number(svc.durationMinutes || 30))} min · ${formatBRL(svc.price)}`;
+          textWrap.appendChild(nameEl);
+          textWrap.appendChild(metaEl);
+          left.appendChild(textWrap);
+
+          const check = document.createElement("span");
+          check.className = "wizard-check";
+          check.setAttribute("aria-hidden", "true");
+          check.textContent = isSelected ? "✓" : "";
+
+          row.appendChild(left);
+          row.appendChild(check);
+          row.addEventListener("click", () => toggleServiceSelection(svc));
+          wizardServicesList.appendChild(row);
+        });
       }
 
-      list.forEach((svc) => {
-        const isSelected = selectedServices.some((s) => String(s.id) === String(svc.id));
-        const photoSrc = sanitizeImageSrc(svc.photoDataUrl);
+      wizardProductsList.replaceChildren();
+      wizardProductsWrap.classList.toggle("hidden", onlineProducts.length === 0);
+      onlineProducts.forEach((prod) => {
+        const qty = getSelectedProductQty(prod.id);
+        const photoSrc = sanitizeImageSrc(prod.photoDataUrl);
+        const maxStock = Math.max(0, Math.round(Number(prod.qty || 0)));
 
-        const row = document.createElement("button");
-        row.type = "button";
-        row.className = "wizard-service-row" + (isSelected ? " selected" : "");
-        row.setAttribute("aria-pressed", isSelected ? "true" : "false");
+        const row = document.createElement("div");
+        row.className = "wizard-product-row" + (qty > 0 ? " selected" : "");
 
         const left = document.createElement("div");
         left.style.display = "flex";
@@ -3232,7 +3795,7 @@
           const thumb = document.createElement("img");
           thumb.className = "wizard-service-thumb";
           thumb.src = photoSrc;
-          thumb.alt = String(svc.name || "Serviço");
+          thumb.alt = String(prod.name || "Produto");
           left.appendChild(thumb);
         }
 
@@ -3241,27 +3804,25 @@
         const nameEl = document.createElement("div");
         nameEl.style.fontSize = "14.5px";
         nameEl.style.fontWeight = "700";
-        nameEl.textContent = String(svc.name || "Serviço").trim();
+        nameEl.textContent = String(prod.name || "Produto").trim();
         const metaEl = document.createElement("div");
         metaEl.style.fontSize = "12px";
         metaEl.style.color = "var(--text-soft)";
-        metaEl.textContent = `${Math.max(5, Number(svc.durationMinutes || 30))} min · ${formatBRL(svc.price)}`;
+        metaEl.textContent = `${formatBRL(prod.price)} · ${maxStock} em estoque`;
         textWrap.appendChild(nameEl);
         textWrap.appendChild(metaEl);
         left.appendChild(textWrap);
 
-        const check = document.createElement("span");
-        check.className = "wizard-check";
-        check.setAttribute("aria-hidden", "true");
-        check.textContent = isSelected ? "✓" : "";
-
         row.appendChild(left);
-        row.appendChild(check);
-        row.addEventListener("click", () => toggleServiceSelection(svc));
-        wizardServicesList.appendChild(row);
+        row.appendChild(createProductQtyControlEl(prod, true));
+        wizardProductsList.appendChild(row);
       });
 
-      servicesContinueBtn.disabled = selectedServices.length === 0;
+      const hasAnySelection = selectedServices.length > 0 || selectedProducts.length > 0;
+      servicesContinueBtn.disabled = !hasAnySelection;
+      servicesContinueBtn.textContent = isProductOrderMode()
+        ? "Pedir produtos para retirada →"
+        : "Continuar →";
     }
 
     function renderProfessionals() {
@@ -3533,16 +4094,19 @@
     }
 
     function buildSummaryDom(includeClientDetails = false) {
-      const { count, totalDuration, totalPrice } = getServiceTotals(selectedServices);
+      const { count, totalDuration, totalPrice: servicesPrice } = getServiceTotals(selectedServices);
+      const { totalUnits: prodUnits, totalPrice: productsPrice } = getProductCartTotals(selectedProducts);
+      const grandTotal = Number((servicesPrice + productsPrice).toFixed(2));
+      const productOnly = count === 0 && prodUnits > 0;
       const wrap = document.createElement("div");
       wrap.style.display = "flex";
       wrap.style.flexDirection = "column";
       wrap.style.gap = "9px";
 
-      if (count === 0) {
+      if (count === 0 && prodUnits === 0) {
         const p = document.createElement("p");
         p.className = "step-hint";
-        p.textContent = "Selecione um ou mais serviços para iniciar seu agendamento.";
+        p.textContent = "Selecione um ou mais serviços ou produtos para iniciar.";
         wrap.appendChild(p);
         return wrap;
       }
@@ -3556,20 +4120,35 @@
         );
       });
 
-      const onlineProfs = getOnlineProfessionals(profile);
-      if (onlineProfs.length > 0) {
-        const profName = selectedProfessional ? selectedProfessional.name.trim() : "Sem preferência";
-        wrap.appendChild(createSummaryRow("Profissional", profName));
-      }
+      selectedProducts.forEach((prod) => {
+        const q = Math.max(1, Math.round(Number(prod.qty || 1)));
+        const unit = Math.max(0, Number(prod.unitPrice ?? prod.price ?? 0));
+        wrap.appendChild(
+          createSummaryRow(
+            q > 1 ? `${q}× ${prod.name}` : prod.name,
+            formatBRL(unit * q)
+          )
+        );
+      });
 
-      if (selectedDate && selectedTime) {
-        const [y, m, d] = selectedDate.split("-");
-        const dObj = parseIsoDate(selectedDate);
-        const dayStr = `${WEEKDAY_NAMES_FULL[dObj.getDay()]}, ${d}/${m}/${y} às ${selectedTime}`;
-        wrap.appendChild(createSummaryRow("Data e horário", dayStr));
-      } else if (selectedDate) {
-        const [y, m, d] = selectedDate.split("-");
-        wrap.appendChild(createSummaryRow("Data escolhida", `${d}/${m}/${y}`));
+      if (productOnly) {
+        wrap.appendChild(createSummaryRow("Modalidade", "Pedido avulso para retirada"));
+      } else {
+        const onlineProfs = getOnlineProfessionals(profile);
+        if (onlineProfs.length > 0) {
+          const profName = selectedProfessional ? selectedProfessional.name.trim() : "Sem preferência";
+          wrap.appendChild(createSummaryRow("Profissional", profName));
+        }
+
+        if (selectedDate && selectedTime) {
+          const [y, m, d] = selectedDate.split("-");
+          const dObj = parseIsoDate(selectedDate);
+          const dayStr = `${WEEKDAY_NAMES_FULL[dObj.getDay()]}, ${d}/${m}/${y} às ${selectedTime}`;
+          wrap.appendChild(createSummaryRow("Data e horário", dayStr));
+        } else if (selectedDate) {
+          const [y, m, d] = selectedDate.split("-");
+          wrap.appendChild(createSummaryRow("Data escolhida", `${d}/${m}/${y}`));
+        }
       }
 
       if (includeClientDetails) {
@@ -3585,7 +4164,13 @@
       div.className = "summary-divider";
       wrap.appendChild(div);
 
-      wrap.appendChild(createSummaryRow("Duração total", `${totalDuration} min`));
+      if (count > 0) {
+        wrap.appendChild(createSummaryRow("Duração total", `${totalDuration} min`));
+      }
+      if (count > 0 && prodUnits > 0) {
+        wrap.appendChild(createSummaryRow("Serviços", formatBRL(servicesPrice)));
+        wrap.appendChild(createSummaryRow("Produtos", formatBRL(productsPrice)));
+      }
 
       const totalRow = document.createElement("div");
       totalRow.className = "summary-total-row";
@@ -3593,7 +4178,7 @@
       tl.textContent = "Total estimado";
       const tv = document.createElement("span");
       tv.className = "summary-total-price";
-      tv.textContent = formatBRL(totalPrice);
+      tv.textContent = formatBRL(grandTotal);
       totalRow.appendChild(tl);
       totalRow.appendChild(tv);
       wrap.appendChild(totalRow);
@@ -3607,13 +4192,25 @@
         reviewSummaryBox.replaceChildren(buildSummaryDom(true));
       }
 
-      const { count, totalDuration, totalPrice } = getServiceTotals(selectedServices);
+      const { count, totalDuration, totalPrice: servicesPrice } = getServiceTotals(selectedServices);
+      const { totalUnits: prodUnits, totalPrice: productsPrice } = getProductCartTotals(selectedProducts);
+      const grandTotal = Number((servicesPrice + productsPrice).toFixed(2));
       const isSuccessVisible = !successBox.classList.contains("hidden");
-      const shouldShowMobileBar = profile && count > 0 && !isSuccessVisible;
+      const shouldShowMobileBar = profile && (count > 0 || prodUnits > 0) && !isSuccessVisible;
       mobileSummaryBar.classList.toggle("hidden", !shouldShowMobileBar);
       if (shouldShowMobileBar) {
-        mobileBarTitle.textContent = count === 1 ? selectedServices[0].name.trim() : `${count} serviços selecionados`;
-        mobileBarSub.textContent = `${totalDuration} min · ${formatBRL(totalPrice)} · Toque para detalhes`;
+        if (count === 0 && prodUnits > 0) {
+          mobileBarTitle.textContent = prodUnits === 1 && selectedProducts.length === 1
+            ? selectedProducts[0].name
+            : `${prodUnits} ${prodUnits === 1 ? "produto" : "produtos"} para retirada`;
+          mobileBarSub.textContent = `${formatBRL(grandTotal)} · Toque para detalhes`;
+        } else if (prodUnits > 0) {
+          mobileBarTitle.textContent = `${count} serv. + ${prodUnits} prod.`;
+          mobileBarSub.textContent = `${totalDuration} min · ${formatBRL(grandTotal)} · Toque para detalhes`;
+        } else {
+          mobileBarTitle.textContent = count === 1 ? selectedServices[0].name.trim() : `${count} serviços selecionados`;
+          mobileBarSub.textContent = `${totalDuration} min · ${formatBRL(grandTotal)} · Toque para detalhes`;
+        }
         mobileExpandedPanel.replaceChildren(buildSummaryDom(currentStepKey === "review"));
         mobileExpandedPanel.classList.toggle("hidden", !mobileSummaryExpanded);
         mobileBarCta.textContent = currentStepKey === "review" ? "Ir para revisão ↑" : "Avançar →";
@@ -3621,7 +4218,7 @@
     }
 
     function renderStepper() {
-      const steps = getBookingStepSequence(profile);
+      const steps = getBookingStepSequence(profile, selectedServices, selectedProducts);
       const activeIdx = steps.findIndex((s) => s.key === currentStepKey);
       stepperNav.replaceChildren();
       steps.forEach((step, idx) => {
@@ -3648,13 +4245,32 @@
       });
     }
 
+    function refreshConfirmationCopyForCurrentMode() {
+      const confirmCopy = getConfirmationCopy(profile, isProductOrderMode());
+      if (reviewStepHint) reviewStepHint.textContent = confirmCopy.stepHint;
+      if (submitBtn && !isSubmittingBooking) submitBtn.textContent = confirmCopy.submitLabel;
+      if (detailsContinueBtn) {
+        detailsContinueBtn.textContent = isProductOrderMode() ? "Revisar pedido →" : "Revisar agendamento →";
+      }
+      if (bookingSectionTitle && bookingSectionSub) {
+        if (isProductOrderMode()) {
+          bookingSectionTitle.textContent = "Finalize seu pedido";
+          bookingSectionSub.textContent = "Retirada avulsa no estabelecimento sem necessidade de agendar horário.";
+        } else {
+          bookingSectionTitle.textContent = "Agende seu horário";
+          bookingSectionSub.textContent = "Escolha os detalhes em etapas rápidas com disponibilidade em tempo real.";
+        }
+      }
+    }
+
     function goToStep(stepKey, shouldScroll = true) {
-      const steps = getBookingStepSequence(profile);
+      const steps = getBookingStepSequence(profile, selectedServices, selectedProducts);
       if (!steps.some((s) => s.key === stepKey)) {
         stepKey = steps[0].key;
       }
       currentStepKey = stepKey;
       renderStepper();
+      refreshConfirmationCopyForCurrentMode();
 
       stepPanelServices.classList.toggle("hidden", stepKey !== "services");
       stepPanelProfessional.classList.toggle("hidden", stepKey !== "professional");
@@ -3826,10 +4442,11 @@
 
         renderHeroAndHeader();
         renderServiceCatalog();
+        renderProductCatalog();
         renderTeamShowcase();
         renderFooterAndGallery();
 
-        const confirmCopy = getConfirmationCopy(profile);
+        const confirmCopy = getConfirmationCopy(profile, isProductOrderMode());
         if (reviewStepHint) reviewStepHint.textContent = confirmCopy.stepHint;
         if (submitBtn && !isSubmittingBooking) submitBtn.textContent = confirmCopy.submitLabel;
         if (successTitleEl) successTitleEl.textContent = confirmCopy.successTitle;
@@ -3837,16 +4454,18 @@
 
         if (currentStepKey === "review" || currentStepKey === "details") {
           const { totalDuration } = getServiceTotals(selectedServices);
-          if (selectedServices.length === 0) {
+          if (selectedServices.length === 0 && selectedProducts.length === 0) {
             goToStep("services", false);
             return;
           }
-          if (!selectedDate || !selectedTime || !isSpecificSlotFree(profile, selectedDate, selectedTime, totalDuration, selectedProfessional, localOptimisticBusy)) {
-            selectedTime = "";
-            slotsLiveAlert.textContent = "Este horário acabou de ser ocupado. Escolha outro horário livre.";
-            slotsLiveAlert.classList.remove("hidden");
-            goToStep("datetime", false);
-            return;
+          if (selectedServices.length > 0) {
+            if (!selectedDate || !selectedTime || !isSpecificSlotFree(profile, selectedDate, selectedTime, totalDuration, selectedProfessional, localOptimisticBusy)) {
+              selectedTime = "";
+              slotsLiveAlert.textContent = "Este horário acabou de ser ocupado. Escolha outro horário livre.";
+              slotsLiveAlert.classList.remove("hidden");
+              goToStep("datetime", false);
+              return;
+            }
           }
         }
 
@@ -3863,8 +4482,11 @@
 
     // Event bindings
     servicesContinueBtn.addEventListener("click", () => {
-      if (selectedServices.length === 0) return;
-      if (shouldAutoSkipProfessionalStep(profile)) {
+      if (selectedServices.length === 0 && selectedProducts.length === 0) return;
+      if (isProductOrderMode()) {
+        detailsError.classList.add("hidden");
+        goToStep("details", false);
+      } else if (shouldAutoSkipProfessionalStep(profile)) {
         goToStep("datetime", false);
       } else {
         goToStep("professional", false);
@@ -3907,7 +4529,9 @@
       if (formatted) clientPhoneInput.value = formatted;
     });
 
-    detailsBackBtn.addEventListener("click", () => goToStep("datetime", false));
+    detailsBackBtn.addEventListener("click", () => {
+      goToStep(isProductOrderMode() ? "services" : "datetime", false);
+    });
     detailsContinueBtn.addEventListener("click", () => {
       detailsError.classList.add("hidden");
       const name = clientNameInput.value.trim();
@@ -3935,7 +4559,7 @@
 
     mobileBarCta.addEventListener("click", () => {
       mobileSummaryExpanded = false;
-      if (currentStepKey === "services" && selectedServices.length > 0) {
+      if (currentStepKey === "services" && (selectedServices.length > 0 || selectedProducts.length > 0)) {
         servicesContinueBtn.click();
       } else if (currentStepKey === "professional") {
         profContinueBtn.click();
@@ -3960,6 +4584,7 @@
       e.preventDefault();
       if (isSubmittingBooking) return;
       formError.classList.add("hidden");
+      servicesStockAlert.classList.add("hidden");
 
       if (document.getElementById("honeypotWebsite").value.trim() !== "") return;
 
@@ -3971,7 +4596,13 @@
         return;
       }
 
-      if (selectedServices.length === 0 || !selectedDate || !selectedTime) {
+      if (selectedServices.length === 0 && selectedProducts.length === 0) {
+        formError.textContent = "Selecione ao menos um serviço ou produto para continuar.";
+        formError.classList.remove("hidden");
+        return;
+      }
+
+      if (selectedServices.length > 0 && (!selectedDate || !selectedTime)) {
         formError.textContent = "Selecione os serviços, a data e o horário desejado.";
         formError.classList.remove("hidden");
         return;
@@ -3986,9 +4617,12 @@
         return;
       }
 
+      const productOnlySubmit = isProductOrderMode();
       isSubmittingBooking = true;
       submitBtn.disabled = true;
-      submitBtn.textContent = "Validando horário no servidor...";
+      submitBtn.textContent = productOnlySubmit
+        ? "Validando estoque no servidor..."
+        : "Validando horário no servidor...";
 
       try {
         const docRef = doc(db, "public_booking", slug);
@@ -4022,33 +4656,41 @@
           throw new Error("Tempo limite excedido ao conectar ao servidor.");
         }
 
-        reconcileSelectionsWithProfile();
-        if (selectedServices.length === 0) {
-          formError.textContent = "Os serviços selecionados foram atualizados. Escolha novamente para continuar.";
-          formError.classList.remove("hidden");
-          goToStep("services", false);
+        const stockMessages = reconcileSelectionsWithProfile();
+        if (stockMessages.length > 0 || (selectedServices.length === 0 && selectedProducts.length === 0)) {
+          renderServiceCatalog();
+          renderProductCatalog();
+          servicesStockAlert.textContent = stockMessages.length > 0
+            ? stockMessages.join(" ")
+            : "Os itens selecionados foram atualizados. Revise antes de continuar.";
+          servicesStockAlert.classList.remove("hidden");
+          goToStep("services", true);
           return;
         }
 
-        const { totalDuration } = getServiceTotals(selectedServices);
-        if (!isSpecificSlotFree(profile, selectedDate, selectedTime, totalDuration, selectedProfessional, localOptimisticBusy)) {
-          selectedTime = "";
-          slotsLiveAlert.textContent = "Este horário acabou de ser ocupado. Por favor, escolha outro horário livre.";
-          slotsLiveAlert.classList.remove("hidden");
-          goToStep("datetime", true);
-          return;
+        const nowProductOnly = isProductOrderMode();
+        if (!nowProductOnly) {
+          const { totalDuration } = getServiceTotals(selectedServices);
+          if (!isSpecificSlotFree(profile, selectedDate, selectedTime, totalDuration, selectedProfessional, localOptimisticBusy)) {
+            selectedTime = "";
+            slotsLiveAlert.textContent = "Este horário acabou de ser ocupado. Por favor, escolha outro horário livre.";
+            slotsLiveAlert.classList.remove("hidden");
+            goToStep("datetime", true);
+            return;
+          }
         }
 
-        const confirmCopy = getConfirmationCopy(profile);
+        const confirmCopy = getConfirmationCopy(profile, nowProductOnly);
         submitBtn.textContent = confirmCopy.submittingLabel;
 
         const payload = buildBookingRequestPayload({
           slug,
           profile,
           selectedServices,
+          selectedProducts,
           selectedProfessional,
-          selectedDate,
-          selectedTime,
+          selectedDate: nowProductOnly ? "" : selectedDate,
+          selectedTime: nowProductOnly ? "" : selectedTime,
           clientName,
           clientPhone,
           notes,
@@ -4065,7 +4707,7 @@
 
         let finalConfirmCopy = confirmCopy;
         if (confirmCopy.isAutoConfirm) {
-          let apiOutcome = resolveAutoConfirmApiOutcome(0, null);
+          let apiOutcome = resolveAutoConfirmApiOutcome(0, null, nowProductOnly);
           try {
             const apiResponse = await withTimeout(
               fetch("/api/auto-confirm", {
@@ -4074,7 +4716,7 @@
                 body: JSON.stringify({ slug, requestId: requestDocRef.id })
               }),
               10000,
-              "Tempo limite excedido ao confirmar na agenda."
+              "Tempo limite excedido ao confirmar."
             );
             let apiData = null;
             try {
@@ -4082,9 +4724,28 @@
             } catch (_) {
               apiData = null;
             }
-            apiOutcome = resolveAutoConfirmApiOutcome(apiResponse.status, apiData);
+            apiOutcome = resolveAutoConfirmApiOutcome(apiResponse.status, apiData, nowProductOnly);
           } catch (_) {
-            apiOutcome = resolveAutoConfirmApiOutcome(0, null);
+            apiOutcome = resolveAutoConfirmApiOutcome(0, null, nowProductOnly);
+          }
+
+          if (apiOutcome.outcome === "stock_conflict") {
+            try {
+              const latestSnap = await withTimeout(getDocFromServer(docRef), 5000, "");
+              if (latestSnap && latestSnap.exists() && latestSnap.data()) {
+                profile = latestSnap.data();
+                localOptimisticBusy = reconcileLocalOptimisticBusy(localOptimisticBusy, profile?.busySlots);
+              }
+            } catch (_) {
+              // ignore refresh failure
+            }
+            reconcileSelectionsWithProfile();
+            renderServiceCatalog();
+            renderProductCatalog();
+            servicesStockAlert.textContent = apiOutcome.message;
+            servicesStockAlert.classList.remove("hidden");
+            goToStep("services", true);
+            return;
           }
 
           if (apiOutcome.outcome === "conflict") {
@@ -4106,14 +4767,16 @@
           finalConfirmCopy = apiOutcome.copy;
         }
 
-        localOptimisticBusy.push({
-          date: selectedDate,
-          startTime: minutesToTime(timeToMinutes(selectedTime)),
-          durationMinutes: payload.durationMinutes,
-          professionalId: selectedProfessional ? String(selectedProfessional.id).trim() : "",
-          seenOnServer: false,
-          createdAtMs: Date.now()
-        });
+        if (!nowProductOnly && selectedDate && selectedTime) {
+          localOptimisticBusy.push({
+            date: selectedDate,
+            startTime: minutesToTime(timeToMinutes(selectedTime)),
+            durationMinutes: payload.durationMinutes,
+            professionalId: selectedProfessional ? String(selectedProfessional.id).trim() : "",
+            seenOnServer: false,
+            createdAtMs: Date.now()
+          });
+        }
         localStorage.setItem(cooldownKey, String(Date.now()));
 
         if (successTitleEl) successTitleEl.textContent = finalConfirmCopy.successTitle;
@@ -4135,17 +4798,17 @@
       } catch (err) {
         console.error(err);
         if (err && err.code === "permission-denied") {
-          formError.textContent = "Agendamento não permitido no momento. Atualize a página e tente novamente.";
+          formError.textContent = "Solicitação não permitida no momento. Atualize a página e tente novamente.";
         } else if (err && typeof err.message === "string" && err.message.includes("Tempo limite")) {
           formError.textContent = "A conexão demorou para responder. Verifique sua internet e tente novamente.";
         } else {
-          formError.textContent = "Não foi possível confirmar o agendamento agora. Tente novamente em instantes.";
+          formError.textContent = "Não foi possível confirmar agora. Tente novamente em instantes.";
         }
         formError.classList.remove("hidden");
       } finally {
         isSubmittingBooking = false;
         submitBtn.disabled = false;
-        submitBtn.textContent = getConfirmationCopy(profile).submitLabel;
+        submitBtn.textContent = getConfirmationCopy(profile, isProductOrderMode()).submitLabel;
       }
     });
 
@@ -4156,8 +4819,11 @@
       clientNameInput.value = "";
       clientPhoneInput.value = "";
       clientNotesInput.value = "";
+      selectedProducts = [];
       selectedTime = "";
       slotsLiveAlert.classList.add("hidden");
+      servicesStockAlert.classList.add("hidden");
+      renderProductCatalog();
       goToStep("services", true);
     });
 

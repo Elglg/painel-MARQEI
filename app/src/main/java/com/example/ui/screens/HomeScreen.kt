@@ -184,11 +184,11 @@ fun HomeScreen(
             if (entries.isEmpty()) {
                 val key = appt.service.ifBlank { "Serviço" }
                 val current = serviceStatsMap[key] ?: (0 to 0.0)
-                serviceStatsMap[key] = (current.first + 1) to (current.second + appt.value)
+                serviceStatsMap[key] = (current.first + 1) to (current.second + appt.servicesOnlyValue())
             } else if (entries.size == 1) {
                 val key = entries[0].name.ifBlank { "Serviço" }
                 val current = serviceStatsMap[key] ?: (0 to 0.0)
-                serviceStatsMap[key] = (current.first + 1) to (current.second + appt.value)
+                serviceStatsMap[key] = (current.first + 1) to (current.second + appt.servicesOnlyValue())
             } else {
                 entries.forEach { entry ->
                     val key = entry.name.ifBlank { "Serviço" }

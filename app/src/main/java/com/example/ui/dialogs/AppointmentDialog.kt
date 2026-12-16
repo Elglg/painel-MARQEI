@@ -33,7 +33,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -53,6 +55,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -72,10 +75,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.Appointment
+import com.example.data.model.AppointmentProductEntry
 import com.example.data.model.AppointmentServiceEntry
 import com.example.data.model.Client
+import com.example.data.model.Product
 import com.example.data.model.Professional
 import com.example.data.model.ServiceItem
+import com.example.ui.components.StaffAvatar
 import com.example.ui.theme.AppBorder
 import com.example.ui.theme.OrangeDeep
 import com.example.ui.theme.OrangePrimary
@@ -152,6 +158,25 @@ fun AppointmentDialog(
         professionalId: String?,
         professionalNameSnapshot: String,
         commissionPercent: Double?
+    ) -> Boolean)? = null,
+    products: List<Product> = emptyList(),
+    onSaveWithProductsAndBusinessDetails: ((
+        id: String?,
+        clientId: String,
+        service: String,
+        servicesJson: String,
+        productsJson: String,
+        date: String,
+        time: String,
+        duration: Int,
+        value: Double,
+        notes: String,
+        repeat: Boolean,
+        repeatFreqDays: Int,
+        repeatCount: Int,
+        professionalId: String?,
+        professionalNameSnapshot: String,
+        commissionPercent: Double?
     ) -> Boolean)? = null
 ) {
     val context = LocalContext.current
@@ -191,6 +216,26 @@ fun AppointmentDialog(
     }
     var pendingDuplicateService by remember { mutableStateOf<ServiceItem?>(null) }
 
+    val availableRetailProducts = remember(products) {
+        products.filter { it.forSale }
+            .sortedWith(
+                compareByDescending<Product> { it.qty > 0 }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name.trim() }
+            )
+    }
+    val initialDeductedByProductId = remember(appointment?.id) {
+        if (appointment?.stockDeducted == true) {
+            appointment.resolvedProducts()
+                .groupBy { it.productId }
+                .mapValues { (_, items) -> items.sumOf { it.qty.coerceAtLeast(0) } }
+        } else {
+            emptyMap()
+        }
+    }
+    var selectedProducts by remember(appointment?.id) {
+        mutableStateOf(appointment?.resolvedProducts() ?: emptyList())
+    }
+
     var date by remember(appointment?.id, defaultDate) { mutableStateOf(appointment?.date ?: defaultDate) }
     val normalizedInitialTime = remember(appointment?.id, defaultTime) {
         val raw = (appointment?.time ?: defaultTime).trim()
@@ -217,25 +262,44 @@ fun AppointmentDialog(
 
     val applyServicesList: (List<AppointmentServiceEntry>) -> Unit = { updatedList ->
         selectedServices = updatedList
+        val productsSum = selectedProducts.sumOf { it.lineTotal }
         if (updatedList.isNotEmpty()) {
-            val totalValue = updatedList.sumOf { it.price.coerceAtLeast(0.0) }
+            val totalValue = updatedList.sumOf { it.price.coerceAtLeast(0.0) } + productsSum
             val totalMins = updatedList.sumOf { it.durationMinutes.coerceAtLeast(5) }.coerceAtLeast(5)
             priceText = String.format(Locale.US, "%.2f", totalValue)
             durationHours = (totalMins / 60).toString()
             durationMinutes = (totalMins % 60).toString()
         } else {
-            priceText = ""
+            priceText = if (productsSum > 0.0) String.format(Locale.US, "%.2f", productsSum) else ""
             durationHours = "1"
             durationMinutes = "0"
         }
     }
 
+    val applyProductsList: (List<AppointmentProductEntry>) -> Unit = { updatedProducts ->
+        val oldProductsTotal = selectedProducts.sumOf { it.lineTotal }
+        val newProductsTotal = updatedProducts.sumOf { it.lineTotal }
+        selectedProducts = updatedProducts
+        val currentPrice = priceText.parseFiniteDoubleOrDefault(0.0).coerceAtLeast(0.0)
+        val servicesBase = if (selectedServices.isNotEmpty()) {
+            selectedServices.sumOf { it.price.coerceAtLeast(0.0) }
+        } else {
+            (currentPrice - oldProductsTotal).coerceAtLeast(0.0)
+        }
+        val nextTotal = (servicesBase + newProductsTotal).coerceAtLeast(0.0)
+        priceText = if (nextTotal > 0.0 || selectedServices.isNotEmpty() || updatedProducts.isNotEmpty()) {
+            String.format(Locale.US, "%.2f", nextTotal)
+        } else ""
+    }
+
     var clientMenuExpanded by remember { mutableStateOf(false) }
     var serviceMenuExpanded by remember { mutableStateOf(false) }
+    var productMenuExpanded by remember { mutableStateOf(false) }
     var clientSearchQuery by remember { mutableStateOf("") }
 
     val clientMenuScrollState = rememberScrollState()
     val serviceMenuScrollState = rememberScrollState()
+    val productMenuScrollState = rememberScrollState()
 
     val filteredClients = remember(sortedClients, clientSearchQuery) {
         val q = clientSearchQuery.trim()
@@ -823,6 +887,285 @@ fun AppointmentDialog(
                 )
             }
 
+            if (availableRetailProducts.isNotEmpty() || selectedProducts.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("appointment_products_section"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    border = BorderStroke(1.dp, AppBorder),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.ShoppingBag,
+                                    contentDescription = null,
+                                    tint = OrangeDeep,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Produtos adicionais",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary
+                                    )
+                                )
+                                if (selectedProducts.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(OrangeSoft)
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "${selectedProducts.sumOf { it.qty }}",
+                                            fontWeight = FontWeight.Bold,
+                                            color = OrangeDeep,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+                            }
+                            if (selectedProducts.isNotEmpty()) {
+                                Text(
+                                    text = "R$ ${String.format(Locale.getDefault(), "%.2f", selectedProducts.sumOf { it.lineTotal })}",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = OrangeDeep,
+                                    fontSize = 13.5.sp
+                                )
+                            }
+                        }
+
+                        if (selectedProducts.isEmpty()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Anexe produtos de venda sem alterar a duração do horário",
+                                fontSize = 12.sp,
+                                color = TextSoft
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("selected_products_list"),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                selectedProducts.forEachIndexed { index, entry ->
+                                    val catalogProduct = products.find { it.id == entry.productId }
+                                    val maxQty = if (catalogProduct != null) {
+                                        (catalogProduct.qty + (initialDeductedByProductId[entry.productId] ?: 0)).coerceAtLeast(entry.qty)
+                                    } else {
+                                        entry.qty
+                                    }
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("selected_product_card_$index"),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                                        border = BorderStroke(1.dp, AppBorder),
+                                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text(
+                                                    text = entry.name,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = TextPrimary,
+                                                    fontSize = 14.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "R$ ${String.format(Locale.getDefault(), "%.2f", entry.unitPrice)} un · Subtotal R$ ${String.format(Locale.getDefault(), "%.2f", entry.lineTotal)}",
+                                                    fontSize = 12.sp,
+                                                    color = TextSoft
+                                                )
+                                            }
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .size(32.dp)
+                                                        .clip(CircleShape)
+                                                        .background(OrangeSoft)
+                                                        .clickable {
+                                                            val next = entry.qty - 1
+                                                            val updated = if (next <= 0) {
+                                                                selectedProducts.filterIndexed { i, _ -> i != index }
+                                                            } else {
+                                                                selectedProducts.mapIndexed { i, item ->
+                                                                    if (i == index) item.copy(qty = next) else item
+                                                                }
+                                                            }
+                                                            applyProductsList(updated)
+                                                        }
+                                                        .testTag("appt_product_dec_$index"),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Remove,
+                                                        contentDescription = "Diminuir ${entry.name}",
+                                                        tint = OrangeDeep,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+
+                                                Text(
+                                                    text = "${entry.qty}",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 14.sp,
+                                                    color = TextPrimary,
+                                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                                )
+
+                                                val canIncrement = entry.qty < maxQty
+                                                Box(
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .size(32.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (canIncrement) OrangePrimary else Color(0xFFF3F4F6))
+                                                        .clickable(enabled = canIncrement) {
+                                                            val updated = selectedProducts.mapIndexed { i, item ->
+                                                                if (i == index) item.copy(qty = (item.qty + 1).coerceAtMost(maxQty)) else item
+                                                            }
+                                                            applyProductsList(updated)
+                                                        }
+                                                        .testTag("appt_product_inc_$index"),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Add,
+                                                        contentDescription = "Aumentar ${entry.name}",
+                                                        tint = if (canIncrement) Color.White else TextSoft,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(1.2.dp, OrangePrimary, RoundedCornerShape(12.dp))
+                                    .background(Color.White)
+                                    .clickable { productMenuExpanded = true }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                                    .testTag("add_product_dropdown_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (selectedProducts.isEmpty()) "+ Adicionar produto" else "+ Adicionar outro produto",
+                                    fontWeight = FontWeight.Bold,
+                                    color = OrangeDeep,
+                                    fontSize = 14.sp
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = productMenuExpanded,
+                                onDismissRequest = { productMenuExpanded = false },
+                                scrollState = productMenuScrollState,
+                                modifier = Modifier
+                                    .fillMaxWidth(0.85f)
+                                    .heightIn(max = 260.dp)
+                            ) {
+                                if (availableRetailProducts.isEmpty()) {
+                                    DropdownMenuItem(
+                                        text = { Text("Nenhum produto de venda cadastrado", color = TextSoft) },
+                                        onClick = { productMenuExpanded = false }
+                                    )
+                                } else {
+                                    availableRetailProducts.forEach { prod ->
+                                        val existingIdx = selectedProducts.indexOfFirst { it.productId == prod.id }
+                                        val currentSelectedQty = if (existingIdx >= 0) selectedProducts[existingIdx].qty else 0
+                                        val maxAllowed = prod.qty + (initialDeductedByProductId[prod.id] ?: 0)
+                                        val canAdd = currentSelectedQty < maxAllowed && maxAllowed > 0
+                                        DropdownMenuItem(
+                                            modifier = Modifier.testTag("product_dropdown_item_${prod.id}"),
+                                            enabled = canAdd,
+                                            text = {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                        Text(
+                                                            text = prod.name,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = if (canAdd) TextPrimary else TextSoft
+                                                        )
+                                                        Text(
+                                                            text = if (maxAllowed <= 0) "Esgotado" else "Disponível: $maxAllowed un",
+                                                            fontSize = 11.5.sp,
+                                                            color = if (maxAllowed <= 0) RedDanger else TextSoft
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = "R$ ${String.format(Locale.getDefault(), "%.2f", prod.price)}",
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (canAdd) OrangeDeep else TextSoft
+                                                    )
+                                                }
+                                            },
+                                            onClick = {
+                                                productMenuExpanded = false
+                                                if (canAdd) {
+                                                    val updated = if (existingIdx >= 0) {
+                                                        selectedProducts.mapIndexed { idx, item ->
+                                                            if (idx == existingIdx) item.copy(qty = (item.qty + 1).coerceAtMost(maxAllowed))
+                                                            else item
+                                                        }
+                                                    } else {
+                                                        selectedProducts + AppointmentProductEntry(
+                                                            productId = prod.id,
+                                                            name = prod.name.trim(),
+                                                            unitPrice = prod.price.coerceAtLeast(0.0),
+                                                            qty = 1
+                                                        )
+                                                    }
+                                                    applyProductsList(updated)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(20.dp))
 
             // Quando será o serviço?
@@ -1128,11 +1471,13 @@ fun AppointmentDialog(
                                     .testTag("prof_chip_${prof.id}"),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isSelected) Color.White else dotColor)
+                                StaffAvatar(
+                                    name = prof.name,
+                                    colorHex = prof.colorHex,
+                                    photoBase64 = prof.photoBase64,
+                                    size = 22.dp,
+                                    borderWidth = 1.5.dp,
+                                    borderColorOverride = if (isSelected) Color.White else null
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
@@ -1146,7 +1491,8 @@ fun AppointmentDialog(
                     }
 
                     if (selectedProfessionalId != null || commissionText.isNotBlank()) {
-                        val previewGross = priceText.parseFiniteDoubleOrDefault(0.0).coerceAtLeast(0.0)
+                        val productsSum = selectedProducts.sumOf { it.lineTotal }
+                        val previewGross = (priceText.parseFiniteDoubleOrDefault(0.0) - productsSum).coerceAtLeast(0.0)
                         val previewPct = commissionText.parseFiniteDoubleOrDefault(
                             selectedProfessional?.commissionPercent ?: 0.0
                         ).coerceIn(0.0, 100.0)
@@ -1176,7 +1522,11 @@ fun AppointmentDialog(
                             )
                         )
                         Text(
-                            text = "Comissão estimada: R$ ${String.format(Locale.getDefault(), "%.2f", previewCommission)}",
+                            text = if (productsSum > 0.0) {
+                                "Comissão estimada: R$ ${String.format(Locale.getDefault(), "%.2f", previewCommission)} (sobre R$ ${String.format(Locale.getDefault(), "%.2f", previewGross)} de serviços)"
+                            } else {
+                                "Comissão estimada: R$ ${String.format(Locale.getDefault(), "%.2f", previewCommission)}"
+                            },
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = OrangeDeep,
@@ -1321,7 +1671,29 @@ fun AppointmentDialog(
                             ?: selectedProfessional?.commissionPercent
                     } else null
 
-                    if (onSaveWithBusinessDetails != null) {
+                    val encodedProductsJson = Appointment.encodeProducts(selectedProducts)
+
+                    if (onSaveWithProductsAndBusinessDetails != null) {
+                        val saved = onSaveWithProductsAndBusinessDetails(
+                            appointment?.id,
+                            client.id,
+                            serviceName,
+                            encodedServicesJson,
+                            encodedProductsJson,
+                            date,
+                            time,
+                            totalDurationMinutes,
+                            parsedPrice,
+                            notes,
+                            repeat,
+                            repeatFreqDays,
+                            repeatCount,
+                            selectedProfessionalId,
+                            resolvedProfName,
+                            resolvedCommissionPercent
+                        )
+                        if (saved) onDismiss()
+                    } else if (onSaveWithBusinessDetails != null) {
                         val saved = onSaveWithBusinessDetails(
                             appointment?.id,
                             client.id,

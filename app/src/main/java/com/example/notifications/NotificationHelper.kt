@@ -717,7 +717,9 @@ object NotificationHelper {
         serviceName: String,
         date: String,
         time: String,
-        targetUserUid: String
+        targetUserUid: String,
+        isProductOrder: Boolean = false,
+        productsSummary: String = ""
     ): Boolean {
         if (targetUserUid.isBlank() || requestId.isBlank()) return false
         return try {
@@ -744,9 +746,27 @@ object NotificationHelper {
             )
 
             val dateFormatted = com.example.util.BookingLinkUtils.formatIsoDateShort(date)
-            val title = "📅 Nova solicitação de agendamento"
-            val subtitle = "$clientName pediu $serviceName em $dateFormatted às $time"
-            val bigText = "$clientName enviou uma solicitação pelo seu link de agendamento.\nServiço: $serviceName\nHorário pedido: $dateFormatted às $time\nToque para aprovar ou recusar."
+            val cleanProducts = productsSummary.trim()
+            val title = if (isProductOrder) {
+                "🛍️ Novo pedido de produto"
+            } else {
+                "📅 Nova solicitação de agendamento"
+            }
+            val subtitle = if (isProductOrder) {
+                val itemsText = cleanProducts.ifBlank { serviceName.ifBlank { "Produtos selecionados" } }
+                "$clientName pediu $itemsText (retirada)"
+            } else if (cleanProducts.isNotEmpty()) {
+                "$clientName pediu $serviceName + produtos em $dateFormatted às $time"
+            } else {
+                "$clientName pediu $serviceName em $dateFormatted às $time"
+            }
+            val bigText = if (isProductOrder) {
+                val itemsText = cleanProducts.ifBlank { serviceName.ifBlank { "Produtos selecionados" } }
+                "$clientName enviou um pedido avulso de produtos pelo seu link.\nItens: $itemsText\nToque para aprovar e dar baixa no estoque."
+            } else {
+                val prodLine = if (cleanProducts.isNotEmpty()) "\nProdutos: $cleanProducts" else ""
+                "$clientName enviou uma solicitação pelo seu link de agendamento.\nServiço: $serviceName$prodLine\nHorário pedido: $dateFormatted às $time\nToque para aprovar ou recusar."
+            }
 
             val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
@@ -779,7 +799,9 @@ object NotificationHelper {
         serviceName: String,
         date: String,
         time: String,
-        targetUserUid: String
+        targetUserUid: String,
+        isProductOrder: Boolean = false,
+        productsSummary: String = ""
     ): Boolean {
         if (targetUserUid.isBlank() || requestId.isBlank()) return false
         return try {
@@ -796,7 +818,11 @@ object NotificationHelper {
             val resolvedApptId = appointmentId?.takeIf { it.isNotBlank() } ?: "auto_$requestId"
             val openAppIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra("target_appointment_id", resolvedApptId)
+                if (isProductOrder) {
+                    putExtra(EXTRA_OPEN_ONLINE_BOOKING_REQUESTS, true)
+                } else {
+                    putExtra("target_appointment_id", resolvedApptId)
+                }
                 putExtra("target_user_uid", targetUserUid)
             }
             val openPendingIntent = PendingIntent.getActivity(
@@ -809,9 +835,27 @@ object NotificationHelper {
             val dateFormatted = com.example.util.BookingLinkUtils.formatIsoDateShort(date)
             val cleanClient = clientName.ifBlank { "Cliente" }
             val cleanService = serviceName.ifBlank { "Atendimento" }
-            val title = "✅ Novo agendamento confirmado"
-            val subtitle = "$cleanClient agendou $cleanService em $dateFormatted às $time"
-            val bigText = "Agendamento confirmado automaticamente pelo seu link.\nCliente: $cleanClient\nServiço: $cleanService\nHorário: $dateFormatted às $time\nToque para abrir na agenda."
+            val cleanProducts = productsSummary.trim()
+            val title = if (isProductOrder) {
+                "🛍️ Pedido confirmado pelo link"
+            } else {
+                "✅ Novo agendamento confirmado"
+            }
+            val subtitle = if (isProductOrder) {
+                val itemsText = cleanProducts.ifBlank { "Produtos selecionados" }
+                "$cleanClient comprou $itemsText (retirada)"
+            } else if (cleanProducts.isNotEmpty()) {
+                "$cleanClient agendou $cleanService + produtos em $dateFormatted às $time"
+            } else {
+                "$cleanClient agendou $cleanService em $dateFormatted às $time"
+            }
+            val bigText = if (isProductOrder) {
+                val itemsText = cleanProducts.ifBlank { "Produtos selecionados" }
+                "Pedido confirmado automaticamente pelo seu link.\nCliente: $cleanClient\nItens: $itemsText\nEstoque atualizado automaticamente."
+            } else {
+                val prodLine = if (cleanProducts.isNotEmpty()) "\nProdutos: $cleanProducts" else ""
+                "Agendamento confirmado automaticamente pelo seu link.\nCliente: $cleanClient\nServiço: $cleanService$prodLine\nHorário: $dateFormatted às $time\nToque para abrir na agenda."
+            }
 
             val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)

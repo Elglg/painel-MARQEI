@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.R
 import com.example.data.local.AppDao
 import com.example.data.model.Appointment
+import com.example.data.model.AppointmentProductEntry
 import com.example.data.model.AppointmentServiceEntry
 import com.example.data.model.AppSettings
 import com.example.data.model.BlockedTime
@@ -429,6 +430,10 @@ class FirestoreSyncManager(
                                     val updatedAt = doc.getLong("updatedAt") ?: createdAt
 
                                     val servicesJson = extractServicesJson(doc)
+                                    val productsJson = extractProductsJson(doc)
+                                    val productsTotal = doc.getDouble("productsTotal")
+                                        ?: Appointment.decodeProducts(productsJson).sumOf { it.lineTotal }
+                                    val stockDeducted = doc.getBoolean("stockDeducted") ?: false
                                     val clientNameSnapshot = doc.getString("clientNameSnapshot") ?: ""
                                     val professionalId = doc.getString("professionalId")
                                     val professionalNameSnapshot = doc.getString("professionalNameSnapshot") ?: ""
@@ -465,7 +470,10 @@ class FirestoreSyncManager(
                                                 updatedAt = updatedAt,
                                                 professionalId = professionalId,
                                                 professionalNameSnapshot = professionalNameSnapshot,
-                                                commissionPercent = commissionPercent
+                                                commissionPercent = commissionPercent,
+                                                productsJson = productsJson,
+                                                productsTotal = productsTotal,
+                                                stockDeducted = stockDeducted
                                             )
                                         )
                                     }
@@ -679,23 +687,41 @@ class FirestoreSyncManager(
                                     val minQty = (doc.getLong("minQty") ?: 1L).toInt()
                                     val cost = doc.getDouble("cost") ?: 0.0
                                     val price = doc.getDouble("price") ?: 0.0
+                                    val forSale = doc.getBoolean("forSale") ?: false
+                                    val category = doc.getString("category") ?: ""
+                                    val description = doc.getString("description") ?: ""
+                                    val showInBooking = doc.getBoolean("showInBooking") ?: true
+                                    val photoBase64 = doc.getString("photoBase64") ?: ""
+                                    val updatedAt = doc.getLong("updatedAt") ?: 0L
 
-                                    dao.insertProduct(
-                                        Product(
-                                            id = id,
-                                            name = name,
-                                            qty = qty,
-                                            minQty = minQty,
-                                            cost = cost,
-                                            price = price,
-                                            ownerUid = userId
+                                    val local = dao.getProductById(id, userId)
+                                    if (local == null || updatedAt >= local.updatedAt) {
+                                        dao.insertProduct(
+                                            Product(
+                                                id = id,
+                                                name = name,
+                                                qty = qty,
+                                                minQty = minQty,
+                                                cost = cost,
+                                                price = price,
+                                                ownerUid = userId,
+                                                forSale = forSale,
+                                                category = category,
+                                                description = description,
+                                                showInBooking = showInBooking,
+                                                photoBase64 = photoBase64,
+                                                updatedAt = updatedAt
+                                            )
                                         )
-                                    )
+                                    }
                                 }
                                 DocumentChange.Type.REMOVED -> {
                                     dao.deleteProductById(id, userId)
                                 }
                             }
+                        }
+                        if (snapshot.documentChanges.isNotEmpty() && isSessionActive(userId)) {
+                            syncPublicBookingMirror(userId)
                         }
                     } catch (e: Exception) {
                         Log.e(TAG, "Error applying product changes", e)
@@ -975,6 +1001,9 @@ class FirestoreSyncManager(
                 }
                 val createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
                 val updatedAt = doc.getLong("updatedAt") ?: createdAt
+                val productsJson = extractProductsJson(doc)
+                val productsTotal = doc.getDouble("productsTotal")
+                    ?: Appointment.decodeProducts(productsJson).sumOf { it.lineTotal }
                 val a = Appointment(
                     id = id,
                     clientId = doc.getString("clientId") ?: "",
@@ -999,7 +1028,10 @@ class FirestoreSyncManager(
                     updatedAt = updatedAt,
                     professionalId = doc.getString("professionalId"),
                     professionalNameSnapshot = doc.getString("professionalNameSnapshot") ?: "",
-                    commissionPercent = doc.getDouble("commissionPercent")
+                    commissionPercent = doc.getDouble("commissionPercent"),
+                    productsJson = productsJson,
+                    productsTotal = productsTotal,
+                    stockDeducted = doc.getBoolean("stockDeducted") ?: false
                 )
                 remoteApptMap[id] = a
             }
@@ -1139,7 +1171,13 @@ class FirestoreSyncManager(
                     minQty = (doc.getLong("minQty") ?: 1L).toInt(),
                     cost = doc.getDouble("cost") ?: 0.0,
                     price = doc.getDouble("price") ?: 0.0,
-                    ownerUid = userId
+                    ownerUid = userId,
+                    forSale = doc.getBoolean("forSale") ?: false,
+                    category = doc.getString("category") ?: "",
+                    description = doc.getString("description") ?: "",
+                    showInBooking = doc.getBoolean("showInBooking") ?: true,
+                    photoBase64 = doc.getString("photoBase64") ?: "",
+                    updatedAt = doc.getLong("updatedAt") ?: 0L
                 )
                 remoteProdMap[id] = p
             }
@@ -1150,7 +1188,7 @@ class FirestoreSyncManager(
             for ((id, remote) in remoteProdMap) {
                 if (!isSessionActive(userId)) return
                 val local = localProdMap[id]
-                if (local == null) {
+                if (local == null || remote.updatedAt > local.updatedAt) {
                     dao.insertProduct(remote)
                 }
             }
@@ -1158,7 +1196,7 @@ class FirestoreSyncManager(
                 if (!isSessionActive(userId)) return
                 if (dao.isDeleted(local.id, userId)) continue
                 val remote = remoteProdMap[local.id]
-                if (remote == null) {
+                if (remote == null || local.updatedAt > remote.updatedAt) {
                     pushProduct(local, userId)
                 }
             }
@@ -1429,6 +1467,7 @@ class FirestoreSyncManager(
                     .collection("tombstones").document(stamped.id)
                     .delete()
                     .await()
+                syncPublicBookingMirror(uid)
             } catch (e: Throwable) {
                 Log.e(TAG, "Error pushing product ${stamped.id}", e)
             }
@@ -1647,6 +1686,29 @@ class FirestoreSyncManager(
             )
         }
         return Appointment.encodeServices(parsed)
+    }
+
+    private fun extractProductsJson(doc: com.google.firebase.firestore.DocumentSnapshot): String {
+        val direct = doc.getString("productsJson")
+        if (!direct.isNullOrBlank()) return direct
+        val rawList = doc.get("products") as? List<*> ?: return ""
+        val parsed = rawList.mapNotNull { item ->
+            val map = item as? Map<*, *> ?: return@mapNotNull null
+            val name = (map["name"] as? String)?.trim().orEmpty()
+            if (name.isEmpty()) return@mapNotNull null
+            val productId = (map["productId"] as? String) ?: (map["id"] as? String) ?: ""
+            val unitPrice = (map["unitPrice"] as? Number)?.toDouble()
+                ?: (map["price"] as? Number)?.toDouble()
+                ?: 0.0
+            val qty = (map["qty"] as? Number)?.toInt()?.coerceAtLeast(1) ?: 1
+            AppointmentProductEntry(
+                productId = productId,
+                name = name,
+                unitPrice = unitPrice,
+                qty = qty
+            )
+        }
+        return Appointment.encodeProducts(parsed)
     }
 
     private fun hasRemoteCustomSettings(snapshot: com.google.firebase.firestore.DocumentSnapshot): Boolean {
@@ -1963,6 +2025,7 @@ class FirestoreSyncManager(
                                         hasChanges = true
                                     }
                                     if (shouldNotify) {
+                                        val prodSummary = Appointment.joinProductLabels(req.resolvedProducts())
                                         if (req.isApproved && req.autoConfirmed) {
                                             NotificationHelper.showAutoConfirmedBookingNotification(
                                                 context = context,
@@ -1972,7 +2035,9 @@ class FirestoreSyncManager(
                                                 serviceName = req.serviceName,
                                                 date = req.date,
                                                 time = req.time,
-                                                targetUserUid = userId
+                                                targetUserUid = userId,
+                                                isProductOrder = req.isProductOrder,
+                                                productsSummary = prodSummary
                                             )
                                         } else if (req.isPending && (local == null || local.isPending)) {
                                             if (settings?.autoConfirmOnlineBooking == true) {
@@ -1988,7 +2053,9 @@ class FirestoreSyncManager(
                                                             serviceName = fresh.serviceName,
                                                             date = fresh.date,
                                                             time = fresh.time,
-                                                            targetUserUid = userId
+                                                            targetUserUid = userId,
+                                                            isProductOrder = fresh.isProductOrder,
+                                                            productsSummary = Appointment.joinProductLabels(fresh.resolvedProducts())
                                                         )
                                                     }
                                                 }
@@ -2000,7 +2067,9 @@ class FirestoreSyncManager(
                                                     serviceName = req.serviceName,
                                                     date = req.date,
                                                     time = req.time,
-                                                    targetUserUid = userId
+                                                    targetUserUid = userId,
+                                                    isProductOrder = req.isProductOrder,
+                                                    productsSummary = prodSummary
                                                 )
                                             }
                                         }
@@ -2045,6 +2114,7 @@ class FirestoreSyncManager(
                     dao.insertOnlineBookingRequest(req)
                 }
                 if (shouldNotify) {
+                    val prodSummary = Appointment.joinProductLabels(req.resolvedProducts())
                     if (req.isApproved && req.autoConfirmed) {
                         NotificationHelper.showAutoConfirmedBookingNotification(
                             context = context,
@@ -2054,7 +2124,9 @@ class FirestoreSyncManager(
                             serviceName = req.serviceName,
                             date = req.date,
                             time = req.time,
-                            targetUserUid = userId
+                            targetUserUid = userId,
+                            isProductOrder = req.isProductOrder,
+                            productsSummary = prodSummary
                         )
                     } else if (req.isPending && local == null && settings?.autoConfirmOnlineBooking != true) {
                         NotificationHelper.showOnlineBookingRequestNotification(
@@ -2064,7 +2136,9 @@ class FirestoreSyncManager(
                             serviceName = req.serviceName,
                             date = req.date,
                             time = req.time,
-                            targetUserUid = userId
+                            targetUserUid = userId,
+                            isProductOrder = req.isProductOrder,
+                            productsSummary = prodSummary
                         )
                     }
                 }
@@ -2100,17 +2174,49 @@ class FirestoreSyncManager(
                 durationMinutes = dur
             )
         }
+        val requestType = doc.getString("requestType")?.takeIf { it.isNotBlank() }
+            ?: OnlineBookingRequest.TYPE_SERVICE_BOOKING
         val resolvedServicesJson = if (parsedServices.isNotEmpty()) {
             Appointment.encodeServices(parsedServices)
         } else {
             doc.getString("servicesJson").orEmpty()
         }
+        val rawProductsList = doc.get("products") as? List<*>
+        val parsedProducts = rawProductsList.orEmpty().mapNotNull { rawItem ->
+            val map = rawItem as? Map<*, *> ?: return@mapNotNull null
+            val name = (map["name"] as? String)?.trim().orEmpty()
+            if (name.isBlank()) return@mapNotNull null
+            val pId = ((map["productId"] as? String) ?: (map["id"] as? String)).orEmpty().trim()
+            val unitPrice = ((map["unitPrice"] as? Number) ?: (map["price"] as? Number))
+                ?.toDouble()?.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+            val qty = (map["qty"] as? Number)?.toInt()?.coerceAtLeast(1) ?: 1
+            AppointmentProductEntry(
+                productId = pId,
+                name = name,
+                unitPrice = unitPrice,
+                qty = qty
+            )
+        }
+        val resolvedProductsJson = if (parsedProducts.isNotEmpty()) {
+            Appointment.encodeProducts(parsedProducts)
+        } else {
+            doc.getString("productsJson").orEmpty()
+        }
+        val productsTotal = doc.getDouble("productsTotal")
+            ?: parsedProducts.sumOf { it.lineTotal }
+        val stockDeducted = doc.getBoolean("stockDeducted") ?: false
         val serviceName = doc.getString("serviceName")?.takeIf { it.isNotBlank() }
             ?: Appointment.joinServiceNames(parsedServices)
         val servicePrice = doc.getDouble("servicePrice")
             ?: if (parsedServices.isNotEmpty()) parsedServices.sumOf { it.price } else 0.0
         val durationMinutes = doc.getLong("durationMinutes")?.toInt()
-            ?: if (parsedServices.isNotEmpty()) parsedServices.sumOf { it.durationMinutes }.coerceIn(5, 720) else 30
+            ?: if (parsedServices.isNotEmpty()) {
+                parsedServices.sumOf { it.durationMinutes }.coerceIn(5, 720)
+            } else if (requestType.equals(OnlineBookingRequest.TYPE_PRODUCT_ORDER, ignoreCase = true)) {
+                0
+            } else {
+                30
+            }
 
         return OnlineBookingRequest(
             id = doc.id,
@@ -2136,7 +2242,11 @@ class FirestoreSyncManager(
             professionalName = doc.getString("professionalName") ?: "",
             servicesJson = resolvedServicesJson,
             autoConfirmed = doc.getBoolean("autoConfirmed")
-                ?: (doc.getString("appointmentId")?.startsWith("auto_") == true)
+                ?: (doc.getString("appointmentId")?.startsWith("auto_") == true),
+            requestType = requestType,
+            productsJson = resolvedProductsJson,
+            productsTotal = productsTotal,
+            stockDeducted = stockDeducted
         )
     }
 
@@ -2300,6 +2410,32 @@ class FirestoreSyncManager(
                     emptyList()
                 }
 
+                val productsPayload = if (enabled) {
+                    dao.getAllProductsSync(userId)
+                        .filter { it.forSale && it.showInBooking && it.price > 0.0 && it.qty > 0 }
+                        .take(80)
+                        .map { prod ->
+                            buildMap<String, Any> {
+                                put("id", prod.id)
+                                put("name", prod.name.trim().take(80))
+                                put("price", prod.price)
+                                put("qty", prod.qty)
+                                val desc = prod.description.trim().take(240)
+                                if (desc.isNotEmpty()) put("description", desc)
+                                val cat = prod.category.trim().take(40)
+                                if (cat.isNotEmpty()) put("category", cat)
+                                val photoUrl = BusinessLogoUtils.optimizeImageToJpegDataUrl(
+                                    rawOrDataUrl = prod.photoBase64,
+                                    maxDimension = BusinessLogoUtils.THUMBNAIL_MAX_DIMENSION,
+                                    maxEncodedBytes = BusinessLogoUtils.THUMBNAIL_MAX_BYTES
+                                )
+                                if (photoUrl.isNotEmpty()) put("photoDataUrl", photoUrl)
+                            }
+                        }
+                } else {
+                    emptyList()
+                }
+
                 val candidates = BookingLinkUtils.buildPublicBookingLayerCandidates(
                     slug = slug,
                     ownerUid = userId,
@@ -2327,7 +2463,8 @@ class FirestoreSyncManager(
                     instagram = if (enabled) BookingLinkUtils.normalizeInstagramHandleOrUrl(settings.businessInstagram) else "",
                     galleryPhotos = galleryDataUrls,
                     updatedAtValue = FieldValue.serverTimestamp(),
-                    autoConfirmOnlineBooking = settings.autoConfirmOnlineBooking
+                    autoConfirmOnlineBooking = settings.autoConfirmOnlineBooking,
+                    products = productsPayload
                 )
 
                 var lastFallbackError: Throwable? = null
@@ -2448,6 +2585,7 @@ class FirestoreSyncManager(
             try {
                 val updates = mutableMapOf<String, Any>(
                     "status" to request.status,
+                    "stockDeducted" to request.stockDeducted,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 request.appointmentId?.takeIf { it.isNotBlank() }?.let { updates["appointmentId"] = it }
@@ -2505,7 +2643,7 @@ class FirestoreSyncManager(
                 if (entityType == "professional") {
                     cleanupStaffAccessForProfessional(uid, entityId)
                 }
-                if (entityType in listOf("appointment", "blocked_time", "service", "professional")) {
+                if (entityType in listOf("appointment", "blocked_time", "service", "professional", "product")) {
                     syncPublicBookingMirror(uid)
                 }
             } catch (e: Throwable) {

@@ -7,6 +7,7 @@ const {
   normalizeBrazilDigits,
   hasActiveBusinessPlan,
   resolveRequestServices,
+  resolveRequestProducts,
   hasScheduleConflict,
   pickClientMatch,
   appendBusySlot,
@@ -419,3 +420,156 @@ test("resolveRequestServices & pickClientMatch edge cases", () => {
   });
   assert.equal(conflictCancelled.hasConflict, false);
 });
+
+test("processBookingRequestCreated confirms standalone product_order, records Financial transaction, and deducts mirror stock", async () => {
+  const nowMs = 1_700_000_000_000;
+  const db = createInMemoryFirestore({
+    "subscriptions/owner_1": { status: "active", planType: "business_mensal", validUntil: 0 },
+    "users/owner_1/settings/1": { autoConfirmOnlineBooking: true, onlineBookingEnabled: true },
+    "users/owner_1/products/prod_1": { id: "prod_1", name: "Óleo de Cutícula", price: 35, qty: 5, forSale: true },
+    "users/owner_1/products/prod_2": { id: "prod_2", name: "Sérum Capilar", price: 60, qty: 1, forSale: true },
+    "public_booking/studio-a": {
+      slug: "studio-a",
+      ownerUid: "owner_1",
+      enabled: true,
+      autoConfirmOnlineBooking: true,
+      busySlots: [],
+      products: [
+        { id: "prod_1", name: "Óleo de Cutícula", price: 35, qty: 5 },
+        { id: "prod_2", name: "Sérum Capilar", price: 60, qty: 1 },
+      ],
+    },
+    "public_booking/studio-a/requests/req_order_1": {
+      slug: "studio-a",
+      ownerUid: "owner_1",
+      requestType: "product_order",
+      clientName: "Larissa Costa",
+      clientPhone: "11977776666",
+      products: [
+        { productId: "prod_1", name: "Óleo de Cutícula", unitPrice: 1, qty: 2 },
+        { productId: "prod_2", name: "Sérum Capilar", unitPrice: 1, qty: 1 },
+      ],
+      productsTotal: 3,
+      date: "",
+      time: "",
+      status: "pendente",
+    },
+  });
+
+  const res = await processBookingRequestCreated({
+    db,
+    slug: "studio-a",
+    requestId: "req_order_1",
+    nowMs,
+    serverTimestamp: "TS",
+  });
+
+  assert.equal(res.action, "confirmed");
+  assert.equal(res.requestType, "product_order");
+  assert.equal(res.transactionId, "order_req_order_1");
+  assert.equal(db.store.get("users/owner_1/appointments/auto_req_order_1"), undefined);
+
+  // Uses authoritative owner catalog prices (2*35 + 1*60 = 130)
+  const tx = db.store.get("users/owner_1/transactions/order_req_order_1");
+  assert.equal(tx.type, "entrada");
+  assert.equal(tx.value, 130);
+  assert.equal(tx.clientId, res.clientId);
+
+  // Stock deducted atomically in owner catalog and mirror (prod_2 reaches 0 and is pruned from mirror)
+  assert.equal(db.store.get("users/owner_1/products/prod_1").qty, 3);
+  assert.equal(db.store.get("users/owner_1/products/prod_2").qty, 0);
+  const mirror = db.store.get("public_booking/studio-a");
+  assert.equal(mirror.products.length, 1);
+  assert.equal(mirror.products[0].id, "prod_1");
+  assert.equal(mirror.products[0].qty, 3);
+  assert.equal(mirror.busySlots.length, 0);
+
+  const req = db.store.get("public_booking/studio-a/requests/req_order_1");
+  assert.equal(req.status, "aprovado");
+  assert.equal(req.stockDeducted, true);
+  assert.equal(req.productsTotal, 130);
+});
+
+test("processBookingRequestCreated attaches add-on products to service_booking and rejects on insufficient stock", async () => {
+  const nowMs = 1_700_000_000_000;
+  const db = createInMemoryFirestore({
+    "subscriptions/owner_1": { status: "active", planType: "business_mensal", validUntil: 0 },
+    "users/owner_1/settings/1": { autoConfirmOnlineBooking: true },
+    "users/owner_1/services/srv_1": { id: "srv_1", name: "Manicure", price: 50, durationMinutes: 45 },
+    "users/owner_1/products/prod_1": { id: "prod_1", name: "Creme Hidratante", price: 40, qty: 2, forSale: true },
+    "public_booking/studio-a": {
+      slug: "studio-a",
+      ownerUid: "owner_1",
+      enabled: true,
+      busySlots: [],
+      products: [{ id: "prod_1", name: "Creme Hidratante", price: 40, qty: 2 }],
+    },
+    "public_booking/studio-a/requests/req_hybrid_ok": {
+      slug: "studio-a",
+      ownerUid: "owner_1",
+      requestType: "service_booking",
+      clientName: "Renata",
+      clientPhone: "11955554444",
+      serviceId: "srv_1",
+      serviceName: "Manicure",
+      servicePrice: 50,
+      durationMinutes: 45,
+      products: [{ productId: "prod_1", name: "Creme Hidratante", unitPrice: 40, qty: 2 }],
+      productsTotal: 80,
+      date: "2026-12-24",
+      time: "10:00",
+      status: "pendente",
+    },
+    "public_booking/studio-a/requests/req_stock_fail": {
+      slug: "studio-a",
+      ownerUid: "owner_1",
+      requestType: "product_order",
+      clientName: "Aline",
+      clientPhone: "11944443333",
+      products: [{ productId: "prod_1", name: "Creme Hidratante", unitPrice: 40, qty: 3 }],
+      productsTotal: 120,
+      date: "",
+      time: "",
+      status: "pendente",
+    },
+  });
+
+  // First request asking qty=3 when only 2 available -> rejected_stock cleanly without modifying stock
+  const failRes = await processBookingRequestCreated({
+    db,
+    slug: "studio-a",
+    requestId: "req_stock_fail",
+    nowMs,
+    serverTimestamp: "TS",
+  });
+  assert.equal(failRes.action, "rejected_stock");
+  assert.equal(db.store.get("public_booking/studio-a/requests/req_stock_fail").status, "recusado");
+  assert.equal(db.store.get("users/owner_1/products/prod_1").qty, 2);
+
+  // Hybrid booking taking qty=2 -> confirms combined service (50) + product (80) = 130
+  const okRes = await processBookingRequestCreated({
+    db,
+    slug: "studio-a",
+    requestId: "req_hybrid_ok",
+    nowMs,
+    serverTimestamp: "TS",
+  });
+  assert.equal(okRes.action, "confirmed");
+  assert.equal(okRes.requestType, "service_booking");
+  const appt = db.store.get("users/owner_1/appointments/auto_req_hybrid_ok");
+  assert.equal(appt.value, 130);
+  assert.equal(appt.productsTotal, 80);
+  assert.equal(appt.stockDeducted, true);
+  assert.equal(appt.products.length, 1);
+  assert.equal(db.store.get("users/owner_1/products/prod_1").qty, 0);
+
+  const aggCheck = resolveRequestProducts(
+    { products: [{ productId: "p1", name: "A", qty: 2 }, { productId: "p1", name: "A", qty: 1 }] },
+    [{ id: "p1", name: "A", price: 10, qty: 5, forSale: true }],
+    { strictCatalog: true }
+  );
+  assert.equal(aggCheck.entries.length, 1);
+  assert.equal(aggCheck.entries[0].qty, 3);
+  assert.equal(aggCheck.productsTotal, 30);
+});
+

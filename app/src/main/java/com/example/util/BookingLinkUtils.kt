@@ -367,7 +367,7 @@ object BookingLinkUtils {
         pendingRequests
             .distinctBy { it.id }
             .forEach { req ->
-                if (!req.isPending) return@forEach
+                if (!req.isPending || req.isProductOrder) return@forEach
                 val linkedApptId = req.appointmentId?.trim().orEmpty()
                 if (linkedApptId.isNotEmpty() && linkedApptId in knownAppointmentIds) {
                     // Request already produced a tracked appointment (including later-cancelled ones)
@@ -408,15 +408,30 @@ object BookingLinkUtils {
     ): String? {
         val waDigits = normalizeBrazilPhoneForWhatsApp(request.clientPhone)
         if (waDigits.length < 10) return null
-        val displayDate = formatIsoDateShort(request.date)
-        val profLine = request.professionalName.trim()
-            .takeIf { it.isNotEmpty() }
-            ?.let { "\n• Profissional: $it" }
-            .orEmpty()
-        val msg = "Olá, ${request.clientName}! 😊 Seu agendamento em $businessName foi *confirmado*!\n\n" +
-            "• Serviço: ${request.serviceName}$profLine\n" +
-            "• Data: $displayDate às ${request.time}\n\n" +
-            "Te esperamos!"
+        val products = request.resolvedProducts()
+        val productsSummary = Appointment.joinProductLabels(products)
+        val totalFormatted = String.format(Locale("pt", "BR"), "R$ %.2f", request.totalAmount())
+        val msg = if (request.isProductOrder) {
+            val itemsPart = if (productsSummary.isNotBlank()) productsSummary else request.serviceName.ifBlank { "Produtos selecionados" }
+            "Olá, ${request.clientName}! 😊 Seu pedido em $businessName foi *confirmado*!\n\n" +
+                "• Produtos: $itemsPart\n" +
+                "• Total: $totalFormatted\n\n" +
+                "Já estamos separando para você!"
+        } else {
+            val displayDate = formatIsoDateShort(request.date)
+            val profLine = request.professionalName.trim()
+                .takeIf { it.isNotEmpty() }
+                ?.let { "\n• Profissional: $it" }
+                .orEmpty()
+            val prodLine = productsSummary
+                .takeIf { it.isNotEmpty() }
+                ?.let { "\n• Produtos: $it" }
+                .orEmpty()
+            "Olá, ${request.clientName}! 😊 Seu agendamento em $businessName foi *confirmado*!\n\n" +
+                "• Serviço: ${request.serviceName}$profLine$prodLine\n" +
+                "• Data: $displayDate às ${request.time}\n\n" +
+                "Te esperamos!"
+        }
         return "https://wa.me/$waDigits?text=${Uri.encode(msg)}"
     }
 
@@ -427,11 +442,17 @@ object BookingLinkUtils {
     ): String? {
         val waDigits = normalizeBrazilPhoneForWhatsApp(request.clientPhone)
         if (waDigits.length < 10) return null
-        val displayDate = formatIsoDateShort(request.date)
         val reasonPart = reason?.trim()?.takeIf { it.isNotEmpty() }
             ?.let { "\nMotivo: $it" }
             .orEmpty()
-        val msg = "Olá, ${request.clientName}! Sobre sua solicitação em $businessName para ${request.serviceName} ($displayDate às ${request.time}), infelizmente esse horário não está disponível.$reasonPart\n\nPodemos escolher outro horário?"
+        val msg = if (request.isProductOrder) {
+            val productsSummary = Appointment.joinProductLabels(request.resolvedProducts())
+                .ifBlank { request.serviceName.ifBlank { "produtos selecionados" } }
+            "Olá, ${request.clientName}! Sobre seu pedido em $businessName ($productsSummary), infelizmente não foi possível confirmar no momento.$reasonPart"
+        } else {
+            val displayDate = formatIsoDateShort(request.date)
+            "Olá, ${request.clientName}! Sobre sua solicitação em $businessName para ${request.serviceName} ($displayDate às ${request.time}), infelizmente esse horário não está disponível.$reasonPart\n\nPodemos escolher outro horário?"
+        }
         return "https://wa.me/$waDigits?text=${Uri.encode(msg)}"
     }
 
@@ -486,6 +507,15 @@ object BookingLinkUtils {
         if (services != null) {
             services.forEach { it.remove("photoDataUrl") }
             payload["services"] = services
+            if (estimateSize() <= maxBytes) return payload
+        }
+
+        // Step 1b: drop optional product thumbnails if needed
+        @Suppress("UNCHECKED_CAST")
+        val products = (payload["products"] as? List<Map<String, Any>>)?.map { it.toMutableMap() }
+        if (products != null) {
+            products.forEach { it.remove("photoDataUrl") }
+            payload["products"] = products
             if (estimateSize() <= maxBytes) return payload
         }
 
@@ -550,7 +580,8 @@ object BookingLinkUtils {
         instagram: String,
         galleryPhotos: List<String>,
         updatedAtValue: Any,
-        autoConfirmOnlineBooking: Boolean = false
+        autoConfirmOnlineBooking: Boolean = false,
+        products: List<Map<String, Any>> = emptyList()
     ): List<PublicBookingLayerCandidate> {
         val cleanLogo = if (enabled) logoDataUrl.trim() else ""
         val cleanCompactLogo = if (enabled) compactLogoDataUrl.trim() else ""
@@ -559,6 +590,9 @@ object BookingLinkUtils {
 
         val servicesWithoutImages = services.map { svc ->
             svc.filterKeys { it != "photoDataUrl" }
+        }
+        val productsWithoutImages = products.map { prod ->
+            prod.filterKeys { it != "photoDataUrl" }
         }
         val professionalsWithoutImages = professionals.map { prof ->
             prof.filterKeys { it != "photoDataUrl" }
@@ -625,6 +659,7 @@ object BookingLinkUtils {
         // Layer 1: Full (everything included)
         val fullPayload = baseMap(services, professionals).apply {
             if (dayHours.isNotEmpty()) put("dayHours", dayHours)
+            if (products.isNotEmpty()) put("products", products)
             applyStorefrontThemeAndContacts(this)
             applyOptionalMedia(this, cleanLogo, cleanCover, cleanGallery)
         }
@@ -632,6 +667,7 @@ object BookingLinkUtils {
 
         // Layer 2: Without dayHours (keeps colors, logo, cover, gallery and contacts)
         val withoutDayHoursPayload = baseMap(services, professionals).apply {
+            if (products.isNotEmpty()) put("products", products)
             applyStorefrontThemeAndContacts(this)
             applyOptionalMedia(this, cleanLogo, cleanCover, cleanGallery)
         }
@@ -639,6 +675,7 @@ object BookingLinkUtils {
 
         // Layer 3: Compact storefront (no dayHours, cover or gallery; keeps colors, contacts and <=12KB/150px logo)
         val compactPayload = baseMap(services, professionals).apply {
+            if (products.isNotEmpty()) put("products", products)
             applyStorefrontThemeAndContacts(this)
             applyOptionalMedia(this, cleanCompactLogo, "", emptyList())
         }
@@ -646,6 +683,7 @@ object BookingLinkUtils {
 
         // Layer 4: No images (keeps colors and contacts, strips all storefront & item images)
         val noImagesPayload = baseMap(servicesWithoutImages, professionalsWithoutImages).apply {
+            if (productsWithoutImages.isNotEmpty()) put("products", productsWithoutImages)
             applyStorefrontThemeAndContacts(this)
         }
         fitPublicBookingPayloadToBudget(noImagesPayload)

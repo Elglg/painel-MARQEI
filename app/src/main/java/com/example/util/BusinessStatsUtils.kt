@@ -63,7 +63,8 @@ object BusinessStatsUtils {
         appointment: Appointment,
         professional: Professional?
     ): Double {
-        val gross = if (appointment.value.isFinite()) appointment.value.coerceAtLeast(0.0) else 0.0
+        val servicesGross = appointment.servicesOnlyValue()
+        val gross = if (servicesGross.isFinite()) servicesGross.coerceAtLeast(0.0) else 0.0
         val pct = effectiveCommissionPercent(appointment, professional)
         return (gross * pct) / 100.0
     }

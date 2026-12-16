@@ -333,6 +333,7 @@ fun MainAppContent(viewModel: MainViewModel) {
     val showInventorySheet by viewModel.showInventorySheet.collectAsStateWithLifecycle()
     val showProductDialog by viewModel.showProductDialog.collectAsStateWithLifecycle()
     val editingProduct by viewModel.editingProduct.collectAsStateWithLifecycle()
+    val productDialogInitialForSale by viewModel.productDialogInitialForSale.collectAsStateWithLifecycle()
 
     val showNotificationSettingsDialog by viewModel.showNotificationSettingsDialog.collectAsStateWithLifecycle()
     val reminderTestFeedback by viewModel.reminderTestFeedback.collectAsStateWithLifecycle()
@@ -800,6 +801,27 @@ fun MainAppContent(viewModel: MainViewModel) {
                     professionalNameSnapshot = profName,
                     commissionPercent = commPct
                 )
+            },
+            products = products,
+            onSaveWithProductsAndBusinessDetails = { id, clientId, service, servicesJson, productsJson, date, time, duration, value, notes, repeat, repeatFreq, repeatCount, profId, profName, commPct ->
+                viewModel.saveAppointment(
+                    id = id,
+                    clientId = clientId,
+                    service = service,
+                    date = date,
+                    time = time,
+                    duration = duration,
+                    value = value,
+                    notes = notes,
+                    repeat = repeat,
+                    repeatFreqDays = repeatFreq,
+                    repeatCount = repeatCount,
+                    servicesJson = servicesJson,
+                    professionalId = profId,
+                    professionalNameSnapshot = profName,
+                    commissionPercent = commPct,
+                    productsJson = productsJson
+                )
             }
         )
     }
@@ -940,11 +962,22 @@ fun MainAppContent(viewModel: MainViewModel) {
             onDismiss = { viewModel.showInventorySheet.value = false },
             onAddNewProduct = {
                 viewModel.editingProduct.value = null
+                viewModel.productDialogInitialForSale.value = false
                 viewModel.showProductDialog.value = true
             },
             onEditProduct = { prod ->
                 viewModel.editingProduct.value = prod
+                viewModel.productDialogInitialForSale.value = prod.forSale
                 viewModel.showProductDialog.value = true
+            },
+            clients = activeClients,
+            onAddNewProductWithType = { forSale ->
+                viewModel.editingProduct.value = null
+                viewModel.productDialogInitialForSale.value = forSale
+                viewModel.showProductDialog.value = true
+            },
+            onSellProducts = { items, clientId, method ->
+                viewModel.sellProducts(items, clientId, method)
             }
         )
     }
@@ -952,9 +985,28 @@ fun MainAppContent(viewModel: MainViewModel) {
     if (showProductDialog) {
         ProductDialog(
             product = editingProduct,
-            onDismiss = { viewModel.showProductDialog.value = false },
+            onDismiss = {
+                viewModel.showProductDialog.value = false
+                viewModel.editingProduct.value = null
+            },
             onSave = { id, name, qty, min, cost -> viewModel.saveProduct(id, name, qty, min, cost) },
-            onDelete = { id -> viewModel.deleteProduct(id) }
+            onDelete = { id -> viewModel.deleteProduct(id) },
+            initialForSale = editingProduct?.forSale ?: productDialogInitialForSale,
+            onSaveFull = { id, name, qty, min, cost, forSale, price, desc, category, photoBase64, showInBooking ->
+                viewModel.saveProduct(
+                    id = id,
+                    name = name,
+                    qty = qty,
+                    minQty = min,
+                    cost = cost,
+                    forSale = forSale,
+                    price = price,
+                    description = desc,
+                    category = category,
+                    photoBase64 = photoBase64,
+                    showInBooking = showInBooking
+                )
+            }
         )
     }
 
@@ -1151,7 +1203,8 @@ fun MainAppContent(viewModel: MainViewModel) {
             },
             onApproveRequest = { reqId -> viewModel.approveBookingRequest(reqId) },
             onRejectRequest = { reqId, reason -> viewModel.rejectBookingRequest(reqId, reason) },
-            autoConfirmEnabled = settings.autoConfirmOnlineBooking
+            autoConfirmEnabled = settings.autoConfirmOnlineBooking,
+            professionals = professionals
         )
     }
 

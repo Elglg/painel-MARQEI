@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -66,6 +67,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.Appointment
 import com.example.data.model.OnlineBookingRequest
+import com.example.data.model.Professional
+import com.example.ui.components.StaffAvatar
 import com.example.ui.theme.AppBorder
 import com.example.ui.theme.GreenSoft
 import com.example.ui.theme.GreenSuccess
@@ -91,7 +94,8 @@ fun OnlineBookingRequestsSheet(
     onCheckConflict: (date: String, time: String, durationMinutes: Int, professionalId: String?) -> String?,
     onApproveRequest: (requestId: String) -> Unit,
     onRejectRequest: (requestId: String, reason: String?) -> Unit,
-    autoConfirmEnabled: Boolean = false
+    autoConfirmEnabled: Boolean = false,
+    professionals: List<Professional> = emptyList()
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -271,10 +275,16 @@ fun OnlineBookingRequestsSheet(
                         req.servicesJson,
                         req.serviceName,
                         req.servicePrice,
-                        req.durationMinutes
+                        req.durationMinutes,
+                        req.requestType
                     ) {
                         req.resolvedServices()
                     }
+                    val requestProducts = remember(req.id, req.productsJson) {
+                        req.resolvedProducts()
+                    }
+                    val isProductOrder = req.isProductOrder
+                    val hasProducts = requestProducts.isNotEmpty()
                     val resolvedDuration = remember(req.id, requestServices, req.durationMinutes) {
                         if (requestServices.isNotEmpty()) {
                             requestServices.sumOf { it.durationMinutes }.coerceIn(5, 720)
@@ -282,15 +292,21 @@ fun OnlineBookingRequestsSheet(
                             req.durationMinutes.coerceIn(5, 720)
                         }
                     }
-                    val resolvedTitle = remember(req.id, req.serviceName, requestServices) {
-                        req.serviceName.trim()
-                            .ifBlank { Appointment.joinServiceNames(requestServices) }
-                            .ifBlank { "Serviço" }
+                    val resolvedTitle = remember(req.id, req.serviceName, requestServices, requestProducts, isProductOrder) {
+                        if (isProductOrder) {
+                            Appointment.joinProductLabels(requestProducts)
+                                .ifBlank { req.serviceName.trim() }
+                                .ifBlank { "Pedido de Produto" }
+                        } else {
+                            req.serviceName.trim()
+                                .ifBlank { Appointment.joinServiceNames(requestServices) }
+                                .ifBlank { "Serviço" }
+                        }
                     }
-                    val resolvedPrice = remember(req.id, req.servicePrice, requestServices) {
-                        if (req.servicePrice > 0.0) req.servicePrice else requestServices.sumOf { it.price }
+                    val totalAmount = remember(req.id, req.servicePrice, req.productsJson, req.productsTotal, req.requestType) {
+                        req.totalAmount()
                     }
-                    val conflictMsg = if (req.isPending) {
+                    val conflictMsg = if (req.isPending && !isProductOrder) {
                         onCheckConflict(req.date, req.time, resolvedDuration, req.professionalId)
                     } else {
                         null
@@ -369,7 +385,43 @@ fun OnlineBookingRequestsSheet(
                                 }
                             }
 
-                            // Requested slot & service summary
+                            if (isProductOrder || hasProducts) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (isProductOrder) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(OrangeSoft)
+                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                .testTag("product_order_badge_${req.id}")
+                                        ) {
+                                            Text(
+                                                text = "Pedido de Produto",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = OrangeDeep
+                                            )
+                                        }
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(OrangeSoft)
+                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                .testTag("hybrid_order_badge_${req.id}")
+                                        ) {
+                                            Text(
+                                                text = "Agendamento + Produtos",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = OrangeDeep
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Requested slot & service/product summary
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -388,7 +440,7 @@ fun OnlineBookingRequestsSheet(
                                         modifier = Modifier.weight(1f).padding(end = 8.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.CalendarToday,
+                                            imageVector = if (isProductOrder) Icons.Default.ShoppingBag else Icons.Default.CalendarToday,
                                             contentDescription = null,
                                             tint = OrangeDeep,
                                             modifier = Modifier.size(15.dp)
@@ -404,21 +456,25 @@ fun OnlineBookingRequestsSheet(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = "${BookingLinkUtils.formatIsoDateShort(req.date)} às ${req.time} · $resolvedDuration min",
+                                                text = if (isProductOrder) {
+                                                    "Retirada avulsa (sem horário)"
+                                                } else {
+                                                    "${BookingLinkUtils.formatIsoDateShort(req.date)} às ${req.time} · $resolvedDuration min"
+                                                },
                                                 fontSize = 12.sp,
                                                 color = TextSoft
                                             )
                                         }
                                     }
                                     Text(
-                                        text = currencyFormat.format(resolvedPrice),
+                                        text = currencyFormat.format(totalAmount),
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = OrangeDeep
                                     )
                                 }
 
-                                if (requestServices.size > 1) {
+                                if (!isProductOrder && (requestServices.size > 1 || (requestServices.isNotEmpty() && hasProducts))) {
                                     HorizontalDivider(
                                         thickness = 0.75.dp,
                                         color = AppBorder.copy(alpha = 0.8f)
@@ -430,7 +486,7 @@ fun OnlineBookingRequestsSheet(
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
-                                            text = "${requestServices.size} serviços selecionados",
+                                            text = if (requestServices.size > 1) "${requestServices.size} serviços selecionados" else "Serviço selecionado",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = OrangeDeep
@@ -459,9 +515,55 @@ fun OnlineBookingRequestsSheet(
                                         }
                                     }
                                 }
+
+                                if (hasProducts) {
+                                    HorizontalDivider(
+                                        thickness = 0.75.dp,
+                                        color = AppBorder.copy(alpha = 0.8f)
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("request_products_list_${req.id}"),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "Produtos (${requestProducts.sumOf { it.qty }} un)",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = OrangeDeep
+                                        )
+                                        requestProducts.forEach { prod ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "• ${prod.qty}x ${prod.name}",
+                                                    fontSize = 11.5.sp,
+                                                    color = TextPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                                )
+                                                Text(
+                                                    text = currencyFormat.format(prod.lineTotal),
+                                                    fontSize = 11.sp,
+                                                    color = TextSoft,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
-                            if (req.professionalName.isNotBlank()) {
+                            if (!isProductOrder && req.professionalName.isNotBlank()) {
+                                val matchedProf = professionals.find {
+                                    (!req.professionalId.isNullOrBlank() && it.id == req.professionalId) ||
+                                        it.name.equals(req.professionalName, ignoreCase = true)
+                                }
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
@@ -470,13 +572,14 @@ fun OnlineBookingRequestsSheet(
                                         .testTag("request_professional_badge_${req.id}"),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Person,
-                                        contentDescription = null,
-                                        tint = Color(0xFF1D4ED8),
-                                        modifier = Modifier.size(13.dp)
+                                    StaffAvatar(
+                                        name = matchedProf?.name ?: req.professionalName,
+                                        colorHex = matchedProf?.colorHex,
+                                        photoBase64 = matchedProf?.photoBase64.orEmpty(),
+                                        size = 20.dp,
+                                        borderWidth = 1.5.dp
                                     )
-                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = "Profissional: ${req.professionalName}",
                                         fontSize = 11.5.sp,
@@ -651,7 +754,11 @@ fun OnlineBookingRequestsSheet(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Deseja recusar o pedido de ${target.clientName} para ${BookingLinkUtils.formatIsoDateShort(target.date)} às ${target.time}?",
+                        text = if (target.isProductOrder) {
+                            "Deseja recusar o pedido de produtos de ${target.clientName}?"
+                        } else {
+                            "Deseja recusar o pedido de ${target.clientName} para ${BookingLinkUtils.formatIsoDateShort(target.date)} às ${target.time}?"
+                        },
                         fontSize = 13.sp,
                         color = TextSoft
                     )

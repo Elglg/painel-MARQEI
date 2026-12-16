@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.AgendamentoApp
 import com.example.data.model.Appointment
+import com.example.data.model.AppointmentProductEntry
 import com.example.data.model.AppSettings
 import com.example.data.model.BlockedTime
 import com.example.data.model.Client
@@ -367,6 +368,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         showInventorySheet.value = false
         editingProduct.value = null
+        productDialogInitialForSale.value = false
         showProductDialog.value = false
 
         showNotificationSettingsDialog.value = false
@@ -851,6 +853,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val showInventorySheet = MutableStateFlow(false)
     val editingProduct = MutableStateFlow<Product?>(null)
+    val productDialogInitialForSale = MutableStateFlow(false)
     val showProductDialog = MutableStateFlow(false)
 
     val showNotificationSettingsDialog = MutableStateFlow(false)
@@ -1276,7 +1279,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         servicesJson: String = "",
         professionalId: String? = null,
         professionalNameSnapshot: String = "",
-        commissionPercent: Double? = null
+        commissionPercent: Double? = null,
+        productsJson: String? = null
     ): Boolean {
         if (clientId.isBlank()) {
             showToast("Selecione um cliente")
@@ -1319,6 +1323,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return false
         }
 
+        val existingSnapshot = if (id != null) appointments.value.find { it.id == id } else null
+        val requestedProductsJson = productsJson ?: existingSnapshot?.productsJson.orEmpty()
+        val requestedProducts = Appointment.decodeProducts(requestedProductsJson)
+        if (requestedProducts.isNotEmpty()) {
+            val oldDeducted = if (existingSnapshot != null && existingSnapshot.stockDeducted && !existingSnapshot.status.equals(Appointment.STATUS_CANCELLED, ignoreCase = true)) {
+                existingSnapshot.resolvedProducts()
+                    .filter { it.productId.isNotBlank() && it.qty > 0 }
+                    .groupBy { it.productId }
+                    .mapValues { (_, items) -> items.sumOf { it.qty } }
+            } else {
+                emptyMap()
+            }
+            val groupedRequested = requestedProducts
+                .filter { it.productId.isNotBlank() && it.qty > 0 }
+                .groupBy { it.productId }
+                .mapValues { (_, items) -> items.sumOf { it.qty } }
+            for ((pid, reqQty) in groupedRequested) {
+                val catalog = products.value.find { it.id == pid }
+                val available = (catalog?.qty ?: 0) + (oldDeducted[pid] ?: 0)
+                if (catalog == null || reqQty > available) {
+                    showToast("Estoque insuficiente para ${catalog?.name ?: "o produto selecionado"} (disponível: $available).")
+                    return false
+                }
+            }
+        }
+
         val safeDuration = duration.coerceAtLeast(5)
         val safeValue = if (value.isFinite()) value.coerceAtLeast(0.0) else 0.0
 
@@ -1327,6 +1357,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val resolvedServicesJson = servicesJson.ifBlank {
                 if (existing != null && existing.service == service.trim()) existing.servicesJson else ""
             }
+            val resolvedProductsJson = productsJson ?: existing?.productsJson.orEmpty()
+            val resolvedProducts = Appointment.decodeProducts(resolvedProductsJson)
+            val resolvedProductsTotal = resolvedProducts.sumOf { it.lineTotal }
             val appt = Appointment(
                 id = id ?: UUID.randomUUID().toString(),
                 clientId = clientId,
@@ -1346,10 +1379,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 servicesJson = resolvedServicesJson,
                 professionalId = effectiveProfessionalId,
                 professionalNameSnapshot = resolvedProfessionalName,
-                commissionPercent = sanitizedCommissionPercent
+                commissionPercent = sanitizedCommissionPercent,
+                productsJson = Appointment.encodeProducts(resolvedProducts),
+                productsTotal = resolvedProductsTotal,
+                stockDeducted = existing?.stockDeducted ?: false
             )
 
-            repository.insertAppointment(appt)
+            val savedAppt = if (resolvedProducts.isNotEmpty() || (existing?.resolvedProducts()?.isNotEmpty() == true)) {
+                val res = repository.saveAppointmentWithProducts(appt)
+                if (res.isFailure) {
+                    showToast(res.exceptionOrNull()?.message ?: "Estoque insuficiente para salvar os produtos.")
+                    return@safeLaunch
+                }
+                res.getOrThrow()
+            } else {
+                repository.insertAppointment(appt)
+                appt
+            }
 
             // Schedule or cancel notification for this appointment
             val activeUid = _currentUser.value?.uid
@@ -1358,22 +1404,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val client = clients.value.find { it.id == clientId }
                 NotificationHelper.scheduleAppointmentReminder(
                     context = getApplication(),
-                    appointment = appt,
-                    clientName = client?.name?.takeIf { it.isNotBlank() } ?: appt.clientNameSnapshot.ifBlank { "Cliente" },
+                    appointment = savedAppt,
+                    clientName = client?.name?.takeIf { it.isNotBlank() } ?: savedAppt.clientNameSnapshot.ifBlank { "Cliente" },
                     clientPhone = client?.phone ?: "",
                     minutesBefore = currentSettings.reminderMinutesBefore,
                     userId = activeUid
                 )
             } else {
-                NotificationHelper.cancelAppointmentReminder(getApplication(), appt.id, activeUid)
+                NotificationHelper.cancelAppointmentReminder(getApplication(), savedAppt.id, activeUid)
             }
 
-            // Recurrence
+            // Recurrence (applies services only, without multiplying one-off retail products)
             if (repeat && id == null) {
                 val safeFreqDays = repeatFreqDays.coerceIn(1, 365)
                 val safeRepeatCount = repeatCount.coerceIn(1, 52)
                 val recurringList = mutableListOf<Appointment>()
                 var currentDate = parsedDate
+                val recurringServicesValue = savedAppt.servicesOnlyValue()
                 for (i in 1..safeRepeatCount) {
                     currentDate = currentDate.plusDays(safeFreqDays.toLong())
                     val dStr = currentDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
@@ -1384,12 +1431,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             date = dStr,
                             time = time,
                             duration = safeDuration,
-                            value = safeValue,
+                            value = recurringServicesValue,
                             paidValue = 0.0,
                             status = "agendado",
                             paymentStatus = "pendente",
                             notes = notes.trim(),
-                            recurringFrom = appt.id,
+                            recurringFrom = savedAppt.id,
                             servicesJson = resolvedServicesJson,
                             professionalId = effectiveProfessionalId,
                             professionalNameSnapshot = resolvedProfessionalName,
@@ -1501,6 +1548,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@safeLaunch
                 }
 
+                for (item in sameDayAppts) {
+                    if (item.resolvedProducts().isNotEmpty() && !item.stockDeducted) {
+                        val stockRes = repository.ensureAppointmentStockDeducted(item.id)
+                        if (stockRes.isFailure) {
+                            showToast(stockRes.exceptionOrNull()?.message ?: "Estoque insuficiente para concluir a conta.")
+                            return@safeLaunch
+                        }
+                    }
+                }
+
                 val today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
                 val paidNow = System.currentTimeMillis()
                 val trans = Transaction(
@@ -1524,7 +1581,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             paymentStatus = "pago",
                             status = "concluido",
                             transId = trans.id,
-                            paidAt = paidNow
+                            paidAt = paidNow,
+                            stockDeducted = item.stockDeducted || item.resolvedProducts().isNotEmpty()
                         )
                     )
                 }
@@ -1534,7 +1592,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     paymentStatus = "pago",
                     status = "concluido",
                     transId = trans.id,
-                    paidAt = paidNow
+                    paidAt = paidNow,
+                    stockDeducted = a.stockDeducted || a.resolvedProducts().isNotEmpty()
                 )
                 showToast("Conta fechada e lançada no financeiro!")
             } finally {
@@ -1563,6 +1622,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@safeLaunch
                 }
 
+                if (a.resolvedProducts().isNotEmpty() && !a.stockDeducted) {
+                    val stockRes = repository.ensureAppointmentStockDeducted(a.id)
+                    if (stockRes.isFailure) {
+                        showToast(stockRes.exceptionOrNull()?.message ?: "Estoque insuficiente para os produtos do atendimento.")
+                        return@safeLaunch
+                    }
+                }
+
                 val appliedAmount = amount.coerceAtMost(due)
                 val today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
                 val trans = Transaction(
@@ -1589,7 +1656,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     paidValue = newPaidValue,
                     paymentStatus = newPaymentStatus,
                     status = newStatus,
-                    paidAt = if (newPaymentStatus == "pago") System.currentTimeMillis() else a.paidAt
+                    paidAt = if (newPaymentStatus == "pago") System.currentTimeMillis() else a.paidAt,
+                    stockDeducted = a.stockDeducted || a.resolvedProducts().isNotEmpty()
                 )
                 repository.updateAppointment(updated)
                 selectedAppointmentDetail.value = updated
@@ -1728,20 +1796,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Products
     fun saveProduct(id: String?, name: String, qty: Int, minQty: Int, cost: Double) {
+        val existing = if (id != null) products.value.find { it.id == id } else null
+        saveProduct(
+            id = id,
+            name = name,
+            qty = qty,
+            minQty = minQty,
+            cost = cost,
+            forSale = existing?.forSale ?: false,
+            price = existing?.price ?: 0.0,
+            description = existing?.description.orEmpty(),
+            category = existing?.category.orEmpty(),
+            photoBase64 = existing?.photoBase64.orEmpty(),
+            showInBooking = existing?.showInBooking ?: true
+        )
+    }
+
+    fun saveProduct(
+        id: String?,
+        name: String,
+        qty: Int,
+        minQty: Int,
+        cost: Double,
+        forSale: Boolean,
+        price: Double,
+        description: String,
+        category: String,
+        photoBase64: String,
+        showInBooking: Boolean
+    ) {
         if (name.isBlank()) {
             showToast("Informe o nome do produto")
             return
         }
         val safeCost = if (cost.isFinite()) cost.coerceAtLeast(0.0) else 0.0
+        val safePrice = if (price.isFinite()) price.coerceAtLeast(0.0) else 0.0
+        if (forSale && safePrice <= 0.0) {
+            showToast("Informe um preço de venda válido")
+            return
+        }
         safeLaunch {
-            val existing = if (id != null) products.value.find { it.id == id } else null
             val prod = Product(
                 id = id ?: UUID.randomUUID().toString(),
                 name = name.trim(),
                 qty = qty.coerceAtLeast(0),
                 minQty = minQty.coerceAtLeast(0),
                 cost = safeCost,
-                price = existing?.price ?: 0.0
+                price = safePrice,
+                forSale = forSale,
+                category = category.trim().take(40),
+                description = description.trim().take(240),
+                showInBooking = showInBooking,
+                photoBase64 = photoBase64.trim(),
+                updatedAt = System.currentTimeMillis()
             )
             repository.insertProduct(prod)
             showProductDialog.value = false
@@ -1750,10 +1857,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun sellProducts(
+        items: List<AppointmentProductEntry>,
+        clientId: String? = null,
+        paymentMethod: String = "Pix",
+        onComplete: ((Boolean, String) -> Unit)? = null
+    ) {
+        safeLaunch {
+            val result = repository.sellProducts(items, clientId, paymentMethod)
+            result.onSuccess {
+                val msg = "Venda registrada no Financeiro e estoque atualizado!"
+                showToast(msg)
+                onComplete?.invoke(true, msg)
+            }.onFailure { err ->
+                val msg = err.message ?: "Não foi possível registrar a venda."
+                showToast(msg)
+                onComplete?.invoke(false, msg)
+            }
+        }
+    }
+
     fun deleteProduct(id: String) {
         safeLaunch {
             repository.deleteProduct(id)
             showProductDialog.value = false
+            editingProduct.value = null
             showToast("Produto removido")
         }
     }

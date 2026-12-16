@@ -1141,3 +1141,99 @@ test("Auto-confirm online booking: Business plan gating, boolean validation, and
     })
   );
 });
+
+test("Public retail products & product_order requests: mirror validation, standalone order without date/time, immutability, and stockDeducted", async () => {
+  await grantBusinessSubscription(ALICE_UID);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  // Owner publishes public storefront with retail products
+  await assertSucceeds(
+    aliceDb.collection("public_booking").doc("studio-alice").set({
+      ...buildValidPublicBooking(ALICE_UID, "studio-alice", true),
+      products: [
+        { id: "prod_1", name: "Oleo de Cuticula", price: 32.5, qty: 8, category: "Cuidados" },
+        { id: "prod_2", name: "Serum Reparador", price: 65, qty: 3, category: "Finalizadores" }
+      ]
+    })
+  );
+
+  // Invalid products field (non-map entry) must fail
+  await assertFails(
+    aliceDb.collection("public_booking").doc("studio-alice").set({
+      ...buildValidPublicBooking(ALICE_UID, "studio-alice", true),
+      products: ["Oleo"]
+    })
+  );
+
+  // Visitor submits service booking + add-on retail product
+  await assertSucceeds(
+    unauthDb.collection("public_booking").doc("studio-alice").collection("requests").doc("req_srv_prod").set({
+      ...buildValidBookingRequest(ALICE_UID, "studio-alice"),
+      requestType: "service_booking",
+      products: [{ productId: "prod_1", name: "Oleo de Cuticula", unitPrice: 32.5, qty: 2 }],
+      productsTotal: 65
+    })
+  );
+
+  // Visitor submits standalone product pickup order without date/time or service
+  const standaloneRef = unauthDb.collection("public_booking").doc("studio-alice").collection("requests").doc("req_prod_only");
+  await assertSucceeds(
+    standaloneRef.set({
+      slug: "studio-alice",
+      ownerUid: ALICE_UID,
+      clientName: "Carla Mendes",
+      clientPhone: "11988887777",
+      requestType: "product_order",
+      serviceId: "",
+      serviceName: "",
+      servicePrice: 0,
+      durationMinutes: 0,
+      date: "",
+      time: "",
+      products: [{ productId: "prod_2", name: "Serum Reparador", unitPrice: 65, qty: 1 }],
+      productsTotal: 65,
+      notes: "Retiro amanha",
+      status: "pendente",
+      source: "web_link",
+      createdAt: safeTimestamp(),
+      updatedAt: safeTimestamp()
+    })
+  );
+
+  // Standalone product_order WITHOUT any products must fail
+  await assertFails(
+    unauthDb.collection("public_booking").doc("studio-alice").collection("requests").doc("req_prod_empty").set({
+      slug: "studio-alice",
+      ownerUid: ALICE_UID,
+      clientName: "Carla Mendes",
+      clientPhone: "11988887777",
+      requestType: "product_order",
+      date: "",
+      time: "",
+      status: "pendente",
+      createdAt: safeTimestamp()
+    })
+  );
+
+  const ownerStandaloneRef = aliceDb.collection("public_booking").doc("studio-alice").collection("requests").doc("req_prod_only");
+  // Owner cannot tamper with productsTotal or products while approving
+  await assertFails(
+    ownerStandaloneRef.update({
+      status: "aprovado",
+      productsTotal: 1,
+      updatedAt: safeTimestamp()
+    })
+  );
+
+  // Owner approves standalone product order and marks stockDeducted = true
+  await assertSucceeds(
+    ownerStandaloneRef.update({
+      status: "aprovado",
+      clientId: "client_carla",
+      stockDeducted: true,
+      updatedAt: safeTimestamp()
+    })
+  );
+});
+

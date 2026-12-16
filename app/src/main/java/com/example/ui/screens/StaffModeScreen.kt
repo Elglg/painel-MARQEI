@@ -80,6 +80,7 @@ import com.example.data.model.Appointment
 import com.example.data.model.BlockedTime
 import com.example.data.model.Professional
 import com.example.data.model.StaffWorkspaceLink
+import com.example.ui.components.StaffAvatar
 import com.example.ui.theme.AppBorder
 import com.example.ui.theme.GreenSoft
 import com.example.ui.theme.GreenSuccess
@@ -149,6 +150,7 @@ fun StaffModeScreen(
                 businessName = resolvedBusinessName,
                 professionalName = resolvedProfName,
                 colorHex = resolvedColorHex,
+                professionalPhotoBase64 = professional?.photoBase64.orEmpty(),
                 businessLogoBase64 = settings?.businessLogoBase64.orEmpty(),
                 userEmail = userEmail,
                 isSyncing = isSyncing,
@@ -235,6 +237,7 @@ private fun StaffTopBar(
     businessName: String,
     professionalName: String,
     colorHex: String,
+    professionalPhotoBase64: String,
     businessLogoBase64: String,
     userEmail: String?,
     isSyncing: Boolean,
@@ -248,7 +251,6 @@ private fun StaffTopBar(
     val avatarBitmap = remember(businessLogoBase64) {
         BusinessLogoUtils.decodeBase64ToImageBitmap(businessLogoBase64)
     }
-    val dotColor = remember(colorHex) { BusinessStatsUtils.parseColorSafe(colorHex) }
 
     Surface(
         modifier = Modifier
@@ -311,13 +313,14 @@ private fun StaffTopBar(
                         overflow = TextOverflow.Ellipsis
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(dotColor)
+                        StaffAvatar(
+                            name = professionalName,
+                            colorHex = colorHex,
+                            photoBase64 = professionalPhotoBase64,
+                            size = 20.dp,
+                            borderWidth = 1.5.dp
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = professionalName,
                             style = MaterialTheme.typography.bodySmall.copy(
@@ -567,7 +570,6 @@ private fun StaffCommissionsContent(
     onPeriodChange: (String) -> Unit,
     onAppointmentClick: (Appointment) -> Unit
 ) {
-    val dotColor = remember(colorHex) { BusinessStatsUtils.parseColorSafe(colorHex) }
     val monthPrefix = remember { YearMonth.now().format(DateTimeFormatter.ofPattern("yyyy-MM", Locale.US)) }
 
     val finalizedInPeriod = remember(appointments, selectedPeriod, monthPrefix) {
@@ -591,7 +593,7 @@ private fun StaffCommissionsContent(
     )
 
     val totalGross = remember(finalizedInPeriod) {
-        finalizedInPeriod.sumOf { if (it.value.isFinite()) it.value.coerceAtLeast(0.0) else 0.0 }
+        finalizedInPeriod.sumOf { it.servicesOnlyValue() }
     }
     val totalCommission = remember(finalizedInPeriod, effectiveProf) {
         finalizedInPeriod.sumOf { BusinessStatsUtils.calculateCommissionAmount(it, effectiveProf) }
@@ -669,21 +671,13 @@ private fun StaffCommissionsContent(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(dotColor.copy(alpha = 0.16f))
-                            .border(2.dp, dotColor, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = professionalName.trim().firstOrNull()?.uppercase() ?: "P",
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 14.sp,
-                            color = dotColor
-                        )
-                    }
+                    StaffAvatar(
+                        name = professionalName,
+                        colorHex = colorHex,
+                        photoBase64 = professional?.photoBase64.orEmpty(),
+                        size = 42.dp,
+                        borderWidth = 2.dp
+                    )
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -817,7 +811,7 @@ private fun StaffCommissionsContent(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${BookingLinkUtils.formatIsoDateShort(appt.date)} às ${appt.time} · Serviço ${formatMoney(appt.value)}",
+                                text = "${BookingLinkUtils.formatIsoDateShort(appt.date)} às ${appt.time} · Serviço ${formatMoney(appt.servicesOnlyValue())}",
                                 fontSize = 11.5.sp,
                                 color = TextSoft
                             )
@@ -1056,7 +1050,7 @@ private fun StaffAppointmentDetailSheet(
                                 color = OrangeDeep
                             )
                             Text(
-                                text = String.format(Locale("pt", "BR"), "%.0f%% sobre %s", pct, formatMoney(appointment.value)),
+                                text = String.format(Locale("pt", "BR"), "%.0f%% sobre %s", pct, formatMoney(appointment.servicesOnlyValue())),
                                 fontSize = 11.5.sp,
                                 color = TextPrimary
                             )

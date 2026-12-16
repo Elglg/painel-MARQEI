@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.Professional
+import com.example.ui.components.StaffAvatar
 import com.example.ui.theme.AppBorder
 import com.example.ui.theme.GreenSoft
 import com.example.ui.theme.GreenSuccess
@@ -248,21 +249,14 @@ fun EquipeSheet(
                                 .padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(dotColor.copy(alpha = 0.16f))
-                                    .border(2.dp, dotColor, CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = prof.name.trim().firstOrNull()?.uppercase() ?: "P",
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 15.sp,
-                                    color = dotColor
-                                )
-                            }
+                            StaffAvatar(
+                                name = prof.name,
+                                colorHex = prof.colorHex,
+                                photoBase64 = prof.photoBase64,
+                                size = 44.dp,
+                                borderWidth = 2.dp,
+                                modifier = Modifier.testTag("equipe_prof_avatar_${prof.id}")
+                            )
 
                             Spacer(modifier = Modifier.width(12.dp))
 

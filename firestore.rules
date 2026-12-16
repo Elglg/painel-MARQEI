@@ -187,7 +187,7 @@ service cloud.firestore {
       data.keys().hasOnly([
         'slug', 'ownerUid', 'enabled', 'businessName', 'businessSubtitle',
         'workingDays', 'startHour', 'endHour', 'dayHours', 'slotStepMinutes',
-        'minAdvanceHours', 'maxDaysAhead', 'services', 'busySlots',
+        'minAdvanceHours', 'maxDaysAhead', 'services', 'products', 'busySlots',
         'professionals', 'updatedAt', 'updatedAtMs',
         'primaryColorHex', 'secondaryColorHex', 'backgroundColorHex', 'logoDataUrl', 'coverPhotoDataUrl',
         'address', 'whatsapp', 'instagram',
@@ -211,6 +211,7 @@ service cloud.firestore {
       (data.get('maxDaysAhead', null) == null || (data.maxDaysAhead is int && data.maxDaysAhead >= 1 && data.maxDaysAhead <= 90)) &&
       data.services is list && data.services.size() <= 50 &&
       (data.services.size() == 0 || data.services[0] is map) &&
+      (data.get('products', null) == null || (data.products is list && data.products.size() <= 80 && (data.products.size() == 0 || data.products[0] is map))) &&
       (data.get('busySlots', null) == null || (data.busySlots is list && data.busySlots.size() <= 400 && (data.busySlots.size() == 0 || data.busySlots[0] is map))) &&
       (data.get('professionals', null) == null || (data.professionals is list && data.professionals.size() <= 50 && (data.professionals.size() == 0 || data.professionals[0] is map))) &&
       isValidOptionalHexColor(data.get('primaryColorHex', null)) &&
@@ -244,14 +245,13 @@ service cloud.firestore {
 
     function isValidBookingRequestCreate(data, slug) {
       return data.keys().hasAll([
-        'slug', 'ownerUid', 'clientName', 'clientPhone',
-        'serviceId', 'serviceName', 'servicePrice', 'durationMinutes',
-        'date', 'time', 'status', 'createdAt'
+        'slug', 'ownerUid', 'clientName', 'clientPhone', 'status', 'createdAt'
       ]) &&
       data.keys().hasOnly([
-        'slug', 'ownerUid', 'clientName', 'clientPhone',
+        'slug', 'ownerUid', 'clientName', 'clientPhone', 'requestType',
         'serviceId', 'serviceName', 'servicePrice', 'durationMinutes',
-        'services', 'date', 'time', 'notes', 'status', 'createdAt', 'updatedAt', 'source',
+        'services', 'products', 'productsTotal', 'date', 'time', 'notes',
+        'status', 'createdAt', 'updatedAt', 'source',
         'professionalId', 'professionalName'
       ]) &&
       data.slug == slug &&
@@ -259,18 +259,37 @@ service cloud.firestore {
       data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 80 &&
       data.clientPhone is string && data.clientPhone.size() >= 8 && data.clientPhone.size() <= 20 &&
       data.clientPhone.matches('^[0-9+()\\-\\s]{8,20}$') &&
-      data.serviceId is string && data.serviceId.size() >= 1 && data.serviceId.size() <= 240 &&
-      data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 240 &&
-      data.servicePrice is number && data.servicePrice >= 0 && data.servicePrice <= 100000 &&
-      data.durationMinutes is int && data.durationMinutes >= 5 && data.durationMinutes <= 720 &&
-      (!('services' in data) || (data.services is list && data.services.size() >= 1 && data.services.size() <= 20 && data.services[0] is map)) &&
-      data.date is string && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
-      data.time is string && data.time.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
+      data.get('requestType', 'service_booking') in ['service_booking', 'product_order'] &&
+      (data.get('products', null) == null || (data.products is list && data.products.size() >= 1 && data.products.size() <= 30 && data.products[0] is map)) &&
+      data.get('productsTotal', 0) is number && data.get('productsTotal', 0) >= 0 && data.get('productsTotal', 0) <= 100000 &&
+      (
+        (
+          data.get('requestType', 'service_booking') == 'product_order' &&
+          data.get('products', null) is list &&
+          data.products.size() >= 1 &&
+          (data.get('date', '') == '' || (data.date is string && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
+          (data.get('time', '') == '' || (data.time is string && data.time.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'))) &&
+          data.get('durationMinutes', 0) is int && data.get('durationMinutes', 0) >= 0 && data.get('durationMinutes', 0) <= 720 &&
+          isValidOptStrVal(data.get('serviceId', null), 240) &&
+          isValidOptStrVal(data.get('serviceName', null), 240) &&
+          data.get('servicePrice', 0) is number && data.get('servicePrice', 0) >= 0 && data.get('servicePrice', 0) <= 100000
+        ) || (
+          data.get('requestType', 'service_booking') == 'service_booking' &&
+          data.keys().hasAll(['serviceId', 'serviceName', 'servicePrice', 'durationMinutes', 'date', 'time']) &&
+          data.serviceId is string && data.serviceId.size() >= 1 && data.serviceId.size() <= 240 &&
+          data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 240 &&
+          data.servicePrice is number && data.servicePrice >= 0 && data.servicePrice <= 100000 &&
+          data.durationMinutes is int && data.durationMinutes >= 5 && data.durationMinutes <= 720 &&
+          data.date is string && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+          data.time is string && data.time.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        )
+      ) &&
+      (data.get('services', null) == null || (data.services is list && data.services.size() >= 1 && data.services.size() <= 20 && data.services[0] is map)) &&
       data.status == 'pendente' &&
-      (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 300)) &&
-      (!('professionalId' in data) || data.professionalId == null || (data.professionalId is string && data.professionalId.size() <= 128)) &&
-      (!('professionalName' in data) || data.professionalName == null || (data.professionalName is string && data.professionalName.size() <= 80)) &&
-      (!('source' in data) || (data.source is string && data.source == 'web_link')) &&
+      isValidOptStrVal(data.get('notes', null), 300) &&
+      isValidOptStrVal(data.get('professionalId', null), 128) &&
+      isValidOptStrVal(data.get('professionalName', null), 80) &&
+      (!('source' in data) || data.source == 'web_link') &&
       data.createdAt is timestamp && data.createdAt <= request.time &&
       (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
     }
@@ -280,22 +299,26 @@ service cloud.firestore {
         newData.ownerUid == oldData.ownerUid &&
         newData.clientName == oldData.clientName &&
         newData.clientPhone == oldData.clientPhone &&
-        newData.serviceId == oldData.serviceId &&
-        newData.serviceName == oldData.serviceName &&
-        newData.servicePrice == oldData.servicePrice &&
-        newData.durationMinutes == oldData.durationMinutes &&
         newData.createdAt == oldData.createdAt &&
-        ((!('services' in oldData) && !('services' in newData)) || ('services' in oldData && 'services' in newData && newData.services == oldData.services)) &&
-        ((!('professionalId' in oldData) && !('professionalId' in newData)) || ('professionalId' in oldData && 'professionalId' in newData && newData.professionalId == oldData.professionalId)) &&
-        ((!('professionalName' in oldData) && !('professionalName' in newData)) || ('professionalName' in oldData && 'professionalName' in newData && newData.professionalName == oldData.professionalName)) &&
-        newData.date == oldData.date &&
-        newData.time == oldData.time &&
+        newData.get('requestType', null) == oldData.get('requestType', null) &&
+        newData.get('serviceId', null) == oldData.get('serviceId', null) &&
+        newData.get('serviceName', null) == oldData.get('serviceName', null) &&
+        newData.get('servicePrice', null) == oldData.get('servicePrice', null) &&
+        newData.get('durationMinutes', null) == oldData.get('durationMinutes', null) &&
+        newData.get('services', null) == oldData.get('services', null) &&
+        newData.get('products', null) == oldData.get('products', null) &&
+        newData.get('productsTotal', null) == oldData.get('productsTotal', null) &&
+        newData.get('professionalId', null) == oldData.get('professionalId', null) &&
+        newData.get('professionalName', null) == oldData.get('professionalName', null) &&
+        newData.get('date', null) == oldData.get('date', null) &&
+        newData.get('time', null) == oldData.get('time', null) &&
         oldData.status == 'pendente' &&
         newData.status in ['aprovado', 'recusado'] &&
         newData.updatedAt is timestamp && newData.updatedAt <= request.time &&
-        (!('appointmentId' in newData) || newData.appointmentId == null || (newData.appointmentId is string && newData.appointmentId.size() <= 128)) &&
-        (!('clientId' in newData) || newData.clientId == null || (newData.clientId is string && newData.clientId.size() <= 128)) &&
-        (!('rejectionReason' in newData) || newData.rejectionReason == null || (newData.rejectionReason is string && newData.rejectionReason.size() <= 240));
+        (newData.get('stockDeducted', null) in [null, true, false]) &&
+        isValidOptStrVal(newData.get('appointmentId', null), 128) &&
+        isValidOptStrVal(newData.get('clientId', null), 128) &&
+        isValidOptStrVal(newData.get('rejectionReason', null), 240);
     }
 
     match /{document=**} {
@@ -366,7 +389,7 @@ service cloud.firestore {
           hasActiveBusinessPlan(existing().ownerUid) &&
           isValidBookingRequestUpdate(incoming(), existing()) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'status', 'appointmentId', 'clientId', 'rejectionReason', 'updatedAt'
+            'status', 'appointmentId', 'clientId', 'rejectionReason', 'stockDeducted', 'updatedAt'
           ]);
         allow delete: if isValidSlug(slug) &&
           isValidId(requestId) &&

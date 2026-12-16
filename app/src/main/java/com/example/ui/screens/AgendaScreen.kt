@@ -55,6 +55,7 @@ import com.example.data.model.Appointment
 import com.example.data.model.BlockedTime
 import com.example.data.model.Client
 import com.example.data.model.Professional
+import com.example.ui.components.StaffAvatar
 import com.example.ui.theme.AppBorder
 import com.example.ui.theme.GreenSuccess
 import com.example.ui.theme.OrangeDeep
@@ -349,15 +350,17 @@ fun AgendaScreen(
                                 .background(if (isSel) dotColor else Color.White)
                                 .border(1.dp, if (isSel) dotColor else AppBorder, RoundedCornerShape(20.dp))
                                 .clickable { onSelectProfessional(prof.id) }
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp)
                                 .testTag("agenda_prof_chip_${prof.id}"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isSel) Color.White else dotColor)
+                            StaffAvatar(
+                                name = prof.name,
+                                colorHex = prof.colorHex,
+                                photoBase64 = prof.photoBase64,
+                                size = 24.dp,
+                                borderWidth = 1.5.dp,
+                                borderColorOverride = if (isSel) Color.White else dotColor
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
@@ -624,7 +627,6 @@ fun AgendaScreen(
                                     verticalArrangement = Arrangement.Top
                                 ) {
                                     if (profLabel != null) {
-                                        val dotColor = BusinessStatsUtils.parseColorSafe(assignedProf?.colorHex)
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             modifier = Modifier
@@ -632,13 +634,15 @@ fun AgendaScreen(
                                                 .background(Color.White.copy(alpha = 0.22f))
                                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(dotColor)
+                                            StaffAvatar(
+                                                name = profLabel,
+                                                colorHex = assignedProf?.colorHex,
+                                                photoBase64 = assignedProf?.photoBase64.orEmpty(),
+                                                size = 16.dp,
+                                                borderWidth = 1.dp,
+                                                borderColorOverride = Color.White
                                             )
-                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Spacer(modifier = Modifier.width(5.dp))
                                             Text(
                                                 text = profLabel,
                                                 fontSize = 10.sp,

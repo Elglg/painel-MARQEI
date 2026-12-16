@@ -179,7 +179,7 @@ fun QuickActionsSheet(
                 )
                 QuickActionCard(
                     modifier = Modifier.weight(1f),
-                    title = "Estoque",
+                    title = "Produtos e Estoque",
                     icon = Icons.Default.Inventory2,
                     onClick = {
                         onDismiss()

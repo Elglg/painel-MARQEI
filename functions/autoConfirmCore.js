@@ -4,6 +4,7 @@ const DATABASE_ID = "ai-studio-android-painelde-34187ec9-e7b2-4f29-94d8-800cab92
 const ADMIN_EMAILS = new Set(["becca2julia@gmail.com"]);
 const AUTO_APPOINTMENT_PREFIX = "auto_";
 const AUTO_CLIENT_PREFIX = "cli_auto_";
+const AUTO_ORDER_TX_PREFIX = "order_";
 
 function normalizeBrazilDigits(phone) {
   const digits = String(phone || "").replace(/\D+/g, "");
@@ -11,6 +12,14 @@ function normalizeBrazilDigits(phone) {
     return digits.slice(2);
   }
   return digits;
+}
+
+function toBrazilIsoDate(nowMs = Date.now()) {
+  try {
+    return new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo" }).format(new Date(nowMs));
+  } catch (_) {
+    return new Date(nowMs - 3 * 3600 * 1000).toISOString().slice(0, 10);
+  }
 }
 
 function clampInt(val, min, max, fallback) {
@@ -139,6 +148,97 @@ function resolveRequestServices(requestData, ownerServices = []) {
   };
 }
 
+function resolveRequestProducts(requestData, ownerProducts = [], { strictCatalog = false } = {}) {
+  const req = requestData || {};
+  const productList = Array.isArray(ownerProducts) ? ownerProducts : [];
+  const rawEntries = Array.isArray(req.products) ? req.products : [];
+
+  const entries = [];
+  const stockIssues = [];
+  const qtyByProductId = {};
+
+  for (const item of rawEntries) {
+    if (!item || typeof item !== "object") continue;
+    const rawId = String(item.productId || item.id || "").trim();
+    const rawName = String(item.name || "").trim();
+    if (!rawId && !rawName) continue;
+
+    const matched = productList.find(
+      (p) =>
+        (rawId && String(p.id || "").trim() === rawId) ||
+        (rawName && String(p.name || "").trim().toLowerCase() === rawName.toLowerCase())
+    );
+
+    const qty = clampInt(item.qty, 1, 999, 1);
+
+    if (strictCatalog && !matched) {
+      stockIssues.push(`O produto "${rawName || rawId}" não está mais disponível.`);
+      continue;
+    }
+
+    if (matched && matched.forSale === false) {
+      stockIssues.push(`O produto "${String(matched.name || rawName).trim()}" não está mais à venda.`);
+      continue;
+    }
+
+    const name = String(matched?.name || rawName).trim();
+    if (!name) continue;
+
+    const resolvedId = String(matched?.id || rawId).trim();
+    const unitPrice =
+      matched && Number(matched.price) > 0
+        ? nonNegativeNumber(matched.price, 0)
+        : nonNegativeNumber(item.unitPrice ?? item.price, 0);
+
+    const existingIdx = entries.findIndex(
+      (e) =>
+        (resolvedId && e.productId === resolvedId) ||
+        (!resolvedId && e.name.toLowerCase() === name.toLowerCase())
+    );
+    if (existingIdx >= 0) {
+      entries[existingIdx].qty += qty;
+    } else {
+      entries.push({
+        productId: resolvedId,
+        name,
+        unitPrice,
+        qty,
+      });
+    }
+
+    if (resolvedId) {
+      qtyByProductId[resolvedId] = (qtyByProductId[resolvedId] || 0) + qty;
+    }
+  }
+
+  for (const [pid, neededQty] of Object.entries(qtyByProductId)) {
+    const matched = productList.find((p) => String(p.id || "").trim() === pid);
+    if (!matched) continue;
+    const available = Math.max(0, Math.round(Number(matched.qty || 0)));
+    if (available < neededQty) {
+      stockIssues.push(
+        `Estoque insuficiente para ${String(matched.name || "produto").trim()} (disponível: ${available}).`
+      );
+    }
+  }
+
+  const productsTotal = Number(
+    entries.reduce((acc, e) => acc + nonNegativeNumber(e.unitPrice, 0) * clampInt(e.qty, 1, 999, 1), 0).toFixed(2)
+  );
+  const productsLabel = entries
+    .map((e) => (e.qty > 1 ? `${e.qty}x ${e.name}` : e.name))
+    .join(" + ");
+
+  return {
+    entries,
+    productsTotal,
+    productsJson: entries.length > 0 ? JSON.stringify(entries) : "",
+    productsLabel,
+    qtyByProductId,
+    stockIssues,
+  };
+}
+
 function hasScheduleConflict({
   date,
   startTime,
@@ -218,13 +318,20 @@ function pickClientMatch(existingClients, clientName, clientPhone) {
   );
 }
 
-function buildAutoClientDoc({ clientId, clientName, clientPhone, ownerUid, nowMs }) {
+function buildAutoClientDoc({
+  clientId,
+  clientName,
+  clientPhone,
+  notes = "Cadastrado via agendamento automático por link",
+  ownerUid,
+  nowMs,
+}) {
   return {
     id: clientId,
     name: String(clientName || "").trim().slice(0, 80),
     phone: String(clientPhone || "").trim().slice(0, 20),
     type: "novo",
-    notes: "Cadastrado via agendamento automático por link",
+    notes: String(notes || "Cadastrado via agendamento automático por link").trim().slice(0, 200),
     createdAt: nowMs,
     updatedAt: nowMs,
     archived: false,
@@ -239,6 +346,10 @@ function buildAutoAppointmentDoc({
   resolvedServiceName,
   servicesJson,
   entries,
+  products = [],
+  productsJson = "",
+  productsTotal = 0,
+  stockDeducted = false,
   date,
   time,
   duration,
@@ -250,6 +361,7 @@ function buildAutoAppointmentDoc({
   ownerUid,
   nowMs,
 }) {
+  const normalizedProducts = Array.isArray(products) ? products : [];
   const doc = {
     id: appointmentId,
     clientId,
@@ -268,14 +380,51 @@ function buildAutoAppointmentDoc({
     ownerUid,
     servicesJson,
     services: entries,
+    productsJson: String(productsJson || ""),
+    productsTotal: nonNegativeNumber(productsTotal, 0),
+    stockDeducted: Boolean(stockDeducted),
     clientNameSnapshot: String(clientNameSnapshot || "").trim(),
     professionalId: professionalId || null,
     professionalNameSnapshot: String(professionalNameSnapshot || "").trim(),
   };
+  if (normalizedProducts.length > 0) {
+    doc.products = normalizedProducts;
+  }
   if (typeof commissionPercent === "number" && Number.isFinite(commissionPercent)) {
     doc.commissionPercent = commissionPercent;
   }
   return doc;
+}
+
+function buildAutoProductOrderTransactionDoc({
+  transactionId,
+  clientId,
+  clientName,
+  productsLabel,
+  productsTotal,
+  ownerUid,
+  nowMs,
+  dateIso,
+}) {
+  const cleanClientName = String(clientName || "").trim();
+  const cleanLabel = String(productsLabel || "Produtos").trim();
+  const desc = cleanClientName
+    ? `Pedido online (${cleanClientName}) — ${cleanLabel}`
+    : `Pedido online — ${cleanLabel}`;
+  return {
+    id: transactionId,
+    type: "entrada",
+    desc: desc.slice(0, 200),
+    value: nonNegativeNumber(productsTotal, 0),
+    date: dateIso || toBrazilIsoDate(nowMs),
+    clientId,
+    paymentMethod: "Online / Retirada",
+    appointmentId: transactionId,
+    auto: true,
+    createdAt: nowMs,
+    ownerUid,
+    clientNameSnapshot: cleanClientName,
+  };
 }
 
 function appendBusySlot(existingBusySlots, newSlot) {
@@ -320,7 +469,9 @@ module.exports = {
   ADMIN_EMAILS,
   AUTO_APPOINTMENT_PREFIX,
   AUTO_CLIENT_PREFIX,
+  AUTO_ORDER_TX_PREFIX,
   normalizeBrazilDigits,
+  toBrazilIsoDate,
   clampInt,
   nonNegativeNumber,
   timeToMinutes,
@@ -328,9 +479,11 @@ module.exports = {
   isBusinessPlanType,
   hasActiveBusinessPlan,
   resolveRequestServices,
+  resolveRequestProducts,
   hasScheduleConflict,
   pickClientMatch,
   buildAutoClientDoc,
   buildAutoAppointmentDoc,
+  buildAutoProductOrderTransactionDoc,
   appendBusySlot,
 };

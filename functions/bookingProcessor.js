@@ -3,12 +3,15 @@
 const {
   AUTO_APPOINTMENT_PREFIX,
   AUTO_CLIENT_PREFIX,
+  AUTO_ORDER_TX_PREFIX,
   hasActiveBusinessPlan,
   resolveRequestServices,
+  resolveRequestProducts,
   hasScheduleConflict,
   pickClientMatch,
   buildAutoClientDoc,
   buildAutoAppointmentDoc,
+  buildAutoProductOrderTransactionDoc,
   appendBusySlot,
 } = require("./autoConfirmCore");
 
@@ -83,70 +86,115 @@ async function processBookingRequestCreated({
       return { action: "skipped_not_business_plan" };
     }
 
+    const requestType = String(req.requestType || "service_booking").trim();
+    const isProductOrder = requestType === "product_order";
+    const hasProducts = Array.isArray(req.products) && req.products.length > 0;
     const reqDate = String(req.date || "").trim();
     const reqTime = String(req.time || "").trim();
-    if (!reqDate || !reqTime) {
+
+    if (isProductOrder) {
+      if (!hasProducts) {
+        return { action: "skipped_invalid_products" };
+      }
+    } else if (!reqDate || !reqTime) {
       return { action: "skipped_invalid_datetime" };
     }
 
-    const requestedProfId = String(req.professionalId || "").trim() || null;
+    const requestedProfId = isProductOrder ? null : (String(req.professionalId || "").trim() || null);
 
-    const apptsQuery = userRef.collection("appointments").where("date", "==", reqDate);
-    const blocksQuery = userRef.collection("blocked_times").where("date", "==", reqDate);
-    const servicesCol = userRef.collection("services");
     const clientsCol = userRef.collection("clients");
-    const profDocRef = requestedProfId ? userRef.collection("professionals").doc(requestedProfId) : null;
+    const productsCol = userRef.collection("products");
 
-    const [apptsSnap, blocksSnap, servicesSnap, clientsSnap, profSnap] = await Promise.all([
-      tx.get(apptsQuery),
-      tx.get(blocksQuery),
-      tx.get(servicesCol),
-      tx.get(clientsCol),
-      profDocRef ? tx.get(profDocRef) : Promise.resolve(null),
+    const clientsPromise = tx.get(clientsCol);
+    const productsPromise = (isProductOrder || hasProducts) ? tx.get(productsCol) : Promise.resolve(null);
+    const apptsPromise = isProductOrder
+      ? Promise.resolve(null)
+      : tx.get(userRef.collection("appointments").where("date", "==", reqDate));
+    const blocksPromise = isProductOrder
+      ? Promise.resolve(null)
+      : tx.get(userRef.collection("blocked_times").where("date", "==", reqDate));
+    const servicesPromise = isProductOrder ? Promise.resolve(null) : tx.get(userRef.collection("services"));
+    const profPromise = requestedProfId
+      ? tx.get(userRef.collection("professionals").doc(requestedProfId))
+      : Promise.resolve(null);
+
+    const [clientsSnap, productsSnap, apptsSnap, blocksSnap, servicesSnap, profSnap] = await Promise.all([
+      clientsPromise,
+      productsPromise,
+      apptsPromise,
+      blocksPromise,
+      servicesPromise,
+      profPromise,
     ]);
 
-    const ownerServices = servicesSnap.docs.map((d) => ({ id: d.id, ...(d.data() || {}) }));
-    const existingAppointments = apptsSnap.docs.map((d) => ({ id: d.id, ...(d.data() || {}) }));
-    const existingBlocks = blocksSnap.docs.map((d) => ({ id: d.id, ...(d.data() || {}) }));
     const existingClients = clientsSnap.docs.map((d) => ({ id: d.id, ...(d.data() || {}) }));
-
-    const clientsById = new Map();
-    for (const c of existingClients) {
-      if (c && c.id) clientsById.set(c.id, c);
+    const ownerProducts = productsSnap ? productsSnap.docs.map((d) => ({ id: d.id, ...(d.data() || {}) })) : [];
+    const productsById = new Map();
+    for (const p of ownerProducts) {
+      if (p && p.id) productsById.set(p.id, p);
     }
 
-    const resolvedServices = resolveRequestServices(req, ownerServices);
+    const resolvedProducts = (isProductOrder || hasProducts)
+      ? resolveRequestProducts(req, ownerProducts, { strictCatalog: true })
+      : { entries: [], productsTotal: 0, productsJson: "", productsLabel: "", qtyByProductId: {}, stockIssues: [] };
 
-    const activeProf =
-      profSnap && profSnap.exists && profSnap.data()?.active !== false
-        ? { id: profSnap.id, ...(profSnap.data() || {}) }
-        : null;
-    const resolvedProfId = activeProf ? activeProf.id : requestedProfId;
-    const resolvedProfName =
-      String(activeProf?.name || req.professionalName || "").trim();
-    const commissionPercent =
-      typeof activeProf?.commissionPercent === "number" ? activeProf.commissionPercent : null;
-
-    const conflict = hasScheduleConflict({
-      date: reqDate,
-      startTime: reqTime,
-      durationMinutes: resolvedServices.resolvedDuration,
-      professionalId: resolvedProfId,
-      appointments: existingAppointments,
-      blockedTimes: existingBlocks,
-      clientsById,
-    });
-
-    if (conflict.hasConflict) {
-      const rejectionReason = conflict.reason
-        ? `Horário ocupado automaticamente: ${conflict.reason}`.slice(0, 240)
-        : "Este horário acabou de ser ocupado na agenda.";
+    if ((isProductOrder || hasProducts) && resolvedProducts.stockIssues.length > 0) {
+      const rejectionReason = String(resolvedProducts.stockIssues[0] || "Estoque insuficiente.").slice(0, 240);
       tx.update(requestRef, {
         status: "recusado",
         rejectionReason,
         updatedAt: serverTimestamp,
       });
-      return { action: "rejected_conflict", reason: rejectionReason };
+      return { action: "rejected_stock", reason: rejectionReason };
+    }
+
+    let resolvedServices = null;
+    let resolvedProfId = null;
+    let resolvedProfName = "";
+    let commissionPercent = null;
+
+    if (!isProductOrder) {
+      const ownerServices = servicesSnap.docs.map((d) => ({ id: d.id, ...(d.data() || {}) }));
+      const existingAppointments = apptsSnap.docs.map((d) => ({ id: d.id, ...(d.data() || {}) }));
+      const existingBlocks = blocksSnap.docs.map((d) => ({ id: d.id, ...(d.data() || {}) }));
+
+      const clientsById = new Map();
+      for (const c of existingClients) {
+        if (c && c.id) clientsById.set(c.id, c);
+      }
+
+      resolvedServices = resolveRequestServices(req, ownerServices);
+
+      const activeProf =
+        profSnap && profSnap.exists && profSnap.data()?.active !== false
+          ? { id: profSnap.id, ...(profSnap.data() || {}) }
+          : null;
+      resolvedProfId = activeProf ? activeProf.id : requestedProfId;
+      resolvedProfName = String(activeProf?.name || req.professionalName || "").trim();
+      commissionPercent =
+        typeof activeProf?.commissionPercent === "number" ? activeProf.commissionPercent : null;
+
+      const conflict = hasScheduleConflict({
+        date: reqDate,
+        startTime: reqTime,
+        durationMinutes: resolvedServices.resolvedDuration,
+        professionalId: resolvedProfId,
+        appointments: existingAppointments,
+        blockedTimes: existingBlocks,
+        clientsById,
+      });
+
+      if (conflict.hasConflict) {
+        const rejectionReason = conflict.reason
+          ? `Horário ocupado automaticamente: ${conflict.reason}`.slice(0, 240)
+          : "Este horário acabou de ser ocupado na agenda.";
+        tx.update(requestRef, {
+          status: "recusado",
+          rejectionReason,
+          updatedAt: serverTimestamp,
+        });
+        return { action: "rejected_conflict", reason: rejectionReason };
+      }
     }
 
     const matchedClient = pickClientMatch(existingClients, req.clientName, req.clientPhone);
@@ -164,6 +212,9 @@ async function processBookingRequestCreated({
         clientId,
         clientName: req.clientName,
         clientPhone: req.clientPhone,
+        notes: isProductOrder
+          ? "Cadastrado via pedido online de produto"
+          : "Cadastrado via agendamento automático por link",
         ownerUid,
         nowMs,
       });
@@ -171,7 +222,82 @@ async function processBookingRequestCreated({
       createdNewClient = true;
     }
 
+    const deductedProductEntries = Object.entries(resolvedProducts.qtyByProductId || {});
+    let updatedProfileProducts = null;
+    if (!req.stockDeducted && deductedProductEntries.length > 0) {
+      for (const [pid, qtyNeeded] of deductedProductEntries) {
+        const prod = productsById.get(pid);
+        if (!prod) continue;
+        const currentQty = Math.max(0, Math.round(Number(prod.qty || 0)));
+        const nextQty = Math.max(0, currentQty - qtyNeeded);
+        tx.update(productsCol.doc(pid), {
+          qty: nextQty,
+          updatedAt: nowMs,
+        });
+      }
+      if (Array.isArray(profile.products)) {
+        updatedProfileProducts = profile.products
+          .map((item) => {
+            if (!item || typeof item !== "object") return null;
+            const pid = String(item.id || "").trim();
+            const usedQty = resolvedProducts.qtyByProductId[pid] || 0;
+            if (!usedQty) return item;
+            const prevQty = Math.max(0, Math.round(Number(item.qty || 0)));
+            const nextQty = Math.max(0, prevQty - usedQty);
+            return nextQty > 0 ? { ...item, qty: nextQty } : null;
+          })
+          .filter(Boolean);
+      }
+    }
+
+    if (isProductOrder) {
+      const transactionId = `${AUTO_ORDER_TX_PREFIX}${requestId}`;
+      if (resolvedProducts.productsTotal > 0) {
+        const txDoc = buildAutoProductOrderTransactionDoc({
+          transactionId,
+          clientId,
+          clientName: clientNameSnapshot,
+          productsLabel: resolvedProducts.productsLabel,
+          productsTotal: resolvedProducts.productsTotal,
+          ownerUid,
+          nowMs,
+        });
+        tx.set(userRef.collection("transactions").doc(transactionId), txDoc);
+      }
+
+      tx.update(requestRef, {
+        status: "aprovado",
+        autoConfirmed: true,
+        clientId,
+        products: resolvedProducts.entries,
+        productsTotal: resolvedProducts.productsTotal,
+        stockDeducted: true,
+        updatedAt: serverTimestamp,
+      });
+
+      const profilePatch = {
+        updatedAt: serverTimestamp,
+        updatedAtMs: nowMs,
+      };
+      if (updatedProfileProducts !== null) {
+        profilePatch.products = updatedProfileProducts;
+      }
+      tx.update(profileRef, profilePatch);
+
+      return {
+        action: "confirmed",
+        requestType: "product_order",
+        clientId,
+        transactionId,
+        createdNewClient,
+      };
+    }
+
     const appointmentId = `${AUTO_APPOINTMENT_PREFIX}${requestId}`;
+    const hasAnyProducts = resolvedProducts.entries.length > 0;
+    const totalAppointmentValue = Number(
+      (resolvedServices.resolvedPrice + resolvedProducts.productsTotal).toFixed(2)
+    );
     const apptDoc = buildAutoAppointmentDoc({
       appointmentId,
       clientId,
@@ -179,10 +305,14 @@ async function processBookingRequestCreated({
       resolvedServiceName: resolvedServices.resolvedServiceName,
       servicesJson: resolvedServices.servicesJson,
       entries: resolvedServices.entries,
+      products: resolvedProducts.entries,
+      productsJson: resolvedProducts.productsJson,
+      productsTotal: resolvedProducts.productsTotal,
+      stockDeducted: hasAnyProducts,
       date: reqDate,
       time: reqTime,
       duration: resolvedServices.resolvedDuration,
-      value: resolvedServices.resolvedPrice,
+      value: totalAppointmentValue,
       notes: req.notes || "",
       professionalId: resolvedProfId,
       professionalNameSnapshot: resolvedProfName,
@@ -193,13 +323,19 @@ async function processBookingRequestCreated({
 
     tx.set(userRef.collection("appointments").doc(appointmentId), apptDoc);
 
-    tx.update(requestRef, {
+    const requestPatch = {
       status: "aprovado",
       autoConfirmed: true,
       appointmentId,
       clientId,
       updatedAt: serverTimestamp,
-    });
+    };
+    if (hasAnyProducts) {
+      requestPatch.products = resolvedProducts.entries;
+      requestPatch.productsTotal = resolvedProducts.productsTotal;
+      requestPatch.stockDeducted = true;
+    }
+    tx.update(requestRef, requestPatch);
 
     const updatedBusySlots = appendBusySlot(profile.busySlots, {
       date: reqDate,
@@ -207,14 +343,19 @@ async function processBookingRequestCreated({
       durationMinutes: resolvedServices.resolvedDuration,
       professionalId: resolvedProfId || "",
     });
-    tx.update(profileRef, {
+    const profilePatch = {
       busySlots: updatedBusySlots,
       updatedAt: serverTimestamp,
       updatedAtMs: nowMs,
-    });
+    };
+    if (updatedProfileProducts !== null) {
+      profilePatch.products = updatedProfileProducts;
+    }
+    tx.update(profileRef, profilePatch);
 
     return {
       action: "confirmed",
+      requestType: "service_booking",
       appointmentId,
       clientId,
       createdNewClient,

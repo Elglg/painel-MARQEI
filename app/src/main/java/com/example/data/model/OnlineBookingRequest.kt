@@ -29,7 +29,11 @@ data class OnlineBookingRequest(
     val professionalId: String? = null,
     val professionalName: String = "",
     val servicesJson: String = "",
-    val autoConfirmed: Boolean = false
+    val autoConfirmed: Boolean = false,
+    val requestType: String = TYPE_SERVICE_BOOKING, // "service_booking" | "product_order"
+    val productsJson: String = "",
+    val productsTotal: Double = 0.0,
+    val stockDeducted: Boolean = false
 ) {
     val isPending: Boolean
         get() = status.equals(STATUS_PENDING, ignoreCase = true)
@@ -40,7 +44,11 @@ data class OnlineBookingRequest(
     val isRejected: Boolean
         get() = status.equals(STATUS_REJECTED, ignoreCase = true)
 
+    val isProductOrder: Boolean
+        get() = requestType.equals(TYPE_PRODUCT_ORDER, ignoreCase = true)
+
     fun resolvedServices(): List<AppointmentServiceEntry> {
+        if (isProductOrder) return emptyList()
         val decoded = Appointment.decodeServices(servicesJson)
         if (decoded.isNotEmpty()) {
             return decoded
@@ -59,10 +67,29 @@ data class OnlineBookingRequest(
         return emptyList()
     }
 
+    fun resolvedProducts(): List<AppointmentProductEntry> = Appointment.decodeProducts(productsJson)
+
+    fun effectiveProductsTotal(): Double {
+        val decoded = resolvedProducts()
+        return if (decoded.isNotEmpty()) {
+            decoded.sumOf { it.lineTotal }
+        } else {
+            productsTotal.coerceAtLeast(0.0)
+        }
+    }
+
+    fun totalAmount(): Double {
+        val servicesPart = if (isProductOrder) 0.0 else servicePrice.coerceAtLeast(0.0)
+        return servicesPart + effectiveProductsTotal()
+    }
+
     companion object {
         const val STATUS_PENDING = "pendente"
         const val STATUS_APPROVED = "aprovado"
         const val STATUS_REJECTED = "recusado"
         const val SOURCE_WEB_LINK = "web_link"
+        const val TYPE_SERVICE_BOOKING = "service_booking"
+        const val TYPE_PRODUCT_ORDER = "product_order"
     }
 }
+

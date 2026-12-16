@@ -30,7 +30,7 @@ import com.example.data.model.Transaction
         OnlineBookingRequest::class,
         Professional::class
     ],
-    version = 15,
+    version = 16,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -408,6 +408,26 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `products` ADD COLUMN `forSale` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `products` ADD COLUMN `category` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `products` ADD COLUMN `description` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `products` ADD COLUMN `showInBooking` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `products` ADD COLUMN `photoBase64` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `products` ADD COLUMN `updatedAt` INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE `appointments` ADD COLUMN `productsJson` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `appointments` ADD COLUMN `productsTotal` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `appointments` ADD COLUMN `stockDeducted` INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE `online_booking_requests` ADD COLUMN `requestType` TEXT NOT NULL DEFAULT 'service_booking'")
+                db.execSQL("ALTER TABLE `online_booking_requests` ADD COLUMN `productsJson` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `online_booking_requests` ADD COLUMN `productsTotal` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `online_booking_requests` ADD COLUMN `stockDeducted` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -422,7 +442,8 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_11_12,
             MIGRATION_12_13,
             MIGRATION_13_14,
-            MIGRATION_14_15
+            MIGRATION_14_15,
+            MIGRATION_15_16
         )
 
         fun getDatabase(context: Context): AppDatabase {

@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import com.example.data.local.AppDao
 import com.example.data.model.Appointment
+import com.example.data.model.AppointmentProductEntry
 import com.example.data.model.AppointmentServiceEntry
 import com.example.data.model.AppSettings
 import com.example.data.model.BlockedTime
@@ -17,6 +18,8 @@ import com.example.data.sync.FirestoreSyncManager
 import com.example.util.BookingLinkUtils
 import com.example.util.ClientVisitUtils
 import java.text.Normalizer
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -536,12 +539,158 @@ class AppRepository(
         recalculateClientLastVisitForUser(uid, scoped.clientId)
     }
 
+    private suspend fun applyProductStockDeltas(
+        uid: String,
+        deltas: Map<String, Int>,
+        strictDecrease: Boolean = true
+    ): Result<Unit> {
+        val nonZero = deltas.filterValues { it != 0 }
+        if (nonZero.isEmpty()) return Result.success(Unit)
+        val productsById = dao.getAllProductsSync(uid).associateBy { it.id }
+
+        if (strictDecrease) {
+            for ((productId, delta) in nonZero) {
+                if (delta < 0) {
+                    val product = productsById[productId]
+                    val needed = -delta
+                    val available = product?.qty ?: 0
+                    if (product == null) {
+                        return Result.failure(IllegalStateException("Produto não encontrado no estoque."))
+                    }
+                    if (available < needed) {
+                        return Result.failure(
+                            IllegalStateException("Estoque insuficiente para ${product.name} (disponível: $available, solicitado: $needed).")
+                        )
+                    }
+                }
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        for ((productId, delta) in nonZero) {
+            val product = productsById[productId] ?: continue
+            val nextQty = (product.qty + delta).coerceAtLeast(0)
+            if (nextQty != product.qty) {
+                val updated = product.copy(
+                    qty = nextQty,
+                    updatedAt = maxOf(now, product.updatedAt + 1L),
+                    ownerUid = uid
+                )
+                dao.insertProduct(updated)
+                syncManager?.pushProduct(updated, uid)
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    suspend fun saveAppointmentWithProducts(appointment: Appointment): Result<Appointment> {
+        val uid = requireActiveUid()
+            ?: return Result.failure(IllegalStateException("Faça login para salvar o agendamento."))
+        val existing = if (appointment.id.isNotBlank()) dao.getAppointmentById(appointment.id, uid) else null
+        val isNewCancelled = appointment.status.equals(Appointment.STATUS_CANCELLED, ignoreCase = true)
+        val oldDeducted = if (existing != null && existing.stockDeducted && !existing.status.equals(Appointment.STATUS_CANCELLED, ignoreCase = true)) {
+            existing.resolvedProducts()
+                .filter { it.productId.isNotBlank() && it.qty > 0 }
+                .groupBy { it.productId }
+                .mapValues { (_, list) -> list.sumOf { it.qty } }
+        } else {
+            emptyMap()
+        }
+        val newDesired = if (!isNewCancelled) {
+            appointment.resolvedProducts()
+                .filter { it.productId.isNotBlank() && it.qty > 0 }
+                .groupBy { it.productId }
+                .mapValues { (_, list) -> list.sumOf { it.qty } }
+        } else {
+            emptyMap()
+        }
+
+        val allIds = (oldDeducted.keys + newDesired.keys).toSet()
+        val deltas = buildMap {
+            for (pid in allIds) {
+                val oldQty = oldDeducted[pid] ?: 0
+                val newQty = newDesired[pid] ?: 0
+                val delta = oldQty - newQty // positive restores stock, negative deducts stock
+                if (delta != 0) put(pid, delta)
+            }
+        }
+
+        val stockResult = applyProductStockDeltas(uid, deltas, strictDecrease = true)
+        if (stockResult.isFailure) {
+            return Result.failure(
+                stockResult.exceptionOrNull() ?: IllegalStateException("Estoque insuficiente para os produtos selecionados.")
+            )
+        }
+
+        val resolvedProducts = appointment.resolvedProducts()
+        val resolvedProductsTotal = resolvedProducts.sumOf { it.lineTotal }
+        val resolvedId = appointment.id.ifBlank { UUID.randomUUID().toString() }
+        val snapshotName = resolveClientNameSnapshot(uid, appointment.clientId, appointment.clientNameSnapshot)
+        val now = System.currentTimeMillis()
+        val nextUpdatedAt = if (existing != null) maxOf(now, existing.updatedAt + 1L) else maxOf(appointment.updatedAt, now)
+        val finalAppt = appointment.copy(
+            id = resolvedId,
+            ownerUid = uid,
+            clientNameSnapshot = snapshotName,
+            createdAt = existing?.createdAt ?: appointment.createdAt.takeIf { it > 0L } ?: now,
+            updatedAt = nextUpdatedAt,
+            productsJson = Appointment.encodeProducts(resolvedProducts),
+            productsTotal = resolvedProductsTotal,
+            stockDeducted = resolvedProducts.isNotEmpty() && !isNewCancelled
+        )
+
+        dao.deleteTombstone(finalAppt.id, uid)
+        dao.insertAppointment(finalAppt)
+        syncManager?.pushAppointment(finalAppt, uid)
+        if (existing != null && existing.clientId != finalAppt.clientId) {
+            recalculateClientLastVisitForUser(uid, existing.clientId)
+        }
+        recalculateClientLastVisitForUser(uid, finalAppt.clientId)
+        return Result.success(finalAppt)
+    }
+
+    suspend fun ensureAppointmentStockDeducted(appointmentId: String): Result<Appointment> {
+        val uid = requireActiveUid()
+            ?: return Result.failure(IllegalStateException("Sessão expirada."))
+        val appt = dao.getAppointmentById(appointmentId, uid)
+            ?: return Result.failure(IllegalStateException("Agendamento não encontrado."))
+        val products = appt.resolvedProducts().filter { it.productId.isNotBlank() && it.qty > 0 }
+        if (products.isEmpty() || appt.stockDeducted || appt.status.equals(Appointment.STATUS_CANCELLED, ignoreCase = true)) {
+            return Result.success(appt)
+        }
+        val deltas = products.groupBy { it.productId }
+            .mapValues { (_, list) -> -list.sumOf { it.qty } }
+        val stockRes = applyProductStockDeltas(uid, deltas, strictDecrease = true)
+        if (stockRes.isFailure) {
+            return Result.failure(
+                stockRes.exceptionOrNull() ?: IllegalStateException("Estoque insuficiente para os produtos do atendimento.")
+            )
+        }
+        val now = System.currentTimeMillis()
+        val updated = appt.copy(
+            stockDeducted = true,
+            updatedAt = maxOf(now, appt.updatedAt + 1L),
+            ownerUid = uid
+        )
+        dao.insertAppointment(updated)
+        syncManager?.pushAppointment(updated, uid)
+        return Result.success(updated)
+    }
+
     suspend fun cancelAppointment(appointmentId: String) {
         val uid = requireActiveUid() ?: return
         val appt = dao.getAppointmentById(appointmentId, uid) ?: return
+        if (appt.stockDeducted && !appt.status.equals(Appointment.STATUS_CANCELLED, ignoreCase = true)) {
+            val restoreDeltas = appt.resolvedProducts()
+                .filter { it.productId.isNotBlank() && it.qty > 0 }
+                .groupBy { it.productId }
+                .mapValues { (_, list) -> list.sumOf { it.qty } }
+            applyProductStockDeltas(uid, restoreDeltas, strictDecrease = false)
+        }
         val now = System.currentTimeMillis()
         val cancelled = appt.copy(
             status = Appointment.STATUS_CANCELLED,
+            stockDeducted = false,
             ownerUid = uid,
             updatedAt = maxOf(now, appt.updatedAt + 1L)
         )
@@ -553,6 +702,13 @@ class AppRepository(
     suspend fun deleteAppointment(appointmentId: String) {
         val uid = requireActiveUid() ?: return
         val existing = dao.getAppointmentById(appointmentId, uid)
+        if (existing != null && existing.stockDeducted && !existing.status.equals(Appointment.STATUS_CANCELLED, ignoreCase = true)) {
+            val restoreDeltas = existing.resolvedProducts()
+                .filter { it.productId.isNotBlank() && it.qty > 0 }
+                .groupBy { it.productId }
+                .mapValues { (_, list) -> list.sumOf { it.qty } }
+            applyProductStockDeltas(uid, restoreDeltas, strictDecrease = false)
+        }
         dao.insertTombstone(SyncTombstone(appointmentId, "appointment", System.currentTimeMillis(), ownerUid = uid))
         dao.deleteAppointmentById(appointmentId, uid)
         syncManager?.pushDeletion(appointmentId, "appointment", uid)
@@ -614,7 +770,12 @@ class AppRepository(
 
     suspend fun insertProduct(product: Product) {
         val uid = requireActiveUid() ?: return
-        val scoped = product.copy(ownerUid = uid)
+        val existing = dao.getProductById(product.id, uid)
+        val now = System.currentTimeMillis()
+        val scoped = product.copy(
+            ownerUid = uid,
+            updatedAt = if (existing != null) maxOf(now, existing.updatedAt + 1L) else maxOf(product.updatedAt, now)
+        )
         dao.deleteTombstone(scoped.id, uid)
         dao.insertProduct(scoped)
         syncManager?.pushProduct(scoped, uid)
@@ -622,7 +783,12 @@ class AppRepository(
 
     suspend fun updateProduct(product: Product) {
         val uid = requireActiveUid() ?: return
-        val scoped = product.copy(ownerUid = uid)
+        val existing = dao.getProductById(product.id, uid)
+        val now = System.currentTimeMillis()
+        val scoped = product.copy(
+            ownerUid = uid,
+            updatedAt = if (existing != null) maxOf(now, existing.updatedAt + 1L) else maxOf(product.updatedAt, now)
+        )
         dao.deleteTombstone(scoped.id, uid)
         dao.updateProduct(scoped)
         syncManager?.pushProduct(scoped, uid)
@@ -633,6 +799,80 @@ class AppRepository(
         dao.insertTombstone(SyncTombstone(id, "product", System.currentTimeMillis(), ownerUid = uid))
         dao.deleteProductById(id, uid)
         syncManager?.pushDeletion(id, "product", uid)
+    }
+
+    suspend fun sellProducts(
+        items: List<AppointmentProductEntry>,
+        clientId: String? = null,
+        paymentMethod: String = "Pix"
+    ): Result<Transaction> {
+        val uid = requireActiveUid()
+            ?: return Result.failure(IllegalStateException("Faça login para registrar vendas."))
+
+        val groupedQuantities = linkedMapOf<String, Int>()
+        val customPrices = hashMapOf<String, Double>()
+        for (entry in items) {
+            val pid = entry.productId.trim()
+            if (pid.isEmpty() || entry.qty <= 0) continue
+            groupedQuantities[pid] = (groupedQuantities[pid] ?: 0) + entry.qty
+            if (entry.unitPrice > 0.0 && entry.unitPrice.isFinite()) {
+                customPrices[pid] = entry.unitPrice
+            }
+        }
+        if (groupedQuantities.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Selecione pelo menos um produto para vender."))
+        }
+
+        val productsById = dao.getAllProductsSync(uid).associateBy { it.id }
+        val resolvedEntries = mutableListOf<AppointmentProductEntry>()
+        for ((pid, qty) in groupedQuantities) {
+            val product = productsById[pid]
+                ?: return Result.failure(IllegalStateException("Produto selecionado não foi encontrado."))
+            if (product.qty < qty) {
+                return Result.failure(
+                    IllegalStateException("Estoque insuficiente para ${product.name} (disponível: ${product.qty}).")
+                )
+            }
+            val unitPrice = customPrices[pid] ?: product.price.coerceAtLeast(0.0)
+            resolvedEntries.add(
+                AppointmentProductEntry(
+                    productId = product.id,
+                    name = product.name.trim(),
+                    unitPrice = unitPrice,
+                    qty = qty
+                )
+            )
+        }
+
+        val deltas = groupedQuantities.mapValues { (_, qty) -> -qty }
+        val stockRes = applyProductStockDeltas(uid, deltas, strictDecrease = true)
+        if (stockRes.isFailure) {
+            return Result.failure(
+                stockRes.exceptionOrNull() ?: IllegalStateException("Não foi possível atualizar o estoque.")
+            )
+        }
+
+        val totalValue = resolvedEntries.sumOf { it.lineTotal }
+        val cleanClientId = clientId?.trim()?.takeIf { it.isNotEmpty() }
+        val clientName = if (cleanClientId != null) {
+            dao.getClientById(cleanClientId, uid)?.name?.trim().orEmpty()
+        } else {
+            ""
+        }
+        val today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+        val trans = Transaction(
+            type = "entrada",
+            desc = "Venda de produtos — ${Appointment.joinProductLabels(resolvedEntries)}",
+            value = totalValue,
+            date = today,
+            clientId = cleanClientId,
+            paymentMethod = paymentMethod.trim().ifBlank { "Pix" },
+            auto = false,
+            ownerUid = uid,
+            clientNameSnapshot = clientName
+        )
+        insertTransaction(trans)
+        return Result.success(trans)
     }
 
     // Transactions
@@ -1074,6 +1314,137 @@ class AppRepository(
             return ApproveBookingResult(false, "Esta solicitação já foi respondida (${request.status}).")
         }
 
+        val allProducts = dao.getAllProductsSync(uid)
+        val productsById = allProducts.associateBy { it.id }
+        val requestedProducts = request.resolvedProducts()
+        val finalProducts = requestedProducts.mapNotNull { entry ->
+            val cleanQty = entry.qty.coerceAtLeast(1)
+            val matchedProd = productsById[entry.productId.trim()]
+                ?: allProducts.firstOrNull { it.name.equals(entry.name.trim(), ignoreCase = true) }
+            if (matchedProd != null) {
+                AppointmentProductEntry(
+                    productId = matchedProd.id,
+                    name = matchedProd.name.trim(),
+                    unitPrice = if (matchedProd.price > 0.0) matchedProd.price else entry.unitPrice.coerceAtLeast(0.0),
+                    qty = cleanQty
+                )
+            } else if (entry.name.isNotBlank()) {
+                entry.copy(qty = cleanQty)
+            } else {
+                null
+            }
+        }
+        val productQtyById = finalProducts
+            .filter { it.productId.isNotBlank() }
+            .groupBy { it.productId }
+            .mapValues { (_, list) -> list.sumOf { it.qty } }
+
+        if (!request.stockDeducted && productQtyById.isNotEmpty()) {
+            for ((pid, neededQty) in productQtyById) {
+                val prod = productsById[pid]
+                if (prod == null || prod.qty < neededQty) {
+                    return ApproveBookingResult(
+                        success = false,
+                        message = "Estoque insuficiente para ${prod?.name ?: "produto selecionado"} (disponível: ${prod?.qty ?: 0})."
+                    )
+                }
+            }
+        }
+
+        suspend fun resolveOrCreateClient(): Pair<Client, Boolean> {
+            val requestPhoneDigits = extractNormalizedBrazilDigits(request.clientPhone)
+            val existingClients = dao.getAllClientsSync(uid).filter { !it.archived }
+            val matchedClient = existingClients.firstOrNull { existing ->
+                val existingDigits = extractNormalizedBrazilDigits(existing.phone)
+                if (requestPhoneDigits.length >= 8 && existingDigits.length >= 8) {
+                    existingDigits == requestPhoneDigits
+                } else {
+                    existing.name.equals(request.clientName.trim(), ignoreCase = true) &&
+                        request.clientPhone.trim() == existing.phone.trim()
+                }
+            }
+            val now = System.currentTimeMillis()
+            return if (matchedClient != null) {
+                matchedClient to false
+            } else {
+                val note = if (request.isProductOrder) {
+                    "Cadastrado via pedido online de produto"
+                } else {
+                    "Cadastrado via agendamento por link"
+                }
+                val newClient = Client(
+                    id = UUID.randomUUID().toString(),
+                    name = request.clientName.trim(),
+                    phone = request.clientPhone.trim(),
+                    type = Client.TYPE_NEW,
+                    notes = note,
+                    createdAt = now,
+                    ownerUid = uid,
+                    updatedAt = now
+                )
+                insertClient(newClient)
+                newClient to true
+            }
+        }
+
+        if (request.isProductOrder) {
+            if (finalProducts.isEmpty()) {
+                return ApproveBookingResult(false, "Pedido sem produtos válidos para aprovar.")
+            }
+            if (!request.stockDeducted && productQtyById.isNotEmpty()) {
+                val deltas = productQtyById.mapValues { (_, qty) -> -qty }
+                val stockRes = applyProductStockDeltas(uid, deltas, strictDecrease = true)
+                if (stockRes.isFailure) {
+                    return ApproveBookingResult(
+                        success = false,
+                        message = stockRes.exceptionOrNull()?.message ?: "Estoque insuficiente."
+                    )
+                }
+            }
+
+            val (linkedClient, createdNewClient) = resolveOrCreateClient()
+            val orderTotal = finalProducts.sumOf { it.lineTotal }
+            val orderTxRef = "order_${request.id}"
+            val hasExistingTx = dao.getAllTransactionsSync(uid).any { it.appointmentId == orderTxRef }
+            if (orderTotal > 0.0 && !hasExistingTx) {
+                val today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+                insertTransaction(
+                    Transaction(
+                        type = "entrada",
+                        desc = "Pedido online (${linkedClient.name}) — ${Appointment.joinProductLabels(finalProducts)}",
+                        value = orderTotal,
+                        date = today,
+                        clientId = linkedClient.id,
+                        paymentMethod = "Online / Retirada",
+                        appointmentId = orderTxRef,
+                        auto = true,
+                        ownerUid = uid,
+                        clientNameSnapshot = linkedClient.name
+                    )
+                )
+            }
+
+            val approvedReq = request.copy(
+                status = OnlineBookingRequest.STATUS_APPROVED,
+                clientId = linkedClient.id,
+                productsJson = Appointment.encodeProducts(finalProducts),
+                productsTotal = orderTotal,
+                stockDeducted = true,
+                ownerUid = uid,
+                updatedAt = maxOf(System.currentTimeMillis(), request.updatedAt + 1L)
+            )
+            dao.insertOnlineBookingRequest(approvedReq)
+            syncManager?.pushBookingRequestDecision(approvedReq, uid)
+
+            return ApproveBookingResult(
+                success = true,
+                message = "Pedido de ${linkedClient.name} confirmado! Estoque atualizado e receita lançada no Financeiro.",
+                appointment = null,
+                updatedRequest = approvedReq,
+                createdNewClient = createdNewClient
+            )
+        }
+
         val existingServices = dao.getAllServicesSync(uid)
         val requestedEntries = request.resolvedServices()
         val finalEntries = if (requestedEntries.isNotEmpty()) {
@@ -1116,11 +1487,13 @@ class AppRepository(
         } else {
             request.durationMinutes.coerceIn(5, 720)
         }
-        val resolvedPrice = if (finalEntries.isNotEmpty()) {
+        val resolvedServicesPrice = if (finalEntries.isNotEmpty()) {
             finalEntries.sumOf { it.price }.coerceAtLeast(0.0)
         } else {
             request.servicePrice.coerceAtLeast(0.0)
         }
+        val productsTotal = finalProducts.sumOf { it.lineTotal }
+        val resolvedTotalPrice = resolvedServicesPrice + productsTotal
         val resolvedServiceName = Appointment.joinServiceNames(finalEntries)
             .ifBlank { request.serviceName.trim() }
 
@@ -1138,36 +1511,19 @@ class AppRepository(
             )
         }
 
-        val requestPhoneDigits = extractNormalizedBrazilDigits(request.clientPhone)
-        val existingClients = dao.getAllClientsSync(uid).filter { !it.archived }
-        val matchedClient = existingClients.firstOrNull { existing ->
-            val existingDigits = extractNormalizedBrazilDigits(existing.phone)
-            if (requestPhoneDigits.length >= 8 && existingDigits.length >= 8) {
-                existingDigits == requestPhoneDigits
-            } else {
-                existing.name.equals(request.clientName.trim(), ignoreCase = true) &&
-                    request.clientPhone.trim() == existing.phone.trim()
+        if (!request.stockDeducted && productQtyById.isNotEmpty()) {
+            val deltas = productQtyById.mapValues { (_, qty) -> -qty }
+            val stockRes = applyProductStockDeltas(uid, deltas, strictDecrease = true)
+            if (stockRes.isFailure) {
+                return ApproveBookingResult(
+                    success = false,
+                    message = stockRes.exceptionOrNull()?.message ?: "Estoque insuficiente para os produtos adicionados."
+                )
             }
         }
 
+        val (linkedClient, createdNewClient) = resolveOrCreateClient()
         val now = System.currentTimeMillis()
-        val linkedClient = if (matchedClient != null) {
-            matchedClient
-        } else {
-            val newClient = Client(
-                id = UUID.randomUUID().toString(),
-                name = request.clientName.trim(),
-                phone = request.clientPhone.trim(),
-                type = Client.TYPE_NEW,
-                notes = "Cadastrado via agendamento por link",
-                createdAt = now,
-                ownerUid = uid,
-                updatedAt = now
-            )
-            insertClient(newClient)
-            newClient
-        }
-
         val matchedProf = if (requestedProfId != null) {
             dao.getProfessionalById(requestedProfId, uid)?.takeIf { it.active }
         } else null
@@ -1175,6 +1531,7 @@ class AppRepository(
         val resolvedProfName = matchedProf?.name?.takeIf { it.isNotBlank() }
             ?: request.professionalName.trim()
 
+        val hasProducts = finalProducts.isNotEmpty()
         val appt = Appointment(
             id = UUID.randomUUID().toString(),
             clientId = linkedClient.id,
@@ -1182,7 +1539,7 @@ class AppRepository(
             date = request.date,
             time = request.time,
             duration = resolvedDuration,
-            value = resolvedPrice,
+            value = resolvedTotalPrice,
             paidValue = 0.0,
             status = Appointment.STATUS_SCHEDULED,
             paymentStatus = "pendente",
@@ -1194,7 +1551,10 @@ class AppRepository(
             updatedAt = now,
             professionalId = resolvedProfId,
             professionalNameSnapshot = resolvedProfName,
-            commissionPercent = matchedProf?.commissionPercent
+            commissionPercent = matchedProf?.commissionPercent,
+            productsJson = Appointment.encodeProducts(finalProducts),
+            productsTotal = productsTotal,
+            stockDeducted = hasProducts
         )
         insertAppointment(appt)
 
@@ -1202,6 +1562,9 @@ class AppRepository(
             status = OnlineBookingRequest.STATUS_APPROVED,
             appointmentId = appt.id,
             clientId = linkedClient.id,
+            productsJson = Appointment.encodeProducts(finalProducts),
+            productsTotal = productsTotal,
+            stockDeducted = hasProducts,
             ownerUid = uid,
             updatedAt = maxOf(System.currentTimeMillis(), request.updatedAt + 1L)
         )
@@ -1213,7 +1576,7 @@ class AppRepository(
             message = "Agendamento confirmado para ${linkedClient.name} em ${BookingLinkUtils.formatIsoDateShort(request.date)} às ${request.time}!",
             appointment = appt,
             updatedRequest = approvedReq,
-            createdNewClient = matchedClient == null
+            createdNewClient = createdNewClient
         )
     }
 

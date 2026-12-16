@@ -1,12 +1,12 @@
 package com.example.ui.dialogs
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -36,8 +35,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,6 +71,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.Professional
+import com.example.ui.components.StaffAvatar
 import com.example.ui.theme.AppBorder
 import com.example.ui.theme.OrangeDeep
 import com.example.ui.theme.OrangePrimary
@@ -138,10 +138,8 @@ fun ProfessionalDialog(
     var photoBase64 by remember(professional?.id) { mutableStateOf(professional?.photoBase64.orEmpty()) }
     var isProcessingPhoto by remember { mutableStateOf(false) }
     var photoError by remember { mutableStateOf<String?>(null) }
+    var pendingCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
-    val photoPreview = remember(photoBase64) {
-        BusinessLogoUtils.decodeBase64ToImageBitmap(photoBase64)
-    }
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
@@ -150,16 +148,14 @@ fun ProfessionalDialog(
             isProcessingPhoto = true
             photoError = null
             val res = withContext(Dispatchers.IO) {
-                BusinessLogoUtils.encodeUriToOptimizedBase64(
-                    context = context,
-                    uri = uri,
-                    maxDimension = BusinessLogoUtils.THUMBNAIL_MAX_DIMENSION,
-                    maxEncodedBytes = BusinessLogoUtils.THUMBNAIL_MAX_BYTES
-                )
+                BusinessLogoUtils.decodeUriToBitmapForEditing(context = context, uri = uri)
             }
             isProcessingPhoto = false
-            res.onSuccess { photoBase64 = it }
-                .onFailure { photoError = it.message ?: "Não foi possível carregar a foto." }
+            res.onSuccess { decoded ->
+                pendingCropBitmap = decoded
+            }.onFailure {
+                photoError = it.message ?: "Não foi possível carregar a foto."
+            }
         }
     }
     var colorHex by remember(professional?.id) {
@@ -237,38 +233,42 @@ fun ProfessionalDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(OrangeSoft),
+                    modifier = Modifier.size(60.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    when {
-                        isProcessingPhoto -> CircularProgressIndicator(
-                            color = OrangePrimary,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        photoPreview != null -> Image(
-                            bitmap = photoPreview,
-                            contentDescription = "Foto do profissional",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        else -> Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = null,
-                            tint = OrangeDeep,
-                            modifier = Modifier.size(26.dp)
+                    if (isProcessingPhoto) {
+                        Box(
+                            modifier = Modifier
+                                .size(60.dp)
+                                .clip(CircleShape)
+                                .background(OrangeSoft),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = OrangePrimary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    } else {
+                        StaffAvatar(
+                            name = name.ifBlank { professional?.name ?: "P" },
+                            colorHex = colorHex,
+                            photoBase64 = photoBase64,
+                            size = 60.dp,
+                            borderWidth = 2.dp
                         )
                     }
                 }
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Foto do profissional (opcional)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                    Text("Exibida na vitrine do link público", fontSize = 11.5.sp, color = TextSoft)
+                    Text("Exibida em todo o app e no link público", fontSize = 11.5.sp, color = TextSoft)
                     Spacer(modifier = Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         OutlinedButton(
                             onClick = {
                                 if (!isProcessingPhoto) {
@@ -286,24 +286,51 @@ fun ProfessionalDialog(
                             border = BorderStroke(1.dp, OrangePrimary),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier
-                                .heightIn(min = 40.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("pick_professional_photo_button")
                         ) {
-                            Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, tint = OrangeDeep, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, tint = OrangeDeep, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (photoBase64.isNotBlank()) "Alterar" else "Escolher", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = OrangeDeep)
+                            Text(if (photoBase64.isNotBlank()) "Trocar" else "Escolher", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = OrangeDeep)
                         }
                         if (photoBase64.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (!isProcessingPhoto) {
+                                        photoError = null
+                                        scope.launch {
+                                            val bmp = withContext(Dispatchers.IO) {
+                                                BusinessLogoUtils.decodeBase64ToBitmap(photoBase64)
+                                            }
+                                            if (bmp != null) {
+                                                pendingCropBitmap = bmp
+                                            } else {
+                                                photoError = "Escolha uma nova foto para ajustar o recorte."
+                                            }
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, OrangePrimary.copy(alpha = 0.7f)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("adjust_professional_photo_crop_button")
+                            ) {
+                                Icon(Icons.Default.Crop, contentDescription = "Ajustar recorte", tint = OrangeDeep, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Ajustar", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = OrangeDeep)
+                            }
                             OutlinedButton(
                                 onClick = { photoBase64 = ""; photoError = null },
                                 shape = RoundedCornerShape(8.dp),
                                 border = BorderStroke(1.dp, RedDanger.copy(alpha = 0.5f)),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("remove_professional_photo_button")
                             ) {
-                                Icon(Icons.Default.DeleteOutline, contentDescription = "Remover foto", tint = RedDanger, modifier = Modifier.size(15.dp))
+                                Icon(Icons.Default.DeleteOutline, contentDescription = "Remover foto", tint = RedDanger, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("Remover", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = RedDanger)
                             }
@@ -641,6 +668,46 @@ fun ProfessionalDialog(
             dismissButton = {
                 TextButton(onClick = { showConfirmDelete = false }) {
                     Text("Cancelar", color = TextSoft)
+                }
+            }
+        )
+    }
+
+    val cropSourceBitmap = pendingCropBitmap
+    if (cropSourceBitmap != null) {
+        StaffPhotoCropDialog(
+            sourceBitmap = cropSourceBitmap,
+            professionalName = name,
+            onCancel = { pendingCropBitmap = null },
+            onConfirmCrop = { zoom, panNormX, panNormY ->
+                pendingCropBitmap = null
+                scope.launch {
+                    isProcessingPhoto = true
+                    photoError = null
+                    val encoded = withContext(Dispatchers.IO) {
+                        val cropped = BusinessLogoUtils.cropBitmapToSquare(
+                            source = cropSourceBitmap,
+                            zoom = zoom,
+                            panNormX = panNormX,
+                            panNormY = panNormY,
+                            targetSize = BusinessLogoUtils.STAFF_PHOTO_SIZE
+                        )
+                        try {
+                            BusinessLogoUtils.encodeBitmapToOptimizedBase64(
+                                bitmap = cropped,
+                                maxDimension = BusinessLogoUtils.STAFF_PHOTO_SIZE,
+                                maxEncodedBytes = BusinessLogoUtils.THUMBNAIL_MAX_BYTES
+                            )
+                        } finally {
+                            if (!cropped.isRecycled) cropped.recycle()
+                        }
+                    }
+                    isProcessingPhoto = false
+                    if (encoded.isNotBlank()) {
+                        photoBase64 = encoded
+                    } else {
+                        photoError = "Não foi possível otimizar a foto recortada."
+                    }
                 }
             }
         )

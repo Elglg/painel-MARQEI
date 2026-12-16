@@ -14,5 +14,12 @@ data class Product(
     val minQty: Int = 1,
     val cost: Double = 0.0,
     val price: Double = 0.0,
-    val ownerUid: String = ""
+    val ownerUid: String = "",
+    val forSale: Boolean = false,
+    val category: String = "",
+    val description: String = "",
+    val showInBooking: Boolean = true,
+    val photoBase64: String = "",
+    val updatedAt: Long = System.currentTimeMillis()
 )
+

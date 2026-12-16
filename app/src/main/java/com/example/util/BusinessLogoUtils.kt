@@ -34,6 +34,7 @@ object BusinessLogoUtils {
     const val THUMBNAIL_MAX_BYTES = 34_000
     const val SERVICE_PHOTO_MAX_WIDTH = 640
     const val SERVICE_PHOTO_MAX_HEIGHT = 480
+    const val STAFF_PHOTO_SIZE = 320
     const val MAX_GALLERY_PHOTOS = 4
 
     fun encodeUriToOptimizedBase64(
@@ -151,6 +152,38 @@ object BusinessLogoUtils {
         val canvas = Canvas(outBitmap)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
         canvas.drawBitmap(source, srcRect, RectF(0f, 0f, targetWidth.toFloat(), targetHeight.toFloat()), paint)
+        return outBitmap
+    }
+
+    fun cropBitmapToSquare(
+        source: Bitmap,
+        zoom: Float = 1f,
+        panNormX: Float = 0f,
+        panNormY: Float = 0f,
+        targetSize: Int = STAFF_PHOTO_SIZE
+    ): Bitmap {
+        val srcW = source.width.coerceAtLeast(1).toFloat()
+        val srcH = source.height.coerceAtLeast(1).toFloat()
+        val safeZoom = zoom.coerceIn(1f, 4f)
+        val side = minOf(srcW, srcH) / safeZoom
+
+        val availX = (srcW - side).coerceAtLeast(0f)
+        val availY = (srcH - side).coerceAtLeast(0f)
+        val left = (availX / 2f) * (1f - panNormX.coerceIn(-1f, 1f))
+        val top = (availY / 2f) * (1f - panNormY.coerceIn(-1f, 1f))
+
+        val srcRect = Rect(
+            left.roundToInt().coerceIn(0, (source.width - 1).coerceAtLeast(0)),
+            top.roundToInt().coerceIn(0, (source.height - 1).coerceAtLeast(0)),
+            (left + side).roundToInt().coerceIn(1, source.width),
+            (top + side).roundToInt().coerceIn(1, source.height)
+        )
+
+        val safeTarget = targetSize.coerceAtLeast(64)
+        val outBitmap = Bitmap.createBitmap(safeTarget, safeTarget, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(outBitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+        canvas.drawBitmap(source, srcRect, RectF(0f, 0f, safeTarget.toFloat(), safeTarget.toFloat()), paint)
         return outBitmap
     }
 

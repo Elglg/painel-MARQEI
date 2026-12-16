@@ -50,6 +50,9 @@
         "professionalId": { "type": "string", "description": "Assigned team professional ID" },
         "professionalNameSnapshot": { "type": "string", "description": "Preserved professional name snapshot" },
         "commissionPercent": { "type": "number", "description": "Optional commission override percentage (0-100)" },
+        "productsJson": { "type": "string", "description": "Serialized JSON array of retail products attached to this appointment" },
+        "productsTotal": { "type": "number", "description": "Retail products subtotal included in appointment total" },
+        "stockDeducted": { "type": "boolean", "description": "Whether retail inventory stock was already deducted" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
       },
       "required": ["clientId", "service", "date", "time", "status", "paymentStatus"]
@@ -94,6 +97,12 @@
         "minQty": { "type": "integer", "description": "Minimum alert quantity" },
         "cost": { "type": "number", "description": "Cost price in BRL" },
         "price": { "type": "number", "description": "Selling price in BRL" },
+        "forSale": { "type": "boolean", "description": "True when cataloged as a retail product for sale; false for internal usage stock" },
+        "category": { "type": "string", "description": "Optional retail product category" },
+        "description": { "type": "string", "description": "Optional retail product description" },
+        "showInBooking": { "type": "boolean", "description": "Whether visible on the public booking storefront when in stock" },
+        "photoBase64": { "type": "string", "description": "Optional compressed thumbnail Base64" },
+        "updatedAt": { "type": "integer", "description": "Last update timestamp ms" },
         "unit": { "type": "string", "description": "Unit of measurement" }
       },
       "required": ["name", "qty"]
@@ -232,6 +241,7 @@
         "minAdvanceHours": { "type": "integer", "description": "Minimum advance notice in hours" },
         "maxDaysAhead": { "type": "integer", "description": "Maximum days ahead clients can request" },
         "services": { "type": "array", "description": "Public service catalog (id, name, price, durationMinutes, optional description/category/photoDataUrl)" },
+        "products": { "type": "array", "description": "Optional public retail product catalog (id, name, price, qty, optional category/description/photoDataUrl)" },
         "busySlots": { "type": "array", "description": "Sanitized occupied intervals (date, startTime, durationMinutes, optional professionalId) without PII" },
         "professionals": { "type": "array", "description": "Optional public team professionals (id, name, specialty, colorHex, optional photoDataUrl) without PII" },
         "primaryColorHex": { "type": "string", "description": "Optional brand primary hex color" },
@@ -249,11 +259,12 @@
     },
     "OnlineBookingRequest": {
       "title": "OnlineBookingRequest",
-      "description": "Incoming booking request submitted via public booking link pending owner approval",
+      "description": "Incoming booking request or retail product order submitted via public booking link pending owner approval",
       "type": "object",
       "properties": {
         "slug": { "type": "string", "description": "Target business public slug" },
         "ownerUid": { "type": "string", "description": "Target business owner UID" },
+        "requestType": { "type": "string", "enum": ["service_booking", "product_order"], "description": "Whether request is a scheduled service booking (with optional products) or standalone product pickup order" },
         "clientName": { "type": "string", "description": "Requesting client name" },
         "clientPhone": { "type": "string", "description": "Requesting client WhatsApp/phone" },
         "serviceId": { "type": "string", "description": "Primary or joined requested service IDs" },
@@ -261,8 +272,11 @@
         "servicePrice": { "type": "number", "description": "Total quoted service price in BRL" },
         "durationMinutes": { "type": "integer", "description": "Total requested duration in minutes" },
         "services": { "type": "array", "description": "Optional list of selected services (serviceId, name, price, durationMinutes)" },
-        "date": { "type": "string", "description": "Requested date in YYYY-MM-DD" },
-        "time": { "type": "string", "description": "Requested start time in HH:mm" },
+        "products": { "type": "array", "description": "Optional list of selected retail products (productId, name, unitPrice, qty)" },
+        "productsTotal": { "type": "number", "description": "Subtotal of selected retail products in BRL" },
+        "stockDeducted": { "type": "boolean", "description": "Whether product stock has been deducted upon confirmation" },
+        "date": { "type": "string", "description": "Requested date in YYYY-MM-DD (empty for standalone product orders)" },
+        "time": { "type": "string", "description": "Requested start time in HH:mm (empty for standalone product orders)" },
         "notes": { "type": "string", "description": "Optional client notes" },
         "professionalId": { "type": "string", "description": "Optional preferred professional ID" },
         "professionalName": { "type": "string", "description": "Optional preferred professional name" },
@@ -275,7 +289,7 @@
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of submission" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last status change" }
       },
-      "required": ["slug", "ownerUid", "clientName", "clientPhone", "serviceId", "serviceName", "servicePrice", "durationMinutes", "date", "time", "status", "createdAt"]
+      "required": ["slug", "ownerUid", "clientName", "clientPhone", "status", "createdAt"]
     }
   },
   "firestore": {

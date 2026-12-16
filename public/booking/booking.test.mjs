@@ -36,6 +36,10 @@ vm.runInContext(
     getOnlineProfessionals,
     shouldAutoSkipProfessionalStep,
     getBookingStepSequence,
+    getOnlineProducts,
+    getProductCategories,
+    groupProductsByCategory,
+    getProductCartTotals,
     getServiceCategories,
     groupServicesByCategory,
     getServiceTotals,
@@ -398,3 +402,118 @@ test("resolveAutoConfirmApiOutcome handles confirmed, 409 conflict, and graceful
   const scriptBlock = htmlContent.slice(htmlContent.indexOf("<script type=\"module\">"));
   assert.ok(scriptBlock.includes('fetch("/api/auto-confirm"'), "Booking page must call /api/auto-confirm when autoConfirm is active");
 });
+
+test("Product catalog helpers filter active retail stock, group categories, and sum cart totals", () => {
+  const profile = {
+    products: [
+      { id: "p1", name: "Óleo de Cutícula", price: 32.5, qty: 4, category: "Cuidados" },
+      { id: "p2", name: "Sérum Finalizador", price: 65, qty: 2, category: "Cabelo" },
+      { id: "p3", name: "Item Sem Estoque", price: 40, qty: 0, category: "Cuidados" },
+      { id: "p4", name: "Brinde Sem Preço", price: 0, qty: 10, category: "Cuidados" },
+      { id: "", name: "Sem ID", price: 20, qty: 3 }
+    ]
+  };
+
+  const online = core.getOnlineProducts(profile);
+  assert.equal(online.length, 2);
+  assert.deepEqual(Array.from(online, (p) => p.id), ["p1", "p2"]);
+
+  const plain = (v) => JSON.parse(JSON.stringify(v));
+  assert.deepEqual(plain(core.getProductCategories(online)), ["Cuidados", "Cabelo"]);
+  const grouped = core.groupProductsByCategory(online, "Cuidados");
+  assert.equal(grouped.length, 1);
+  assert.equal(grouped[0].items.length, 1);
+  assert.equal(grouped[0].items[0].id, "p1");
+
+  const totals = core.getProductCartTotals([
+    { productId: "p1", name: "Óleo de Cutícula", unitPrice: 32.5, qty: 2 },
+    { productId: "p2", name: "Sérum Finalizador", unitPrice: 65, qty: 1 }
+  ]);
+  assert.equal(totals.itemCount, 2);
+  assert.equal(totals.totalUnits, 3);
+  assert.equal(totals.totalPrice, 130);
+});
+
+test("Standalone product_order skips professional and datetime steps, builds valid payload, and handles stock conflicts", () => {
+  const plain = (v) => JSON.parse(JSON.stringify(v));
+  const twoProfs = { professionals: [{ id: "p1", name: "Ana" }, { id: "p2", name: "Bia" }] };
+
+  // Product-only order: skips both professional AND datetime steps
+  const productOnlySteps = core.getBookingStepSequence(
+    twoProfs,
+    [],
+    [{ productId: "prod_1", name: "Óleo de Cutícula", unitPrice: 32.5, qty: 2 }]
+  );
+  assert.deepEqual(plain(Array.from(productOnlySteps, (s) => s.key)), ["services", "details", "review"]);
+
+  // Hybrid service + product still collects professional + datetime
+  const hybridSteps = core.getBookingStepSequence(
+    twoProfs,
+    [{ id: "s1", name: "Manicure", price: 50, durationMinutes: 45 }],
+    [{ productId: "prod_1", name: "Óleo de Cutícula", unitPrice: 32.5, qty: 1 }]
+  );
+  assert.deepEqual(
+    plain(Array.from(hybridSteps, (s) => s.key)),
+    ["services", "professional", "datetime", "details", "review"]
+  );
+
+  // Standalone product_order payload matches firestore.rules (omits services array, empty date/time)
+  const standalonePayload = core.buildBookingRequestPayload({
+    slug: "studio-marqei",
+    profile: { ownerUid: "uid_123" },
+    selectedServices: [],
+    selectedProducts: [{ productId: "prod_1", name: "Óleo de Cutícula", unitPrice: 32.5, qty: 2 }],
+    selectedProfessional: { id: "p1", name: "Ana" },
+    selectedDate: "2026-12-21",
+    selectedTime: "14:00",
+    clientName: "Carla Mendes",
+    clientPhone: "(11) 98888-7777",
+    notes: "Retiro amanhã",
+    createdAtValue: "SERVER_TS",
+    updatedAtValue: "SERVER_TS"
+  });
+  assert.equal(standalonePayload.requestType, "product_order");
+  assert.equal("services" in standalonePayload, false);
+  assert.equal("professionalId" in standalonePayload, false);
+  assert.equal(standalonePayload.date, "");
+  assert.equal(standalonePayload.time, "");
+  assert.equal(standalonePayload.durationMinutes, 0);
+  assert.equal(standalonePayload.products.length, 1);
+  assert.equal(standalonePayload.productsTotal, 65);
+
+  // Hybrid payload includes both services and products
+  const hybridPayload = core.buildBookingRequestPayload({
+    slug: "studio-marqei",
+    profile: { ownerUid: "uid_123" },
+    selectedServices: [{ id: "s1", name: "Manicure", price: 50, durationMinutes: 45 }],
+    selectedProducts: [{ productId: "prod_1", name: "Óleo de Cutícula", unitPrice: 32.5, qty: 1 }],
+    selectedProfessional: { id: "p1", name: "Ana" },
+    selectedDate: "2026-12-21",
+    selectedTime: "14:00",
+    clientName: "Carla Mendes",
+    clientPhone: "(11) 98888-7777",
+    notes: "",
+    createdAtValue: "SERVER_TS",
+    updatedAtValue: "SERVER_TS"
+  });
+  assert.equal(hybridPayload.requestType, "service_booking");
+  assert.equal(hybridPayload.services.length, 1);
+  assert.equal(hybridPayload.products.length, 1);
+  assert.equal(hybridPayload.productsTotal, 32.5);
+
+  // Product-order confirmation copy and stock_conflict API outcome
+  const manualCopy = core.getConfirmationCopy({ autoConfirmOnlineBooking: false }, true);
+  assert.equal(manualCopy.isProductOrder, true);
+  assert.equal(manualCopy.successTitle, "Pedido enviado!");
+  const autoCopy = core.getConfirmationCopy({ autoConfirmOnlineBooking: true }, true);
+  assert.equal(autoCopy.successTitle, "Pedido confirmado!");
+
+  const stockConflict = core.resolveAutoConfirmApiOutcome(409, {
+    ok: false,
+    status: "rejected_stock",
+    message: "Estoque insuficiente para Óleo de Cutícula"
+  }, true);
+  assert.equal(stockConflict.outcome, "stock_conflict");
+  assert.equal(stockConflict.message, "Estoque insuficiente para Óleo de Cutícula");
+});
+

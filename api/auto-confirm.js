@@ -210,11 +210,14 @@ function createAutoConfirmHandler({
       });
 
       if (result.action === "confirmed") {
-        return res.status(200).json({
+        const bodyOut = {
           ok: true,
           status: "confirmed",
-          appointmentId: result.appointmentId,
-        });
+          requestType: result.requestType || "service_booking",
+        };
+        if (result.appointmentId) bodyOut.appointmentId = result.appointmentId;
+        if (result.transactionId) bodyOut.transactionId = result.transactionId;
+        return res.status(200).json(bodyOut);
       }
 
       if (result.action === "skipped_not_pending") {
@@ -231,6 +234,14 @@ function createAutoConfirmHandler({
             message: "Este horário acabou de ser ocupado na agenda.",
           });
         }
+      }
+
+      if (result.action === "rejected_stock") {
+        return res.status(409).json({
+          ok: false,
+          status: "rejected_stock",
+          message: result.reason || "Estoque insuficiente para um ou mais produtos escolhidos.",
+        });
       }
 
       if (result.action === "rejected_conflict") {

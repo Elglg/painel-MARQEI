@@ -63,6 +63,7 @@ import com.example.data.model.Appointment
 import com.example.data.model.Client
 import com.example.data.model.Product
 import com.example.data.model.Professional
+import com.example.ui.components.StaffAvatar
 import com.example.ui.screens.BadgeText
 import com.example.ui.screens.formatDateDisplay
 import com.example.ui.screens.formatMoney
@@ -71,6 +72,7 @@ import com.example.ui.theme.GreenSoft
 import com.example.ui.theme.GreenSuccess
 import com.example.ui.theme.OrangeDeep
 import com.example.ui.theme.OrangePrimary
+import com.example.ui.theme.OrangeSoft
 import com.example.ui.theme.RedDanger
 import com.example.ui.theme.RedSoft
 import com.example.ui.theme.TextPrimary
@@ -465,7 +467,6 @@ fun AppointmentDetailSheet(
                             val profDisplayName = assignedProf?.name?.takeIf { it.isNotBlank() }
                                 ?: apptItem.professionalNameSnapshot.takeIf { it.isNotBlank() }
                             if (profDisplayName != null && isBusinessPlan) {
-                                val dotColor = BusinessStatsUtils.parseColorSafe(assignedProf?.colorHex)
                                 val effPct = BusinessStatsUtils.effectiveCommissionPercent(apptItem, assignedProf)
                                 val effComm = BusinessStatsUtils.calculateCommissionAmount(apptItem, assignedProf)
                                 Spacer(modifier = Modifier.height(6.dp))
@@ -477,11 +478,12 @@ fun AppointmentDetailSheet(
                                         .testTag("detail_professional_chip_${apptItem.id}"),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(androidx.compose.foundation.shape.CircleShape)
-                                            .background(dotColor)
+                                    StaffAvatar(
+                                        name = profDisplayName,
+                                        colorHex = assignedProf?.colorHex,
+                                        photoBase64 = assignedProf?.photoBase64.orEmpty(),
+                                        size = 20.dp,
+                                        borderWidth = 1.5.dp
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     val commInfo = if (effPct > 0.0) {
@@ -496,7 +498,8 @@ fun AppointmentDetailSheet(
                                 }
                             }
 
-                            if (resolvedServices.size > 1) {
+                            val resolvedProducts = apptItem.resolvedProducts()
+                            if (resolvedServices.size > 1 || resolvedProducts.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Column(
                                     modifier = Modifier
@@ -508,41 +511,104 @@ fun AppointmentDetailSheet(
                                         .testTag("detail_services_list_${apptItem.id}"),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text(
-                                        text = "Serviços incluídos (${resolvedServices.size})",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = TextSoft
-                                    )
-                                    resolvedServices.forEachIndexed { idx, entry ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .testTag("detail_service_item_${apptItem.id}_$idx"),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    if (resolvedServices.isNotEmpty()) {
+                                        Text(
+                                            text = "Serviços incluídos (${resolvedServices.size})",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextSoft
+                                        )
+                                        resolvedServices.forEachIndexed { idx, entry ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("detail_service_item_${apptItem.id}_$idx"),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                    Text(
+                                                        text = entry.name,
+                                                        fontSize = 13.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = TextPrimary
+                                                    )
+                                                    Text(
+                                                        text = "${entry.durationMinutes} min",
+                                                        fontSize = 11.5.sp,
+                                                        color = TextSoft
+                                                    )
+                                                }
                                                 Text(
-                                                    text = entry.name,
+                                                    text = formatMoney(entry.price),
                                                     fontSize = 13.5.sp,
-                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontWeight = FontWeight.Bold,
                                                     color = TextPrimary
                                                 )
-                                                Text(
-                                                    text = "${entry.durationMinutes} min",
-                                                    fontSize = 11.5.sp,
-                                                    color = TextSoft
-                                                )
                                             }
-                                            Text(
-                                                text = formatMoney(entry.price),
-                                                fontSize = 13.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = TextPrimary
-                                            )
                                         }
                                     }
+
+                                    if (resolvedProducts.isNotEmpty()) {
+                                        if (resolvedServices.isNotEmpty()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(1.dp)
+                                                    .background(AppBorder)
+                                            )
+                                        }
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("detail_products_list_${apptItem.id}"),
+                                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "Produtos (${resolvedProducts.sumOf { it.qty }} un)",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = TextSoft
+                                                )
+                                                BadgeText(
+                                                    text = if (apptItem.stockDeducted) "Estoque baixado" else "Estoque pendente",
+                                                    bgColor = if (apptItem.stockDeducted) GreenSoft else OrangeSoft,
+                                                    textColor = if (apptItem.stockDeducted) GreenSuccess else OrangeDeep
+                                                )
+                                            }
+                                            resolvedProducts.forEachIndexed { idx, pEntry ->
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("detail_product_item_${apptItem.id}_$idx"),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = "${pEntry.qty}x ${pEntry.name}",
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = TextPrimary,
+                                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = formatMoney(pEntry.lineTotal),
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = TextPrimary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -737,17 +803,45 @@ fun AppointmentDetailSheet(
             Spacer(modifier = Modifier.height(16.dp))
 
             // Totals Summary
+            val sameDayProductsTotal = sameDayAppts.sumOf { it.effectiveProductsTotal() }
+            val sameDayServicesTotal = (totalDay - sameDayProductsTotal).coerceAtLeast(0.0)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Total dos serviços", fontSize = 14.5.sp, color = TextSoft)
-                    Text(formatMoney(totalDay), fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                if (sameDayProductsTotal > 0.009) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Serviços", fontSize = 14.sp, color = TextSoft)
+                        Text(formatMoney(sameDayServicesTotal), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Produtos", fontSize = 14.sp, color = TextSoft)
+                        Text(formatMoney(sameDayProductsTotal), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Total geral", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                        Text(formatMoney(totalDay), fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Total dos serviços", fontSize = 14.5.sp, color = TextSoft)
+                        Text(formatMoney(totalDay), fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                    }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
