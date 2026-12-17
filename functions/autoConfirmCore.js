@@ -5,6 +5,7 @@ const ADMIN_EMAILS = new Set(["becca2julia@gmail.com"]);
 const AUTO_APPOINTMENT_PREFIX = "auto_";
 const AUTO_CLIENT_PREFIX = "cli_auto_";
 const AUTO_ORDER_TX_PREFIX = "order_";
+const AUTO_ADVANCE_PIX_TX_PREFIX = "advpix_";
 
 function normalizeBrazilDigits(phone) {
   const digits = String(phone || "").replace(/\D+/g, "");
@@ -73,12 +74,41 @@ function hasActiveBusinessPlan(subData, ownerEmail = "", nowMs = Date.now()) {
   return false;
 }
 
+function resolveEffectivePrice(item) {
+  if (!item || typeof item !== "object") return 0;
+  const regular = nonNegativeNumber(item.price, 0);
+  const promo = nonNegativeNumber(item.promoPrice, 0);
+  if (item.promoEnabled === true && promo > 0 && promo < regular) {
+    return Number(promo.toFixed(2));
+  }
+  return Number(regular.toFixed(2));
+}
+
+function computeItemAdvanceDeposit(item, unitPrice = null) {
+  if (!item || typeof item !== "object" || item.advanceEnabled !== true) return 0;
+  const basePrice = nonNegativeNumber(
+    unitPrice != null ? unitPrice : resolveEffectivePrice(item),
+    0
+  );
+  const advVal = nonNegativeNumber(item.advanceValue, 0);
+  if (basePrice <= 0 || advVal <= 0) return 0;
+  const advType = String(item.advanceType || "fixed").trim().toLowerCase();
+  const raw =
+    advType === "percent"
+      ? basePrice * (Math.min(100, Math.max(0, advVal)) / 100)
+      : Math.min(basePrice, advVal);
+  return Number(raw.toFixed(2));
+}
+
 function resolveRequestServices(requestData, ownerServices = []) {
   const req = requestData || {};
   const serviceList = Array.isArray(ownerServices) ? ownerServices : [];
   const rawEntries = Array.isArray(req.services) ? req.services : [];
 
   let entries = [];
+  let expectedAdvanceAmount = 0;
+  let matchedCatalogCount = 0;
+
   if (rawEntries.length > 0) {
     entries = rawEntries
       .map((item) => {
@@ -92,10 +122,17 @@ function resolveRequestServices(requestData, ownerServices = []) {
         );
         const name = String(matched?.name || rawName).trim();
         if (!name) return null;
+        const unitPrice = matched
+          ? resolveEffectivePrice(matched)
+          : nonNegativeNumber(item.price, 0);
+        if (matched) {
+          matchedCatalogCount += 1;
+          expectedAdvanceAmount += computeItemAdvanceDeposit(matched, unitPrice);
+        }
         return {
           serviceId: String(matched?.id || rawId).trim(),
           name,
-          price: nonNegativeNumber(matched?.price ?? item.price, 0),
+          price: unitPrice,
           durationMinutes: clampInt(matched?.durationMinutes ?? item.durationMinutes, 5, 720, 30),
         };
       })
@@ -110,11 +147,18 @@ function resolveRequestServices(requestData, ownerServices = []) {
     );
     const name = String(matched?.name || reqServiceName).trim();
     if (name) {
+      const unitPrice = matched
+        ? resolveEffectivePrice(matched)
+        : nonNegativeNumber(req.servicePrice, 0);
+      if (matched) {
+        matchedCatalogCount += 1;
+        expectedAdvanceAmount += computeItemAdvanceDeposit(matched, unitPrice);
+      }
       entries = [
         {
           serviceId: String(matched?.id || reqServiceId).trim(),
           name,
-          price: nonNegativeNumber(matched?.price ?? req.servicePrice, 0),
+          price: unitPrice,
           durationMinutes: clampInt(matched?.durationMinutes ?? req.durationMinutes, 5, 720, 30),
         },
       ];
@@ -133,7 +177,7 @@ function resolveRequestServices(requestData, ownerServices = []) {
 
   const resolvedPrice =
     entries.length > 0
-      ? entries.reduce((acc, e) => acc + nonNegativeNumber(e.price, 0), 0)
+      ? Number(entries.reduce((acc, e) => acc + nonNegativeNumber(e.price, 0), 0).toFixed(2))
       : nonNegativeNumber(req.servicePrice, 0);
 
   const resolvedServiceName =
@@ -145,6 +189,8 @@ function resolveRequestServices(requestData, ownerServices = []) {
     resolvedPrice,
     resolvedServiceName,
     servicesJson: entries.length > 0 ? JSON.stringify(entries) : "",
+    expectedAdvanceAmount: Number(expectedAdvanceAmount.toFixed(2)),
+    matchedCatalogCount,
   };
 }
 
@@ -156,6 +202,8 @@ function resolveRequestProducts(requestData, ownerProducts = [], { strictCatalog
   const entries = [];
   const stockIssues = [];
   const qtyByProductId = {};
+  let expectedAdvanceAmount = 0;
+  let matchedCatalogCount = 0;
 
   for (const item of rawEntries) {
     if (!item || typeof item !== "object") continue;
@@ -185,10 +233,16 @@ function resolveRequestProducts(requestData, ownerProducts = [], { strictCatalog
     if (!name) continue;
 
     const resolvedId = String(matched?.id || rawId).trim();
+    const catalogUnitPrice = matched ? resolveEffectivePrice(matched) : 0;
     const unitPrice =
-      matched && Number(matched.price) > 0
-        ? nonNegativeNumber(matched.price, 0)
+      matched && catalogUnitPrice > 0
+        ? catalogUnitPrice
         : nonNegativeNumber(item.unitPrice ?? item.price, 0);
+
+    if (matched) {
+      matchedCatalogCount += 1;
+      expectedAdvanceAmount += computeItemAdvanceDeposit(matched, unitPrice) * qty;
+    }
 
     const existingIdx = entries.findIndex(
       (e) =>
@@ -236,7 +290,46 @@ function resolveRequestProducts(requestData, ownerProducts = [], { strictCatalog
     productsLabel,
     qtyByProductId,
     stockIssues,
+    expectedAdvanceAmount: Number(expectedAdvanceAmount.toFixed(2)),
+    matchedCatalogCount,
   };
+}
+
+function resolveExpectedRequestAdvance({
+  settings = null,
+  profile = null,
+  req = {},
+  resolvedServices = null,
+  resolvedProducts = null,
+}) {
+  const pixEnabled = settings
+    ? settings.pixEnabled === true
+    : profile?.pixEnabled === true;
+  if (!pixEnabled) return 0;
+
+  const grandTotal = Number(
+    (
+      nonNegativeNumber(resolvedServices?.resolvedPrice, 0) +
+      nonNegativeNumber(resolvedProducts?.productsTotal, 0)
+    ).toFixed(2)
+  );
+  const srvDeposit = nonNegativeNumber(resolvedServices?.expectedAdvanceAmount, 0);
+  const prodDeposit = nonNegativeNumber(resolvedProducts?.expectedAdvanceAmount, 0);
+  const catalogDeposit = Number((srvDeposit + prodDeposit).toFixed(2));
+  const matchedAny =
+    Number(resolvedServices?.matchedCatalogCount || 0) > 0 ||
+    Number(resolvedProducts?.matchedCatalogCount || 0) > 0;
+
+  if (catalogDeposit > 0) {
+    return grandTotal > 0 ? Math.min(grandTotal, catalogDeposit) : catalogDeposit;
+  }
+  if (!matchedAny) {
+    const reqAdv = nonNegativeNumber(req?.advanceAmount, 0);
+    if (reqAdv > 0) {
+      return grandTotal > 0 ? Math.min(grandTotal, reqAdv) : reqAdv;
+    }
+  }
+  return 0;
 }
 
 function hasScheduleConflict({
@@ -354,6 +447,9 @@ function buildAutoAppointmentDoc({
   time,
   duration,
   value,
+  paidValue = 0,
+  paymentStatus = "pendente",
+  paidAt = null,
   notes,
   professionalId,
   professionalNameSnapshot,
@@ -371,9 +467,9 @@ function buildAutoAppointmentDoc({
     time,
     duration,
     value,
-    paidValue: 0,
+    paidValue: nonNegativeNumber(paidValue, 0),
     status: "agendado",
-    paymentStatus: "pendente",
+    paymentStatus: String(paymentStatus || "pendente"),
     notes: String(notes || "").trim().slice(0, 300),
     createdAt: nowMs,
     updatedAt: nowMs,
@@ -387,6 +483,9 @@ function buildAutoAppointmentDoc({
     professionalId: professionalId || null,
     professionalNameSnapshot: String(professionalNameSnapshot || "").trim(),
   };
+  if (typeof paidAt === "number" && Number.isFinite(paidAt) && paidAt > 0) {
+    doc.paidAt = paidAt;
+  }
   if (normalizedProducts.length > 0) {
     doc.products = normalizedProducts;
   }
@@ -402,15 +501,19 @@ function buildAutoProductOrderTransactionDoc({
   clientName,
   productsLabel,
   productsTotal,
+  paymentMethod = "Online / Retirada",
+  descOverride = "",
   ownerUid,
   nowMs,
   dateIso,
 }) {
   const cleanClientName = String(clientName || "").trim();
   const cleanLabel = String(productsLabel || "Produtos").trim();
-  const desc = cleanClientName
-    ? `Pedido online (${cleanClientName}) — ${cleanLabel}`
-    : `Pedido online — ${cleanLabel}`;
+  const desc = descOverride
+    ? String(descOverride).trim()
+    : cleanClientName
+      ? `Pedido online (${cleanClientName}) — ${cleanLabel}`
+      : `Pedido online — ${cleanLabel}`;
   return {
     id: transactionId,
     type: "entrada",
@@ -418,8 +521,40 @@ function buildAutoProductOrderTransactionDoc({
     value: nonNegativeNumber(productsTotal, 0),
     date: dateIso || toBrazilIsoDate(nowMs),
     clientId,
-    paymentMethod: "Online / Retirada",
+    paymentMethod: String(paymentMethod || "Online / Retirada"),
     appointmentId: transactionId,
+    auto: true,
+    createdAt: nowMs,
+    ownerUid,
+    clientNameSnapshot: cleanClientName,
+  };
+}
+
+function buildAutoAdvancePixTransactionDoc({
+  transactionId,
+  clientId,
+  clientName,
+  descLabel,
+  amount,
+  appointmentId,
+  ownerUid,
+  nowMs,
+  dateIso,
+}) {
+  const cleanClientName = String(clientName || "").trim();
+  const cleanLabel = String(descLabel || "Agendamento").trim();
+  const desc = cleanClientName
+    ? `Sinal PIX (${cleanClientName}) — ${cleanLabel}`
+    : `Sinal PIX — ${cleanLabel}`;
+  return {
+    id: transactionId,
+    type: "entrada",
+    desc: desc.slice(0, 200),
+    value: nonNegativeNumber(amount, 0),
+    date: dateIso || toBrazilIsoDate(nowMs),
+    clientId,
+    paymentMethod: "Pix",
+    appointmentId: String(appointmentId || transactionId),
     auto: true,
     createdAt: nowMs,
     ownerUid,
@@ -470,6 +605,7 @@ module.exports = {
   AUTO_APPOINTMENT_PREFIX,
   AUTO_CLIENT_PREFIX,
   AUTO_ORDER_TX_PREFIX,
+  AUTO_ADVANCE_PIX_TX_PREFIX,
   normalizeBrazilDigits,
   toBrazilIsoDate,
   clampInt,
@@ -478,12 +614,16 @@ module.exports = {
   isIntervalOverlap,
   isBusinessPlanType,
   hasActiveBusinessPlan,
+  resolveEffectivePrice,
+  computeItemAdvanceDeposit,
   resolveRequestServices,
   resolveRequestProducts,
+  resolveExpectedRequestAdvance,
   hasScheduleConflict,
   pickClientMatch,
   buildAutoClientDoc,
   buildAutoAppointmentDoc,
   buildAutoProductOrderTransactionDoc,
+  buildAutoAdvancePixTransactionDoc,
   appendBusySlot,
 };

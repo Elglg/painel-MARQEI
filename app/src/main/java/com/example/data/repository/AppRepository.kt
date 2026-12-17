@@ -833,7 +833,8 @@ class AppRepository(
                     IllegalStateException("Estoque insuficiente para ${product.name} (disponível: ${product.qty}).")
                 )
             }
-            val unitPrice = customPrices[pid] ?: product.price.coerceAtLeast(0.0)
+            val catalogPrice = product.effectivePrice()
+            val unitPrice = customPrices[pid] ?: catalogPrice
             resolvedEntries.add(
                 AppointmentProductEntry(
                     productId = product.id,
@@ -1143,7 +1144,13 @@ class AppRepository(
         maxDaysAhead: Int,
         baseUrl: String,
         dayHoursJson: String? = null,
-        autoConfirmOnlineBooking: Boolean? = null
+        autoConfirmOnlineBooking: Boolean? = null,
+        pixEnabled: Boolean? = null,
+        pixMode: String? = null,
+        pixKeyType: String? = null,
+        pixKey: String? = null,
+        pixRecipientName: String? = null,
+        pixCity: String? = null
     ): Result<AppSettings> {
         val uid = requireActiveUid()
             ?: return Result.failure(IllegalStateException("Faça login para configurar o link de agendamento."))
@@ -1151,6 +1158,34 @@ class AppRepository(
         val current = getSettingsSync()
         val effectiveAutoConfirm = autoConfirmOnlineBooking ?: current.autoConfirmOnlineBooking
         val effectiveDayHoursJson = dayHoursJson ?: current.bookingDayHoursJson
+        val effectivePixEnabled = pixEnabled ?: current.pixEnabled
+        val rawPixMode = pixMode ?: current.pixMode
+        val effectivePixMode = if (rawPixMode.equals(AppSettings.PIX_MODE_MERCADOPAGO, ignoreCase = true)) {
+            AppSettings.PIX_MODE_MERCADOPAGO
+        } else {
+            AppSettings.PIX_MODE_MANUAL
+        }
+        val effectivePixKeyType = (pixKeyType ?: current.pixKeyType).trim().ifBlank { "cpf" }.take(20)
+        val effectivePixKey = (pixKey ?: current.pixKey).trim().take(120)
+        val effectivePixRecipient = (pixRecipientName ?: current.pixRecipientName)
+            .trim()
+            .ifBlank { current.businessName.trim() }
+            .take(60)
+        val effectivePixCity = (pixCity ?: current.pixCity).trim().take(40)
+
+        if (enabled && effectivePixEnabled) {
+            if (effectivePixMode == AppSettings.PIX_MODE_MANUAL && effectivePixKey.isBlank()) {
+                return Result.failure(IllegalArgumentException("Informe sua chave PIX para cobrar pagamento antecipado."))
+            }
+            if (effectivePixMode == AppSettings.PIX_MODE_MERCADOPAGO) {
+                val hasToken = current.pixAutoConfigured || (syncManager?.hasMercadoPagoAccessToken(uid) == true)
+                if (!hasToken) {
+                    return Result.failure(
+                        IllegalArgumentException("Conecte seu Access Token do Mercado Pago antes de ativar o PIX automático.")
+                    )
+                }
+            }
+        }
         val oldSlug = current.bookingSlug.trim()
         val sanitizedRequested = BookingLinkUtils.sanitizeSlug(requestedSlug)
         val resolvedSlug = when {
@@ -1220,6 +1255,12 @@ class AppRepository(
             bookingMaxDaysAhead = maxDaysAhead.coerceIn(1, 90),
             bookingBaseUrl = BookingLinkUtils.normalizeBaseUrl(baseUrl),
             autoConfirmOnlineBooking = effectiveAutoConfirm,
+            pixEnabled = effectivePixEnabled,
+            pixMode = effectivePixMode,
+            pixKeyType = effectivePixKeyType,
+            pixKey = effectivePixKey,
+            pixRecipientName = effectivePixRecipient,
+            pixCity = effectivePixCity,
             updatedAt = maxOf(now, current.updatedAt + 1L),
             ownerUid = uid
         )
@@ -1255,6 +1296,62 @@ class AppRepository(
                 }
             }
         }
+        return Result.success(updated)
+    }
+
+    suspend fun saveMercadoPagoAccessToken(accessToken: String): Result<AppSettings> {
+        val uid = requireActiveUid()
+            ?: return Result.failure(IllegalStateException("Faça login para conectar o Mercado Pago."))
+        if (syncManager != null) {
+            val tokenRes = syncManager.saveMercadoPagoAccessToken(uid, accessToken)
+            if (tokenRes.isFailure) {
+                return Result.failure(
+                    tokenRes.exceptionOrNull()
+                        ?: IllegalStateException("Não foi possível salvar o token do Mercado Pago.")
+                )
+            }
+        } else if (accessToken.trim().length < 16) {
+            return Result.failure(IllegalArgumentException("Informe um Access Token válido do Mercado Pago."))
+        }
+        val current = getSettingsSync()
+        val now = System.currentTimeMillis()
+        val updated = current.copy(
+            pixAutoConfigured = true,
+            updatedAt = maxOf(now, current.updatedAt + 1L),
+            ownerUid = uid
+        )
+        dao.insertSettings(updated)
+        syncManager?.pushSettingsAndWait(updated, uid, waitForPublicMirror = updated.onlineBookingEnabled)
+        return Result.success(updated)
+    }
+
+    suspend fun clearMercadoPagoAccessToken(): Result<AppSettings> {
+        val uid = requireActiveUid()
+            ?: return Result.failure(IllegalStateException("Faça login para gerenciar integrações."))
+        if (syncManager != null) {
+            val clearRes = syncManager.clearMercadoPagoAccessToken(uid)
+            if (clearRes.isFailure) {
+                return Result.failure(
+                    clearRes.exceptionOrNull()
+                        ?: IllegalStateException("Não foi possível remover o token do Mercado Pago.")
+                )
+            }
+        }
+        val current = getSettingsSync()
+        val now = System.currentTimeMillis()
+        val nextPixMode = if (current.pixMode == AppSettings.PIX_MODE_MERCADOPAGO) {
+            AppSettings.PIX_MODE_MANUAL
+        } else {
+            current.pixMode
+        }
+        val updated = current.copy(
+            pixAutoConfigured = false,
+            pixMode = nextPixMode,
+            updatedAt = maxOf(now, current.updatedAt + 1L),
+            ownerUid = uid
+        )
+        dao.insertSettings(updated)
+        syncManager?.pushSettingsAndWait(updated, uid, waitForPublicMirror = updated.onlineBookingEnabled)
         return Result.success(updated)
     }
 
@@ -1305,7 +1402,11 @@ class AppRepository(
         return Result.success(updated)
     }
 
-    suspend fun approveBookingRequest(requestId: String): ApproveBookingResult {
+    suspend fun approveBookingRequest(
+        requestId: String,
+        markAdvanceAsPaid: Boolean = true,
+        advancePaymentMethod: String = "Pix"
+    ): ApproveBookingResult {
         val uid = requireActiveUid()
             ?: return ApproveBookingResult(false, "Faça login para aprovar solicitações.")
         val request = dao.getOnlineBookingRequestById(requestId, uid)
@@ -1322,10 +1423,11 @@ class AppRepository(
             val matchedProd = productsById[entry.productId.trim()]
                 ?: allProducts.firstOrNull { it.name.equals(entry.name.trim(), ignoreCase = true) }
             if (matchedProd != null) {
+                val effectiveUnit = matchedProd.effectivePrice()
                 AppointmentProductEntry(
                     productId = matchedProd.id,
                     name = matchedProd.name.trim(),
-                    unitPrice = if (matchedProd.price > 0.0) matchedProd.price else entry.unitPrice.coerceAtLeast(0.0),
+                    unitPrice = if (effectiveUnit > 0.0) effectiveUnit else entry.unitPrice.coerceAtLeast(0.0),
                     qty = cleanQty
                 )
             } else if (entry.name.isNotBlank()) {
@@ -1404,24 +1506,42 @@ class AppRepository(
 
             val (linkedClient, createdNewClient) = resolveOrCreateClient()
             val orderTotal = finalProducts.sumOf { it.lineTotal }
+            val rawDeposit = when {
+                request.isPixPaid -> (if (request.pixPaidAmount > 0.0) request.pixPaidAmount else request.advanceAmount)
+                request.hasAdvanceDeposit && markAdvanceAsPaid -> request.advanceAmount
+                else -> 0.0
+            }.coerceIn(0.0, orderTotal)
+            val effectivePixStatus = if (rawDeposit > 0.0) OnlineBookingRequest.PIX_STATUS_PAID else request.pixStatus
+            val effectivePixPaidAt = if (rawDeposit > 0.0) (request.pixPaidAt ?: System.currentTimeMillis()) else request.pixPaidAt
+
+            val allTxs = dao.getAllTransactionsSync(uid)
             val orderTxRef = "order_${request.id}"
-            val hasExistingTx = dao.getAllTransactionsSync(uid).any { it.appointmentId == orderTxRef }
-            if (orderTotal > 0.0 && !hasExistingTx) {
+            val advPixTxId = "advpix_${request.id}"
+            val advPixTxValue = allTxs.filter { it.id == advPixTxId || it.appointmentId == advPixTxId }.sumOf { it.value }
+            val hasOrderTx = allTxs.any { it.appointmentId == orderTxRef }
+            if (orderTotal > 0.0 && !hasOrderTx) {
                 val today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
-                insertTransaction(
-                    Transaction(
-                        type = "entrada",
-                        desc = "Pedido online (${linkedClient.name}) — ${Appointment.joinProductLabels(finalProducts)}",
-                        value = orderTotal,
-                        date = today,
-                        clientId = linkedClient.id,
-                        paymentMethod = "Online / Retirada",
-                        appointmentId = orderTxRef,
-                        auto = true,
-                        ownerUid = uid,
-                        clientNameSnapshot = linkedClient.name
+                val amountToRecord = (orderTotal - advPixTxValue).coerceAtLeast(0.0)
+                if (amountToRecord > 0.01) {
+                    insertTransaction(
+                        Transaction(
+                            type = "entrada",
+                            desc = if (advPixTxValue > 0.01) {
+                                "Saldo pedido online (${linkedClient.name}) — ${Appointment.joinProductLabels(finalProducts)}"
+                            } else {
+                                "Pedido online (${linkedClient.name}) — ${Appointment.joinProductLabels(finalProducts)}"
+                            },
+                            value = amountToRecord,
+                            date = today,
+                            clientId = linkedClient.id,
+                            paymentMethod = if (rawDeposit > 0.0 && advPixTxValue <= 0.01) advancePaymentMethod else "Online / Retirada",
+                            appointmentId = orderTxRef,
+                            auto = true,
+                            ownerUid = uid,
+                            clientNameSnapshot = linkedClient.name
+                        )
                     )
-                )
+                }
             }
 
             val approvedReq = request.copy(
@@ -1430,6 +1550,9 @@ class AppRepository(
                 productsJson = Appointment.encodeProducts(finalProducts),
                 productsTotal = orderTotal,
                 stockDeducted = true,
+                pixStatus = effectivePixStatus,
+                pixPaidAmount = rawDeposit,
+                pixPaidAt = effectivePixPaidAt,
                 ownerUid = uid,
                 updatedAt = maxOf(System.currentTimeMillis(), request.updatedAt + 1L)
             )
@@ -1456,7 +1579,7 @@ class AppRepository(
                 AppointmentServiceEntry(
                     serviceId = matched?.id ?: entry.serviceId.trim(),
                     name = matched?.name?.takeIf { it.isNotBlank() } ?: entry.name.trim(),
-                    price = (matched?.price ?: entry.price).coerceAtLeast(0.0),
+                    price = (matched?.effectivePrice() ?: entry.price).coerceAtLeast(0.0),
                     durationMinutes = (matched?.durationMinutes ?: entry.durationMinutes).coerceIn(5, 720)
                 )
             }
@@ -1466,7 +1589,7 @@ class AppRepository(
                     it.name.equals(request.serviceName.trim(), ignoreCase = true)
             }
             val fallbackName = matchedService?.name?.takeIf { it.isNotBlank() } ?: request.serviceName.trim()
-            val fallbackPrice = (matchedService?.price ?: request.servicePrice).coerceAtLeast(0.0)
+            val fallbackPrice = (matchedService?.effectivePrice() ?: request.servicePrice).coerceAtLeast(0.0)
             val fallbackDur = (matchedService?.durationMinutes ?: request.durationMinutes).coerceIn(5, 720)
             if (fallbackName.isNotBlank()) {
                 listOf(
@@ -1531,6 +1654,19 @@ class AppRepository(
         val resolvedProfName = matchedProf?.name?.takeIf { it.isNotBlank() }
             ?: request.professionalName.trim()
 
+        val paidDeposit = when {
+            request.isPixPaid -> (if (request.pixPaidAmount > 0.0) request.pixPaidAmount else request.advanceAmount)
+            request.hasAdvanceDeposit && markAdvanceAsPaid -> request.advanceAmount
+            else -> 0.0
+        }.coerceIn(0.0, resolvedTotalPrice)
+        val resolvedPaymentStatus = when {
+            paidDeposit <= 0.0 -> "pendente"
+            paidDeposit >= resolvedTotalPrice - 0.01 -> "pago"
+            else -> "parcial"
+        }
+        val effectivePixStatus = if (paidDeposit > 0.0) OnlineBookingRequest.PIX_STATUS_PAID else request.pixStatus
+        val effectivePixPaidAt = if (paidDeposit > 0.0) (request.pixPaidAt ?: now) else request.pixPaidAt
+
         val hasProducts = finalProducts.isNotEmpty()
         val appt = Appointment(
             id = UUID.randomUUID().toString(),
@@ -1540,10 +1676,11 @@ class AppRepository(
             time = request.time,
             duration = resolvedDuration,
             value = resolvedTotalPrice,
-            paidValue = 0.0,
+            paidValue = paidDeposit,
             status = Appointment.STATUS_SCHEDULED,
-            paymentStatus = "pendente",
+            paymentStatus = resolvedPaymentStatus,
             notes = request.notes.trim(),
+            paidAt = if (paidDeposit > 0.0) effectivePixPaidAt else null,
             createdAt = now,
             ownerUid = uid,
             servicesJson = Appointment.encodeServices(finalEntries),
@@ -1558,6 +1695,34 @@ class AppRepository(
         )
         insertAppointment(appt)
 
+        if (paidDeposit > 0.0) {
+            val advPixTxId = "advpix_${request.id}"
+            val allTxs = dao.getAllTransactionsSync(uid)
+            val alreadyRecorded = allTxs.any {
+                it.id == advPixTxId ||
+                    it.appointmentId == advPixTxId ||
+                    it.appointmentId == appt.id
+            }
+            if (!alreadyRecorded) {
+                val today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+                insertTransaction(
+                    Transaction(
+                        id = advPixTxId,
+                        type = "entrada",
+                        desc = "Sinal PIX (${linkedClient.name}) — $resolvedServiceName",
+                        value = paidDeposit,
+                        date = today,
+                        clientId = linkedClient.id,
+                        paymentMethod = advancePaymentMethod.ifBlank { "Pix" },
+                        appointmentId = appt.id,
+                        auto = true,
+                        ownerUid = uid,
+                        clientNameSnapshot = linkedClient.name
+                    )
+                )
+            }
+        }
+
         val approvedReq = request.copy(
             status = OnlineBookingRequest.STATUS_APPROVED,
             appointmentId = appt.id,
@@ -1565,6 +1730,9 @@ class AppRepository(
             productsJson = Appointment.encodeProducts(finalProducts),
             productsTotal = productsTotal,
             stockDeducted = hasProducts,
+            pixStatus = effectivePixStatus,
+            pixPaidAmount = paidDeposit,
+            pixPaidAt = effectivePixPaidAt,
             ownerUid = uid,
             updatedAt = maxOf(System.currentTimeMillis(), request.updatedAt + 1L)
         )

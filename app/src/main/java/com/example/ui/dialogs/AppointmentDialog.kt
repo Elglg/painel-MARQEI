@@ -71,6 +71,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -81,8 +82,10 @@ import com.example.data.model.Client
 import com.example.data.model.Product
 import com.example.data.model.Professional
 import com.example.data.model.ServiceItem
+import com.example.ui.components.PromoBadgePill
 import com.example.ui.components.StaffAvatar
 import com.example.ui.theme.AppBorder
+import com.example.ui.theme.GreenSuccess
 import com.example.ui.theme.OrangeDeep
 import com.example.ui.theme.OrangePrimary
 import com.example.ui.theme.OrangeSoft
@@ -804,7 +807,22 @@ fun AppointmentDialog(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                                    Text(s.name, fontWeight = FontWeight.Medium, color = TextPrimary)
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            s.name,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = TextPrimary,
+                                                            modifier = Modifier.weight(1f, fill = false),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        if (s.hasActivePromo()) {
+                                                            PromoBadgePill()
+                                                        }
+                                                    }
                                                     val durInfo = if (alreadyAdded) {
                                                         "${s.durationMinutes} min · já adicionado"
                                                     } else {
@@ -812,11 +830,21 @@ fun AppointmentDialog(
                                                     }
                                                     Text(durInfo, fontSize = 11.5.sp, color = TextSoft)
                                                 }
-                                                Text(
-                                                    "R$ ${String.format(Locale.getDefault(), "%.2f", s.price)}",
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = OrangeDeep
-                                                )
+                                                Column(horizontalAlignment = Alignment.End) {
+                                                    if (s.hasActivePromo()) {
+                                                        Text(
+                                                            "R$ ${String.format(Locale.getDefault(), "%.2f", s.price)}",
+                                                            fontSize = 11.sp,
+                                                            color = TextSoft,
+                                                            textDecoration = TextDecoration.LineThrough
+                                                        )
+                                                    }
+                                                    Text(
+                                                        "R$ ${String.format(Locale.getDefault(), "%.2f", s.effectivePrice())}",
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (s.hasActivePromo()) GreenSuccess else OrangeDeep
+                                                    )
+                                                }
                                             }
                                         },
                                         onClick = {
@@ -827,7 +855,7 @@ fun AppointmentDialog(
                                                 val entry = AppointmentServiceEntry(
                                                     serviceId = s.id,
                                                     name = s.name,
-                                                    price = s.price,
+                                                    price = s.effectivePrice(),
                                                     durationMinutes = s.durationMinutes.coerceAtLeast(5)
                                                 )
                                                 applyServicesList(selectedServices + entry)
@@ -865,7 +893,7 @@ fun AppointmentDialog(
                                 val entry = AppointmentServiceEntry(
                                     serviceId = duplicateCandidate.id,
                                     name = duplicateCandidate.name,
-                                    price = duplicateCandidate.price,
+                                    price = duplicateCandidate.effectivePrice(),
                                     durationMinutes = duplicateCandidate.durationMinutes.coerceAtLeast(5)
                                 )
                                 applyServicesList(selectedServices + entry)
@@ -1120,22 +1148,43 @@ fun AppointmentDialog(
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                                        Text(
-                                                            text = prod.name,
-                                                            fontWeight = FontWeight.Medium,
-                                                            color = if (canAdd) TextPrimary else TextSoft
-                                                        )
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = prod.name,
+                                                                fontWeight = FontWeight.Medium,
+                                                                color = if (canAdd) TextPrimary else TextSoft,
+                                                                modifier = Modifier.weight(1f, fill = false),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            if (prod.hasActivePromo()) {
+                                                                PromoBadgePill()
+                                                            }
+                                                        }
                                                         Text(
                                                             text = if (maxAllowed <= 0) "Esgotado" else "Disponível: $maxAllowed un",
                                                             fontSize = 11.5.sp,
                                                             color = if (maxAllowed <= 0) RedDanger else TextSoft
                                                         )
                                                     }
-                                                    Text(
-                                                        text = "R$ ${String.format(Locale.getDefault(), "%.2f", prod.price)}",
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (canAdd) OrangeDeep else TextSoft
-                                                    )
+                                                    Column(horizontalAlignment = Alignment.End) {
+                                                        if (prod.hasActivePromo()) {
+                                                            Text(
+                                                                text = "R$ ${String.format(Locale.getDefault(), "%.2f", prod.price)}",
+                                                                fontSize = 11.sp,
+                                                                color = TextSoft,
+                                                                textDecoration = TextDecoration.LineThrough
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = "R$ ${String.format(Locale.getDefault(), "%.2f", prod.effectivePrice())}",
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (!canAdd) TextSoft else if (prod.hasActivePromo()) GreenSuccess else OrangeDeep
+                                                        )
+                                                    }
                                                 }
                                             },
                                             onClick = {
@@ -1150,7 +1199,7 @@ fun AppointmentDialog(
                                                         selectedProducts + AppointmentProductEntry(
                                                             productId = prod.id,
                                                             name = prod.name.trim(),
-                                                            unitPrice = prod.price.coerceAtLeast(0.0),
+                                                            unitPrice = prod.effectivePrice(),
                                                             qty = 1
                                                         )
                                                     }

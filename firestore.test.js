@@ -1237,3 +1237,124 @@ test("Public retail products & product_order requests: mirror validation, standa
   );
 });
 
+test("Advance PIX & Mercado Pago secret isolation: owner-only token doc, visitor cannot forge paid status, owner can settle manual PIX", async () => {
+  await grantBusinessSubscription(ALICE_UID);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const staffDb = testEnv.authenticatedContext("staff_uid", { email: "staff@studio.com" }).firestore();
+  const adminDb = testEnv.authenticatedContext("admin_uid", { email: "becca2julia@gmail.com" }).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  // Register active staff member for Alice
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("staff_members").doc("staff@studio.com").set({
+      professionalId: "prof_1",
+      staffEmail: "staff@studio.com",
+      active: true,
+      updatedAt: Date.now()
+    })
+  );
+
+  // Owner writes and reads Mercado Pago secret token under integrations/mercadopago
+  const mpDocRef = aliceDb.collection("users").doc(ALICE_UID).collection("integrations").doc("mercadopago");
+  await assertSucceeds(
+    mpDocRef.set({
+      accessToken: "APP_USR-secret-token-1234567890",
+      configured: true,
+      updatedAt: safeTimestamp()
+    })
+  );
+  await assertSucceeds(mpDocRef.get());
+
+  // Staff, other user (Bob), admin, and unauthenticated visitors CANNOT read or write owner's Mercado Pago token
+  await assertFails(staffDb.collection("users").doc(ALICE_UID).collection("integrations").doc("mercadopago").get());
+  await assertFails(staffDb.collection("users").doc(ALICE_UID).collection("integrations").doc("mercadopago").set({ accessToken: "hijack" }));
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("integrations").doc("mercadopago").get());
+  await assertFails(adminDb.collection("users").doc(ALICE_UID).collection("integrations").doc("mercadopago").get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("integrations").doc("mercadopago").get());
+
+  // Owner publishes public_booking profile with PIX configuration & promo/advance services
+  await assertSucceeds(
+    aliceDb.collection("public_booking").doc("studio-alice").set({
+      ...buildValidPublicBooking(ALICE_UID, "studio-alice", true),
+      pixEnabled: true,
+      pixMode: "manual",
+      pixAutoEnabled: true,
+      pixKeyType: "cpf",
+      pixKey: "12345678900",
+      pixRecipientName: "Studio Alice",
+      pixCity: "SAO PAULO"
+    })
+  );
+
+  // Visitor can submit request awaiting PIX deposit
+  await assertSucceeds(
+    unauthDb.collection("public_booking").doc("studio-alice").collection("requests").doc("req_pix_wait").set({
+      ...buildValidBookingRequest(ALICE_UID, "studio-alice"),
+      advanceAmount: 30,
+      pixMode: "manual",
+      pixStatus: "awaiting_payment"
+    })
+  );
+
+  // Visitor CANNOT spoof paid PIX status or server-owned payment fields
+  await assertFails(
+    unauthDb.collection("public_booking").doc("studio-alice").collection("requests").doc("req_pix_spoof1").set({
+      ...buildValidBookingRequest(ALICE_UID, "studio-alice"),
+      advanceAmount: 30,
+      pixMode: "mercadopago",
+      pixStatus: "paid"
+    })
+  );
+  await assertFails(
+    unauthDb.collection("public_booking").doc("studio-alice").collection("requests").doc("req_pix_spoof2").set({
+      ...buildValidBookingRequest(ALICE_UID, "studio-alice"),
+      advanceAmount: 30,
+      pixMode: "mercadopago",
+      pixStatus: "awaiting_payment",
+      mpPaymentId: "999999"
+    })
+  );
+  await assertFails(
+    unauthDb.collection("public_booking").doc("studio-alice").collection("requests").doc("req_pix_spoof3").set({
+      ...buildValidBookingRequest(ALICE_UID, "studio-alice"),
+      advanceAmount: 30,
+      pixMode: "manual",
+      pixStatus: "awaiting_payment",
+      pixPaidAmount: 30
+    })
+  );
+
+  const ownerReqRef = aliceDb.collection("public_booking").doc("studio-alice").collection("requests").doc("req_pix_wait");
+
+  // Owner cannot tamper with immutable advanceAmount, pixMode, or mpPaymentId on client update
+  await assertFails(
+    ownerReqRef.update({
+      status: "aprovado",
+      advanceAmount: 1,
+      updatedAt: safeTimestamp()
+    })
+  );
+  await assertFails(
+    ownerReqRef.update({
+      status: "aprovado",
+      mpPaymentId: "fake_mp_id",
+      updatedAt: safeTimestamp()
+    })
+  );
+
+  // Owner confirms manual PIX receipt and approves booking
+  await assertSucceeds(
+    ownerReqRef.update({
+      status: "aprovado",
+      appointmentId: "appt_pix_1",
+      clientId: "client_1",
+      pixStatus: "paid",
+      pixPaidAmount: 30,
+      pixPaidAt: Date.now(),
+      updatedAt: safeTimestamp()
+    })
+  );
+});
+
+

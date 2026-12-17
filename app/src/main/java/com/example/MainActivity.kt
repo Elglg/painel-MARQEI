@@ -926,6 +926,22 @@ fun MainAppContent(viewModel: MainViewModel) {
                     category = category,
                     photoBase64 = photoBase64
                 )
+            },
+            onSaveFull = { id, name, price, durationMinutes, description, category, photoBase64, promoEnabled, promoPrice, advanceEnabled, advanceType, advanceValue ->
+                viewModel.saveService(
+                    id = id,
+                    name = name,
+                    price = price,
+                    durationMinutes = durationMinutes,
+                    description = description,
+                    category = category,
+                    photoBase64 = photoBase64,
+                    promoEnabled = promoEnabled,
+                    promoPrice = promoPrice,
+                    advanceEnabled = advanceEnabled,
+                    advanceType = advanceType,
+                    advanceValue = advanceValue
+                )
             }
         )
     }
@@ -1005,6 +1021,26 @@ fun MainAppContent(viewModel: MainViewModel) {
                     category = category,
                     photoBase64 = photoBase64,
                     showInBooking = showInBooking
+                )
+            },
+            onSaveWithPromoAndAdvance = { id, name, qty, min, cost, forSale, price, desc, category, photoBase64, showInBooking, promoEnabled, promoPrice, advanceEnabled, advanceType, advanceValue ->
+                viewModel.saveProduct(
+                    id = id,
+                    name = name,
+                    qty = qty,
+                    minQty = min,
+                    cost = cost,
+                    forSale = forSale,
+                    price = price,
+                    description = desc,
+                    category = category,
+                    photoBase64 = photoBase64,
+                    showInBooking = showInBooking,
+                    promoEnabled = promoEnabled,
+                    promoPrice = promoPrice,
+                    advanceEnabled = advanceEnabled,
+                    advanceType = advanceType,
+                    advanceValue = advanceValue
                 )
             }
         )
@@ -1187,6 +1223,34 @@ fun MainAppContent(viewModel: MainViewModel) {
                     dayHoursJson = dayHoursJson,
                     autoConfirmOnlineBooking = autoConfirm
                 )
+            },
+            onSaveConfigWithPix = { enabled, slug, days, startH, endH, dayHoursJson, step, advance, maxDays, baseUrl, autoConfirm, pixEnabled, pixMode, pixKeyType, pixKey, pixRecipientName, pixCity, close ->
+                viewModel.saveOnlineBookingConfig(
+                    enabled = enabled,
+                    slug = slug,
+                    workingDays = days,
+                    startHour = startH,
+                    endHour = endH,
+                    slotStepMinutes = step,
+                    minAdvanceHours = advance,
+                    maxDaysAhead = maxDays,
+                    baseUrl = baseUrl,
+                    closeSheetOnSuccess = close,
+                    dayHoursJson = dayHoursJson,
+                    autoConfirmOnlineBooking = autoConfirm,
+                    pixEnabled = pixEnabled,
+                    pixMode = pixMode,
+                    pixKeyType = pixKeyType,
+                    pixKey = pixKey,
+                    pixRecipientName = pixRecipientName,
+                    pixCity = pixCity
+                )
+            },
+            onSaveMercadoPagoToken = { token, onComplete ->
+                viewModel.saveMercadoPagoAccessToken(token, onComplete)
+            },
+            onClearMercadoPagoToken = { onComplete ->
+                viewModel.clearMercadoPagoAccessToken(onComplete)
             }
         )
     }
@@ -1204,7 +1268,10 @@ fun MainAppContent(viewModel: MainViewModel) {
             onApproveRequest = { reqId -> viewModel.approveBookingRequest(reqId) },
             onRejectRequest = { reqId, reason -> viewModel.rejectBookingRequest(reqId, reason) },
             autoConfirmEnabled = settings.autoConfirmOnlineBooking,
-            professionals = professionals
+            professionals = professionals,
+            onApproveRequestWithAdvance = { reqId, markAdvanceAsPaid ->
+                viewModel.approveBookingRequest(reqId, markAdvanceAsPaid = markAdvanceAsPaid)
+            }
         )
     }
 

@@ -95,7 +95,8 @@ fun OnlineBookingRequestsSheet(
     onApproveRequest: (requestId: String) -> Unit,
     onRejectRequest: (requestId: String, reason: String?) -> Unit,
     autoConfirmEnabled: Boolean = false,
-    professionals: List<Professional> = emptyList()
+    professionals: List<Professional> = emptyList(),
+    onApproveRequestWithAdvance: ((requestId: String, markAdvanceAsPaid: Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -107,6 +108,7 @@ fun OnlineBookingRequestsSheet(
     var selectedTab by remember { mutableStateOf("pending") } // "pending" or "history"
     var rejectTarget by remember { mutableStateOf<OnlineBookingRequest?>(null) }
     var rejectReason by remember { mutableStateOf("") }
+    var pendingPixApproveTarget by remember { mutableStateOf<OnlineBookingRequest?>(null) }
 
     val visibleList = if (selectedTab == "pending") pendingRequests else historyRequests
 
@@ -559,6 +561,64 @@ fun OnlineBookingRequestsSheet(
                                 }
                             }
 
+                            if (req.hasAdvanceDeposit) {
+                                val remainingBalance = (totalAmount - req.advanceAmount).coerceAtLeast(0.0)
+                                val pixPaid = req.isPixPaid
+                                val modeText = if (req.pixMode.equals(OnlineBookingRequest.PIX_MODE_MERCADOPAGO, ignoreCase = true)) {
+                                    "Mercado Pago"
+                                } else {
+                                    "PIX Manual"
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (pixPaid) GreenSoft.copy(alpha = 0.7f) else OrangeSoft.copy(alpha = 0.65f))
+                                        .border(
+                                            1.dp,
+                                            if (pixPaid) GreenSuccess.copy(alpha = 0.45f) else OrangePrimary.copy(alpha = 0.45f),
+                                            RoundedCornerShape(10.dp)
+                                        )
+                                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                                        .testTag("request_advance_pix_box_${req.id}"),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Sinal PIX: ${currencyFormat.format(req.advanceAmount)} · $modeText",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (pixPaid) GreenSuccess else OrangeDeep
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(if (pixPaid) GreenSuccess else OrangeDeep)
+                                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                                .testTag("request_pix_status_badge_${req.id}")
+                                        ) {
+                                            Text(
+                                                text = if (pixPaid) "PIX PAGO" else "AGUARDANDO PIX",
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                    if (remainingBalance > 0.01) {
+                                        Text(
+                                            text = "Restante no atendimento: ${currencyFormat.format(remainingBalance)}",
+                                            fontSize = 11.sp,
+                                            color = TextSoft
+                                        )
+                                    }
+                                }
+                            }
+
                             if (!isProductOrder && req.professionalName.isNotBlank()) {
                                 val matchedProf = professionals.find {
                                     (!req.professionalId.isNullOrBlank() && it.id == req.professionalId) ||
@@ -638,7 +698,13 @@ fun OnlineBookingRequestsSheet(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Button(
-                                        onClick = { onApproveRequest(req.id) },
+                                        onClick = {
+                                            if (req.hasAdvanceDeposit && req.isAwaitingPix && onApproveRequestWithAdvance != null) {
+                                                pendingPixApproveTarget = req
+                                            } else {
+                                                onApproveRequest(req.id)
+                                            }
+                                        },
                                         enabled = conflictMsg == null,
                                         modifier = Modifier
                                             .weight(1f)
@@ -790,6 +856,55 @@ fun OnlineBookingRequestsSheet(
             dismissButton = {
                 TextButton(onClick = { rejectTarget = null }) {
                     Text("Cancelar", color = TextSoft)
+                }
+            }
+        )
+    }
+
+    pendingPixApproveTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingPixApproveTarget = null },
+            containerColor = Color.White,
+            title = {
+                Text(
+                    text = "Confirmar sinal PIX",
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "Este pedido prevê um sinal de ${currencyFormat.format(target.advanceAmount)}. Você já recebeu o comprovante ou valor do PIX?",
+                    fontSize = 13.5.sp,
+                    color = TextSoft,
+                    lineHeight = 19.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onApproveRequestWithAdvance?.invoke(target.id, true)
+                        pendingPixApproveTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = GreenSuccess),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("approve_confirm_pix_paid_button")
+                ) {
+                    Text("PIX recebido · Aprovar", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        onApproveRequestWithAdvance?.invoke(target.id, false)
+                        pendingPixApproveTarget = null
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("approve_without_pix_paid_button")
+                ) {
+                    Text("Aprovar sem marcar pago", color = OrangeDeep, fontWeight = FontWeight.Bold)
                 }
             }
         )

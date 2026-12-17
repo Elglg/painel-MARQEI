@@ -701,6 +701,49 @@
       color: var(--brand-ink);
     }
 
+    .catalog-price-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .catalog-price-old {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      text-decoration: line-through;
+    }
+
+    .promo-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--green-soft);
+      color: var(--green);
+      font-size: 10.5px;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      width: fit-content;
+    }
+
+    .catalog-advance-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 8px;
+      background: var(--brand-soft);
+      color: var(--brand-ink);
+      font-size: 11px;
+      font-weight: 700;
+      width: fit-content;
+      margin-top: 2px;
+    }
+
     .catalog-select-pill {
       display: inline-flex;
       align-items: center;
@@ -1533,6 +1576,71 @@
       font-weight: 800;
     }
 
+    .pix-pay-card {
+      border: 1.5px solid var(--brand-border);
+      background: var(--surface-subtle);
+      border-radius: 16px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .pix-pay-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .pix-status-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 800;
+    }
+
+    .pix-status-pill.awaiting {
+      background: var(--brand-soft);
+      color: var(--brand-ink);
+    }
+
+    .pix-status-pill.paid {
+      background: var(--green-soft);
+      color: var(--green);
+    }
+
+    .pix-qr-wrap {
+      display: flex;
+      justify-content: center;
+      padding: 12px;
+      background: #FFFFFF;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+    }
+
+    .pix-qr-canvas {
+      width: 200px;
+      height: 200px;
+      image-rendering: pixelated;
+    }
+
+    .pix-code-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      word-break: break-all;
+      background: var(--surface);
+      color: var(--text-soft);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      max-height: 92px;
+      overflow-y: auto;
+    }
+
     /* ================= SEÇÃO 6: RODAPÉ & GALERIA ================= */
     .footer-section {
       margin-top: 40px;
@@ -1994,6 +2102,25 @@
               <p id="successSubtitleEl" class="step-hint">Sua solicitação foi registrada para o horário escolhido e aguarda confirmação do estabelecimento.</p>
             </div>
             <div id="successSummaryCard" class="summary-box"></div>
+            <div id="pixPaymentSection" class="pix-pay-card hidden">
+              <div class="pix-pay-head">
+                <div>
+                  <div class="section-kicker" style="margin-bottom:2px;">Pagamento Antecipado</div>
+                  <h4 id="pixPaymentTitle" style="font-size:16px; font-weight:800;">Pague o sinal via PIX</h4>
+                </div>
+                <span id="pixStatusBadge" class="pix-status-pill awaiting">Aguardando PIX</span>
+              </div>
+              <p id="pixPaymentAmountLine" class="step-hint"></p>
+              <div id="pixQrWrap" class="pix-qr-wrap">
+                <canvas id="pixQrCanvas" class="pix-qr-canvas" width="220" height="220" aria-label="QR Code PIX"></canvas>
+              </div>
+              <div id="pixCodeBox" class="pix-code-box"></div>
+              <div class="actions-row" style="flex-wrap:wrap;">
+                <button id="pixCopyBtn" class="primary-btn" type="button">Copiar código PIX</button>
+                <button id="pixCheckStatusBtn" class="back-btn hidden" type="button">Já paguei, verificar agora</button>
+              </div>
+              <p id="pixPaymentNote" class="step-hint"></p>
+            </div>
             <a id="successWhatsappBtn" class="secondary-btn hidden" target="_blank" rel="noopener noreferrer">Enviar mensagem no WhatsApp</a>
             <button id="newRequestBtn" class="primary-btn" type="button">Fazer novo agendamento</button>
           </div>
@@ -2459,6 +2586,76 @@
       return d === 0 ? 7 : d;
     }
 
+    function hasItemActivePromo(item) {
+      if (!item || item.promoEnabled !== true) return false;
+      const promo = Number(item.promoPrice || 0);
+      if (!(promo > 0)) return false;
+      const orig = Number(item.originalPrice || 0);
+      const price = Number(item.price || 0);
+      return orig > promo || price > promo;
+    }
+
+    function getItemRegularPrice(item) {
+      if (!item) return 0;
+      const orig = Number(item.originalPrice || 0);
+      const price = Number(item.price || 0);
+      if (hasItemActivePromo(item)) {
+        return orig > price ? orig : price;
+      }
+      return Math.max(0, price);
+    }
+
+    function getItemEffectivePrice(item) {
+      if (!item) return 0;
+      const promo = Number(item.promoPrice || 0);
+      const price = Number(item.price || 0);
+      if (hasItemActivePromo(item)) {
+        return promo > 0 ? promo : Math.max(0, price);
+      }
+      return Math.max(0, price);
+    }
+
+    function computeItemDeposit(item, unitPrice = null) {
+      if (!item || item.advanceEnabled !== true) return 0;
+      const basePrice = Math.max(0, Number(unitPrice != null ? unitPrice : getItemEffectivePrice(item)));
+      const advVal = Number(item.advanceValue || 0);
+      if (!(basePrice > 0) || !(advVal > 0)) return 0;
+      const advType = String(item.advanceType || "fixed").trim().toLowerCase();
+      const raw = advType === "percent"
+        ? basePrice * (Math.min(100, Math.max(0, advVal)) / 100)
+        : Math.min(basePrice, advVal);
+      return Number(raw.toFixed(2));
+    }
+
+    function formatItemAdvanceTag(item) {
+      const dep = computeItemDeposit(item);
+      if (!(dep > 0)) return "";
+      const advType = String(item.advanceType || "fixed").trim().toLowerCase();
+      if (advType === "percent") {
+        const pct = Math.min(100, Math.max(0, Number(item.advanceValue || 0)));
+        const pctText = Number.isInteger(pct) ? String(pct) : pct.toFixed(0);
+        return `Sinal ${pctText}% (${formatBRL(dep)})`;
+      }
+      return `Sinal ${formatBRL(dep)}`;
+    }
+
+    function isProfilePixEnabled(profData) {
+      if (!profData || profData.pixEnabled !== true) return false;
+      const mode = String(profData.pixMode || "manual").trim().toLowerCase();
+      if (mode === "mercadopago") {
+        return profData.pixAutoEnabled === true || Boolean(typeof profData.pixKey === "string" && profData.pixKey.trim());
+      }
+      return typeof profData.pixKey === "string" && profData.pixKey.trim().length > 0;
+    }
+
+    function resolveProfilePixMode(profData) {
+      const mode = String((profData && profData.pixMode) || "manual").trim().toLowerCase();
+      if (mode === "mercadopago" && profData && profData.pixAutoEnabled === true) {
+        return "mercadopago";
+      }
+      return "manual";
+    }
+
     function getOnlineProfessionals(profData) {
       const list = Array.isArray(profData && profData.professionals) ? profData.professionals : [];
       return list.filter((p) => p && typeof p.id === "string" && p.id.trim() !== "" && typeof p.name === "string" && p.name.trim() !== "");
@@ -2473,7 +2670,7 @@
           p.id.trim() !== "" &&
           typeof p.name === "string" &&
           p.name.trim() !== "" &&
-          Number(p.price || 0) > 0 &&
+          getItemEffectivePrice(p) > 0 &&
           Math.round(Number(p.qty || 0)) > 0
       );
     }
@@ -2569,8 +2766,51 @@
         (acc, svc) => acc + Math.max(5, Math.min(720, Math.round(Number(svc.durationMinutes || 30)))),
         0
       );
-      const totalPrice = list.reduce((acc, svc) => acc + Math.max(0, Number(svc.price || 0)), 0);
+      const totalPrice = Number(list.reduce((acc, svc) => acc + getItemEffectivePrice(svc), 0).toFixed(2));
       return { count, totalDuration: Math.min(720, totalDuration), totalPrice };
+    }
+
+    function computeOrderAdvanceSummary(profData, selectedServicesList = [], selectedProductsList = []) {
+      const svcs = Array.isArray(selectedServicesList) ? selectedServicesList : [];
+      const prods = Array.isArray(selectedProductsList) ? selectedProductsList : [];
+      const { totalPrice: servicesTotal } = getServiceTotals(svcs);
+      const { totalPrice: productsTotal } = getProductCartTotals(prods);
+      const grandTotal = Number((servicesTotal + productsTotal).toFixed(2));
+
+      if (!isProfilePixEnabled(profData)) {
+        return {
+          pixEnabled: false,
+          pixMode: "",
+          advanceAmount: 0,
+          remainingAmount: grandTotal,
+          grandTotal
+        };
+      }
+
+      let deposit = 0;
+      svcs.forEach((svc) => {
+        deposit += computeItemDeposit(svc, getItemEffectivePrice(svc));
+      });
+      const catalogProds = Array.isArray(profData?.products) ? profData.products : [];
+      prods.forEach((prod) => {
+        const qty = Math.max(1, Math.round(Number(prod.qty || 1)));
+        const catalogMatch = catalogProds.find((p) => String(p.id) === String(prod.productId || prod.id));
+        const sourceItem = catalogMatch || prod;
+        const unitPrice = catalogMatch
+          ? getItemEffectivePrice(catalogMatch)
+          : Math.max(0, Number(prod.unitPrice ?? getItemEffectivePrice(prod)));
+        deposit += computeItemDeposit(sourceItem, unitPrice) * qty;
+      });
+
+      const advanceAmount = Number(Math.min(grandTotal, Math.max(0, deposit)).toFixed(2));
+      const remainingAmount = Number(Math.max(0, grandTotal - advanceAmount).toFixed(2));
+      return {
+        pixEnabled: advanceAmount > 0,
+        pixMode: advanceAmount > 0 ? resolveProfilePixMode(profData) : "",
+        advanceAmount,
+        remainingAmount,
+        grandTotal
+      };
     }
 
     function getDateBounds(profData, nowDate = new Date()) {
@@ -2748,7 +2988,7 @@
       const normalizedItems = (Array.isArray(selectedServices) ? selectedServices : []).slice(0, 20).map((svc) => ({
         serviceId: String(svc.id || "custom").slice(0, 80),
         name: String(svc.name || "Serviço").trim().slice(0, 80),
-        price: Math.max(0, Number(svc.price || 0)),
+        price: Math.max(0, getItemEffectivePrice(svc)),
         durationMinutes: Math.max(5, Math.min(720, Math.round(Number(svc.durationMinutes || 30))))
       }));
       const normalizedProducts = (Array.isArray(selectedProducts) ? selectedProducts : [])
@@ -2757,15 +2997,16 @@
         .map((prod) => ({
           productId: String(prod.productId || prod.id || "").slice(0, 80),
           name: String(prod.name || "Produto").trim().slice(0, 80),
-          unitPrice: Math.max(0, Number(prod.unitPrice ?? prod.price ?? 0)),
+          unitPrice: Math.max(0, Number(prod.unitPrice != null ? prod.unitPrice : getItemEffectivePrice(prod))),
           qty: Math.max(1, Math.min(999, Math.round(Number(prod.qty || 1))))
         }));
 
       const { totalPrice: productsTotal } = getProductCartTotals(normalizedProducts);
       const isProductOrder = normalizedItems.length === 0 && normalizedProducts.length > 0;
+      const advanceSummary = computeOrderAdvanceSummary(profile, selectedServices, selectedProducts);
 
       if (isProductOrder) {
-        return {
+        const prodPayload = {
           slug,
           ownerUid: profile.ownerUid,
           requestType: "product_order",
@@ -2785,6 +3026,12 @@
           createdAt: createdAtValue,
           updatedAt: updatedAtValue
         };
+        if (advanceSummary.advanceAmount > 0) {
+          prodPayload.advanceAmount = Math.min(100000, advanceSummary.advanceAmount);
+          prodPayload.pixMode = advanceSummary.pixMode || "manual";
+          prodPayload.pixStatus = "awaiting_payment";
+        }
+        return prodPayload;
       }
 
       const { totalDuration, totalPrice } = getServiceTotals(normalizedItems);
@@ -2818,11 +3065,42 @@
         payload.professionalId = String(selectedProfessional.id).slice(0, 128);
         payload.professionalName = String(selectedProfessional.name || "").trim().slice(0, 80);
       }
+      if (advanceSummary.advanceAmount > 0) {
+        payload.advanceAmount = Math.min(100000, advanceSummary.advanceAmount);
+        payload.pixMode = advanceSummary.pixMode || "manual";
+        payload.pixStatus = "awaiting_payment";
+      }
       return payload;
     }
 
-    function getConfirmationCopy(profData, isProductOrder = false) {
+    function getConfirmationCopy(profData, isProductOrder = false, advanceSummary = null) {
       const isAuto = Boolean(profData && profData.autoConfirmOnlineBooking === true);
+      const hasAdvance = Boolean(advanceSummary && Number(advanceSummary.advanceAmount || 0) > 0);
+      const isAutoPix = hasAdvance && advanceSummary.pixMode === "mercadopago";
+
+      if (hasAdvance) {
+        return {
+          isAutoConfirm: isAuto && !hasAdvance,
+          isProductOrder: Boolean(isProductOrder),
+          requiresAdvancePix: true,
+          stepHint: isAutoPix
+            ? "Ao confirmar, geraremos seu QR Code PIX para pagamento do sinal e confirmação automática."
+            : "Ao enviar, exibiremos o QR Code e a chave PIX para pagamento do sinal.",
+          submitLabel: isAutoPix
+            ? "Gerar PIX do sinal →"
+            : isProductOrder
+              ? "Enviar pedido e pagar sinal →"
+              : "Agendar e pagar sinal →",
+          submittingLabel: "Registrando e gerando PIX...",
+          successTitle: isProductOrder
+            ? "Pedido registrado · Pague o sinal PIX"
+            : "Horário reservado · Pague o sinal PIX",
+          successSubtitle: isAutoPix
+            ? "Escaneie ou copie o código PIX abaixo. Assim que o pagamento for identificado, confirmamos automaticamente."
+            : "Pague o sinal via PIX abaixo e, se preferir, envie o comprovante no WhatsApp do estabelecimento."
+        };
+      }
+
       if (isProductOrder) {
         if (isAuto) {
           return {
@@ -2909,6 +3187,369 @@
       return Promise.race([promise, timeoutPromise]).finally(() => {
         if (timerId !== null) clearTimeout(timerId);
       });
+    }
+
+    function emvField(id, value) {
+      const s = String(value || "");
+      return `${id}${String(s.length).padStart(2, "0")}${s}`;
+    }
+
+    function sanitizePixAscii(text, maxLen) {
+      const norm = String(text || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-zA-Z0-9 ]/g, "")
+        .toUpperCase()
+        .trim();
+      return norm.slice(0, maxLen);
+    }
+
+    function crc16Ccitt(payload) {
+      let crc = 0xFFFF;
+      for (let i = 0; i < payload.length; i++) {
+        const b = payload.charCodeAt(i) & 0xFF;
+        for (let bit = 0; bit < 8; bit++) {
+          const bitOn = ((b >> (7 - bit)) & 1) === 1;
+          const c15 = ((crc >> 15) & 1) === 1;
+          crc = (crc << 1) & 0xFFFF;
+          if (c15 ^ bitOn) crc ^= 0x1021;
+        }
+      }
+      return crc.toString(16).toUpperCase().padStart(4, "0");
+    }
+
+    function generatePixBrCode({ pixKey, merchantName = "", merchantCity = "", amount = 0, txId = "***" }) {
+      const cleanKey = String(pixKey || "").trim();
+      if (!cleanKey) return "";
+      const cleanName = sanitizePixAscii(merchantName, 25) || "RECEBEDOR";
+      const cleanCity = sanitizePixAscii(merchantCity, 15) || "SAO PAULO";
+      const cleanTxId = String(txId || "***").replace(/[^a-zA-Z0-9*]/g, "").slice(0, 25) || "***";
+      const mai = emvField("00", "br.gov.bcb.pix") + emvField("01", cleanKey);
+      let out = "";
+      out += emvField("00", "01");
+      out += emvField("26", mai);
+      out += emvField("52", "0000");
+      out += emvField("53", "986");
+      const numAmt = Number(amount || 0);
+      if (isFinite(numAmt) && numAmt > 0) {
+        out += emvField("54", numAmt.toFixed(2));
+      }
+      out += emvField("58", "BR");
+      out += emvField("59", cleanName);
+      out += emvField("60", cleanCity);
+      out += emvField("62", emvField("05", cleanTxId));
+      out += "6304";
+      return out + crc16Ccitt(out);
+    }
+
+    // Pure-JS ISO/IEC 18004 QR Code Matrix Generator (Byte Mode, ECC-L, Versions 1..14)
+    const QR_GF_EXP = new Uint8Array(512);
+    const QR_GF_LOG = new Uint8Array(256);
+    (() => {
+      let x = 1;
+      for (let i = 0; i < 255; i++) {
+        QR_GF_EXP[i] = x;
+        QR_GF_LOG[x] = i;
+        x = x << 1;
+        if (x & 0x100) x ^= 0x11d;
+      }
+      for (let i = 255; i < 512; i++) QR_GF_EXP[i] = QR_GF_EXP[i - 255];
+    })();
+
+    function qrGfMul(a, b) {
+      return a === 0 || b === 0 ? 0 : QR_GF_EXP[QR_GF_LOG[a] + QR_GF_LOG[b]];
+    }
+
+    function qrRsGenPoly(ecLen) {
+      let poly = [1];
+      for (let i = 0; i < ecLen; i++) {
+        const next = new Array(poly.length + 1).fill(0);
+        const factor = QR_GF_EXP[i];
+        for (let j = 0; j < poly.length; j++) {
+          next[j] ^= poly[j];
+          next[j + 1] ^= qrGfMul(poly[j], factor);
+        }
+        poly = next;
+      }
+      return poly;
+    }
+
+    function qrRsCompute(dataBytes, ecLen) {
+      const gen = qrRsGenPoly(ecLen);
+      const buf = new Uint8Array(dataBytes.length + ecLen);
+      buf.set(dataBytes, 0);
+      for (let i = 0; i < dataBytes.length; i++) {
+        const coef = buf[i];
+        if (coef !== 0) {
+          for (let j = 1; j < gen.length; j++) {
+            buf[i + j] ^= qrGfMul(gen[j], coef);
+          }
+        }
+      }
+      return Array.from(buf.slice(dataBytes.length));
+    }
+
+    const QR_V_SPEC_L = [
+      null,
+      { size: 21, ec: 7, b1: 1, d1: 19, b2: 0, d2: 0, align: [] },
+      { size: 25, ec: 10, b1: 1, d1: 34, b2: 0, d2: 0, align: [6, 18] },
+      { size: 29, ec: 15, b1: 1, d1: 55, b2: 0, d2: 0, align: [6, 22] },
+      { size: 33, ec: 20, b1: 1, d1: 80, b2: 0, d2: 0, align: [6, 26] },
+      { size: 37, ec: 26, b1: 1, d1: 108, b2: 0, d2: 0, align: [6, 30] },
+      { size: 41, ec: 18, b1: 2, d1: 68, b2: 0, d2: 0, align: [6, 34] },
+      { size: 45, ec: 20, b1: 2, d1: 78, b2: 0, d2: 0, align: [6, 22, 38] },
+      { size: 49, ec: 24, b1: 2, d1: 97, b2: 0, d2: 0, align: [6, 24, 42] },
+      { size: 53, ec: 30, b1: 2, d1: 116, b2: 0, d2: 0, align: [6, 26, 46] },
+      { size: 57, ec: 18, b1: 2, d1: 68, b2: 2, d2: 69, align: [6, 28, 50] },
+      { size: 61, ec: 20, b1: 4, d1: 81, b2: 0, d2: 0, align: [6, 30, 54] },
+      { size: 65, ec: 24, b1: 2, d1: 92, b2: 2, d2: 93, align: [6, 32, 58] },
+      { size: 69, ec: 26, b1: 4, d1: 107, b2: 0, d2: 0, align: [6, 34, 62] },
+      { size: 73, ec: 30, b1: 3, d1: 115, b2: 1, d2: 116, align: [6, 26, 46, 66] }
+    ];
+
+    function qrFormatBits(mask) {
+      const data = (1 << 3) | (mask & 7); // ECC-L = 01
+      let d = data << 10;
+      for (let i = 14; i >= 10; i--) {
+        if ((d >> i) & 1) d ^= 0x537 << (i - 10);
+      }
+      return ((data << 10) | d) ^ 0x5412;
+    }
+
+    function qrVersionBits(version) {
+      let d = version << 12;
+      for (let i = 17; i >= 12; i--) {
+        if ((d >> i) & 1) d ^= 0x1F25 << (i - 12);
+      }
+      return (version << 12) | d;
+    }
+
+    function encodeQrMatrix(text) {
+      const str = String(text || "");
+      const bytes = Array.from(new TextEncoder().encode(str));
+      let version = -1;
+      for (let v = 1; v < QR_V_SPEC_L.length; v++) {
+        const sp = QR_V_SPEC_L[v];
+        const totalData = sp.b1 * sp.d1 + sp.b2 * sp.d2;
+        const headerBytes = v >= 10 ? 3 : 2;
+        if (bytes.length + headerBytes <= totalData) {
+          version = v;
+          break;
+        }
+      }
+      if (version === -1) return null;
+
+      const sp = QR_V_SPEC_L[version];
+      const totalData = sp.b1 * sp.d1 + sp.b2 * sp.d2;
+      const bits = [];
+      const pushBits = (val, len) => {
+        for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1);
+      };
+      pushBits(0b0100, 4); // Byte mode
+      pushBits(bytes.length, version >= 10 ? 16 : 8);
+      for (const b of bytes) pushBits(b, 8);
+      const maxBits = totalData * 8;
+      if (bits.length + 4 <= maxBits) pushBits(0, 4);
+      while (bits.length % 8 !== 0) bits.push(0);
+      let padByte = 0xEC;
+      while (bits.length < maxBits) {
+        pushBits(padByte, 8);
+        padByte = padByte === 0xEC ? 0x11 : 0xEC;
+      }
+
+      const dataBytes = [];
+      for (let i = 0; i < bits.length; i += 8) {
+        let v = 0;
+        for (let j = 0; j < 8; j++) v = (v << 1) | bits[i + j];
+        dataBytes.push(v);
+      }
+
+      const blocks = [];
+      const ecBlocks = [];
+      let offset = 0;
+      for (let b = 0; b < sp.b1; b++) {
+        const slice = dataBytes.slice(offset, offset + sp.d1);
+        offset += sp.d1;
+        blocks.push(slice);
+        ecBlocks.push(qrRsCompute(slice, sp.ec));
+      }
+      for (let b = 0; b < sp.b2; b++) {
+        const slice = dataBytes.slice(offset, offset + sp.d2);
+        offset += sp.d2;
+        blocks.push(slice);
+        ecBlocks.push(qrRsCompute(slice, sp.ec));
+      }
+
+      const interleaved = [];
+      const maxD = Math.max(sp.d1, sp.d2);
+      for (let i = 0; i < maxD; i++) {
+        for (const blk of blocks) {
+          if (i < blk.length) interleaved.push(blk[i]);
+        }
+      }
+      for (let i = 0; i < sp.ec; i++) {
+        for (const eblk of ecBlocks) {
+          if (i < eblk.length) interleaved.push(eblk[i]);
+        }
+      }
+
+      const size = sp.size;
+      const mat = Array.from({ length: size }, () => new Int8Array(size).fill(-1));
+      const func = Array.from({ length: size }, () => new Uint8Array(size));
+
+      const setFunc = (r, c, dark) => {
+        if (r < 0 || c < 0 || r >= size || c >= size) return;
+        mat[r][c] = dark ? 1 : 0;
+        func[r][c] = 1;
+      };
+
+      const drawFinder = (tr, tc) => {
+        for (let dr = -1; dr <= 7; dr++) {
+          for (let dc = -1; dc <= 7; dc++) {
+            const r = tr + dr;
+            const c = tc + dc;
+            if (r < 0 || c < 0 || r >= size || c >= size) continue;
+            const inOuter = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
+            const onBorder = dr === 0 || dr === 6 || dc === 0 || dc === 6;
+            const inInner = dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4;
+            setFunc(r, c, inOuter && (onBorder || inInner));
+          }
+        }
+      };
+
+      drawFinder(0, 0);
+      drawFinder(0, size - 7);
+      drawFinder(size - 7, 0);
+
+      for (let i = 8; i < size - 8; i++) {
+        const dark = i % 2 === 0;
+        if (!func[6][i]) setFunc(6, i, dark);
+        if (!func[i][6]) setFunc(i, 6, dark);
+      }
+
+      for (const rCenter of sp.align) {
+        for (const cCenter of sp.align) {
+          if (func[rCenter][cCenter]) continue;
+          for (let dr = -2; dr <= 2; dr++) {
+            for (let dc = -2; dc <= 2; dc++) {
+              const dark = Math.max(Math.abs(dr), Math.abs(dc)) === 2 || (dr === 0 && dc === 0);
+              setFunc(rCenter + dr, cCenter + dc, dark);
+            }
+          }
+        }
+      }
+
+      setFunc(4 * version + 9, 8, true);
+
+      // Reserve format info cells
+      for (let i = 0; i <= 8; i++) {
+        if (!func[8][i]) setFunc(8, i, false);
+        if (!func[i][8]) setFunc(i, 8, false);
+      }
+      for (let i = size - 8; i < size; i++) {
+        if (!func[8][i]) setFunc(8, i, false);
+      }
+      for (let i = size - 7; i < size; i++) {
+        if (!func[i][8]) setFunc(i, 8, false);
+      }
+
+      if (version >= 7) {
+        const vBits = qrVersionBits(version);
+        for (let i = 0; i < 18; i++) {
+          const dark = ((vBits >> i) & 1) === 1;
+          const a = Math.floor(i / 3);
+          const b = size - 11 + (i % 3);
+          setFunc(a, b, dark);
+          setFunc(b, a, dark);
+        }
+      }
+
+      // Place data bits in zigzag columns
+      const streamBits = [];
+      for (const byteVal of interleaved) {
+        for (let b = 7; b >= 0; b--) streamBits.push((byteVal >> b) & 1);
+      }
+      let bitIdx = 0;
+      let up = true;
+      for (let right = size - 1; right >= 1; right -= 2) {
+        if (right === 6) right = 5;
+        for (let step = 0; step < size; step++) {
+          const r = up ? size - 1 - step : step;
+          for (const c of [right, right - 1]) {
+            if (!func[r][c]) {
+              mat[r][c] = bitIdx < streamBits.length ? streamBits[bitIdx++] : 0;
+            }
+          }
+        }
+        up = !up;
+      }
+
+      // Evaluate mask 0..7 and select lowest penalty
+      const maskFn = [
+        (r, c) => (r + c) % 2 === 0,
+        (r, c) => r % 2 === 0,
+        (r, c) => c % 3 === 0,
+        (r, c) => (r + c) % 3 === 0,
+        (r, c) => (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0,
+        (r, c) => ((r * c) % 2) + ((r * c) % 3) === 0,
+        (r, c) => (((r * c) % 2) + ((r * c) % 3)) % 2 === 0,
+        (r, c) => (((r + c) % 2) + ((r * c) % 3)) % 2 === 0
+      ];
+
+      let bestMask = 0;
+      let bestScore = Infinity;
+      let bestMat = null;
+
+      for (let m = 0; m < 8; m++) {
+        const trial = mat.map((row) => Int8Array.from(row));
+        const fn = maskFn[m];
+        for (let r = 0; r < size; r++) {
+          for (let c = 0; c < size; c++) {
+            if (!func[r][c] && fn(r, c)) trial[r][c] ^= 1;
+          }
+        }
+        const fBits = qrFormatBits(m);
+        for (let i = 0; i <= 5; i++) trial[8][i] = (fBits >> (14 - i)) & 1;
+        trial[8][7] = (fBits >> 8) & 1;
+        trial[8][8] = (fBits >> 7) & 1;
+        trial[7][8] = (fBits >> 6) & 1;
+        for (let i = 9; i < 15; i++) trial[14 - i][8] = (fBits >> (14 - i)) & 1;
+        for (let i = 0; i < 8; i++) trial[size - 1 - i][8] = (fBits >> (14 - i)) & 1;
+        for (let i = 8; i < 15; i++) trial[8][size - 15 + i] = (fBits >> (14 - i)) & 1;
+
+        let penalty = 0;
+        for (let r = 0; r < size; r++) {
+          let run = 1;
+          for (let c = 1; c < size; c++) {
+            if (trial[r][c] === trial[r][c - 1]) {
+              run++;
+              if (run === 5) penalty += 3;
+              else if (run > 5) penalty += 1;
+            } else {
+              run = 1;
+            }
+          }
+        }
+        for (let c = 0; c < size; c++) {
+          let run = 1;
+          for (let r = 1; r < size; r++) {
+            if (trial[r][c] === trial[r - 1][c]) {
+              run++;
+              if (run === 5) penalty += 3;
+              else if (run > 5) penalty += 1;
+            } else {
+              run = 1;
+            }
+          }
+        }
+        if (penalty < bestScore) {
+          bestScore = penalty;
+          bestMask = m;
+          bestMat = trial;
+        }
+      }
+
+      return { size, mask: bestMask, modules: bestMat.map((r) => Array.from(r)) };
     }
     // === PURE_BOOKING_CORE_END ===
 
@@ -3012,6 +3653,16 @@
     const successTitleEl = document.getElementById("successTitleEl");
     const successSubtitleEl = document.getElementById("successSubtitleEl");
     const successSummaryCard = document.getElementById("successSummaryCard");
+    const pixPaymentSection = document.getElementById("pixPaymentSection");
+    const pixPaymentTitle = document.getElementById("pixPaymentTitle");
+    const pixStatusBadge = document.getElementById("pixStatusBadge");
+    const pixPaymentAmountLine = document.getElementById("pixPaymentAmountLine");
+    const pixQrWrap = document.getElementById("pixQrWrap");
+    const pixQrCanvas = document.getElementById("pixQrCanvas");
+    const pixCodeBox = document.getElementById("pixCodeBox");
+    const pixCopyBtn = document.getElementById("pixCopyBtn");
+    const pixCheckStatusBtn = document.getElementById("pixCheckStatusBtn");
+    const pixPaymentNote = document.getElementById("pixPaymentNote");
     const successWhatsappBtn = document.getElementById("successWhatsappBtn");
     const newRequestBtn = document.getElementById("newRequestBtn");
 
@@ -3060,6 +3711,9 @@
     let isSubmittingBooking = false;
     let initialLoadTimer = null;
     let unsubscribeSnapshot = null;
+    let pixPollTimer = null;
+    let currentPixQrCode = "";
+    let currentPixRequestId = "";
 
     function isProductOrderMode() {
       return selectedServices.length === 0 && selectedProducts.length > 0;
@@ -3155,7 +3809,14 @@
           productId: live.id,
           id: live.id,
           name: String(live.name || "").trim(),
-          unitPrice: Number(live.price || 0),
+          unitPrice: getItemEffectivePrice(live),
+          price: Number(live.price || 0),
+          promoEnabled: Boolean(live.promoEnabled),
+          promoPrice: Number(live.promoPrice || 0),
+          originalPrice: Number(live.originalPrice || 0),
+          advanceEnabled: Boolean(live.advanceEnabled),
+          advanceType: String(live.advanceType || "fixed"),
+          advanceValue: Number(live.advanceValue || 0),
           qty: cappedQty,
           maxQty: avail,
           photoDataUrl: live.photoDataUrl || ""
@@ -3215,7 +3876,14 @@
             productId: pid,
             id: pid,
             name: String(prod.name || "Produto").trim(),
-            unitPrice: Number(prod.price || 0),
+            unitPrice: getItemEffectivePrice(prod),
+            price: Number(prod.price || 0),
+            promoEnabled: Boolean(prod.promoEnabled),
+            promoPrice: Number(prod.promoPrice || 0),
+            originalPrice: Number(prod.originalPrice || 0),
+            advanceEnabled: Boolean(prod.advanceEnabled),
+            advanceType: String(prod.advanceType || "fixed"),
+            advanceValue: Number(prod.advanceValue || 0),
             qty: clamped,
             maxQty: maxStock,
             photoDataUrl: prod.photoDataUrl || ""
@@ -3363,6 +4031,13 @@
       title.textContent = String(svc.name || "Serviço").trim();
       body.appendChild(title);
 
+      if (hasItemActivePromo(svc)) {
+        const promoPill = document.createElement("span");
+        promoPill.className = "promo-pill";
+        promoPill.textContent = "Promoção";
+        body.appendChild(promoPill);
+      }
+
       if (desc) {
         const descEl = document.createElement("div");
         descEl.className = "catalog-desc";
@@ -3370,18 +4045,37 @@
         body.appendChild(descEl);
       }
 
+      if (isProfilePixEnabled(profile)) {
+        const advLabel = formatItemAdvanceTag(svc);
+        if (advLabel) {
+          const advPill = document.createElement("span");
+          advPill.className = "catalog-advance-pill";
+          advPill.textContent = advLabel;
+          body.appendChild(advPill);
+        }
+      }
+
       const footer = document.createElement("div");
       footer.className = "catalog-footer";
 
+      const priceStack = document.createElement("div");
+      priceStack.className = "catalog-price-stack";
+      if (hasItemActivePromo(svc)) {
+        const oldPrice = document.createElement("span");
+        oldPrice.className = "catalog-price-old";
+        oldPrice.textContent = formatBRL(getItemRegularPrice(svc));
+        priceStack.appendChild(oldPrice);
+      }
       const price = document.createElement("div");
       price.className = "catalog-price";
-      price.textContent = formatBRL(svc.price);
+      price.textContent = formatBRL(getItemEffectivePrice(svc));
+      priceStack.appendChild(price);
 
       const selectPill = document.createElement("span");
       selectPill.className = "catalog-select-pill";
       selectPill.textContent = isSelected ? "✓ Selecionado" : "Selecionar";
 
-      footer.appendChild(price);
+      footer.appendChild(priceStack);
       footer.appendChild(selectPill);
       body.appendChild(footer);
       card.appendChild(body);
@@ -3550,6 +4244,13 @@
       title.textContent = String(prod.name || "Produto").trim();
       body.appendChild(title);
 
+      if (hasItemActivePromo(prod)) {
+        const promoPill = document.createElement("span");
+        promoPill.className = "promo-pill";
+        promoPill.textContent = "Promoção";
+        body.appendChild(promoPill);
+      }
+
       if (desc) {
         const descEl = document.createElement("div");
         descEl.className = "catalog-desc";
@@ -3557,14 +4258,33 @@
         body.appendChild(descEl);
       }
 
+      if (isProfilePixEnabled(profile)) {
+        const advLabel = formatItemAdvanceTag(prod);
+        if (advLabel) {
+          const advPill = document.createElement("span");
+          advPill.className = "catalog-advance-pill";
+          advPill.textContent = advLabel;
+          body.appendChild(advPill);
+        }
+      }
+
       const footer = document.createElement("div");
       footer.className = "catalog-footer";
 
+      const priceStack = document.createElement("div");
+      priceStack.className = "catalog-price-stack";
+      if (hasItemActivePromo(prod)) {
+        const oldPrice = document.createElement("span");
+        oldPrice.className = "catalog-price-old";
+        oldPrice.textContent = formatBRL(getItemRegularPrice(prod));
+        priceStack.appendChild(oldPrice);
+      }
       const price = document.createElement("div");
       price.className = "catalog-price";
-      price.textContent = formatBRL(prod.price);
+      price.textContent = formatBRL(getItemEffectivePrice(prod));
+      priceStack.appendChild(price);
 
-      footer.appendChild(price);
+      footer.appendChild(priceStack);
       footer.appendChild(createProductQtyControlEl(prod, false));
       body.appendChild(footer);
       card.appendChild(body);
@@ -3757,7 +4477,13 @@
           const metaEl = document.createElement("div");
           metaEl.style.fontSize = "12px";
           metaEl.style.color = "var(--text-soft)";
-          metaEl.textContent = `${Math.max(5, Number(svc.durationMinutes || 30))} min · ${formatBRL(svc.price)}`;
+          const svcEffective = getItemEffectivePrice(svc);
+          const svcAdv = isProfilePixEnabled(profile) ? formatItemAdvanceTag(svc) : "";
+          if (hasItemActivePromo(svc)) {
+            metaEl.textContent = `${Math.max(5, Number(svc.durationMinutes || 30))} min · De ${formatBRL(getItemRegularPrice(svc))} por ${formatBRL(svcEffective)}${svcAdv ? " · " + svcAdv : ""}`;
+          } else {
+            metaEl.textContent = `${Math.max(5, Number(svc.durationMinutes || 30))} min · ${formatBRL(svcEffective)}${svcAdv ? " · " + svcAdv : ""}`;
+          }
           textWrap.appendChild(nameEl);
           textWrap.appendChild(metaEl);
           left.appendChild(textWrap);
@@ -3808,7 +4534,13 @@
         const metaEl = document.createElement("div");
         metaEl.style.fontSize = "12px";
         metaEl.style.color = "var(--text-soft)";
-        metaEl.textContent = `${formatBRL(prod.price)} · ${maxStock} em estoque`;
+        const prodEffective = getItemEffectivePrice(prod);
+        const prodAdv = isProfilePixEnabled(profile) ? formatItemAdvanceTag(prod) : "";
+        if (hasItemActivePromo(prod)) {
+          metaEl.textContent = `De ${formatBRL(getItemRegularPrice(prod))} por ${formatBRL(prodEffective)} · ${maxStock} em estoque${prodAdv ? " · " + prodAdv : ""}`;
+        } else {
+          metaEl.textContent = `${formatBRL(prodEffective)} · ${maxStock} em estoque${prodAdv ? " · " + prodAdv : ""}`;
+        }
         textWrap.appendChild(nameEl);
         textWrap.appendChild(metaEl);
         left.appendChild(textWrap);
@@ -4115,14 +4847,14 @@
         wrap.appendChild(
           createSummaryRow(
             `${String(svc.name || "Serviço").trim()} (${Math.max(5, Number(svc.durationMinutes || 30))} min)`,
-            formatBRL(svc.price)
+            formatBRL(getItemEffectivePrice(svc))
           )
         );
       });
 
       selectedProducts.forEach((prod) => {
         const q = Math.max(1, Math.round(Number(prod.qty || 1)));
-        const unit = Math.max(0, Number(prod.unitPrice ?? prod.price ?? 0));
+        const unit = Math.max(0, Number(prod.unitPrice ?? getItemEffectivePrice(prod)));
         wrap.appendChild(
           createSummaryRow(
             q > 1 ? `${q}× ${prod.name}` : prod.name,
@@ -4175,13 +4907,24 @@
       const totalRow = document.createElement("div");
       totalRow.className = "summary-total-row";
       const tl = document.createElement("span");
-      tl.textContent = "Total estimado";
+      tl.textContent = "Total do pedido";
       const tv = document.createElement("span");
       tv.className = "summary-total-price";
       tv.textContent = formatBRL(grandTotal);
       totalRow.appendChild(tl);
       totalRow.appendChild(tv);
       wrap.appendChild(totalRow);
+
+      const advanceSummary = computeOrderAdvanceSummary(profile, selectedServices, selectedProducts);
+      if (advanceSummary.advanceAmount > 0) {
+        const pixDiv = document.createElement("div");
+        pixDiv.className = "summary-divider";
+        wrap.appendChild(pixDiv);
+        wrap.appendChild(createSummaryRow("Sinal PIX agora", formatBRL(advanceSummary.advanceAmount)));
+        if (advanceSummary.remainingAmount > 0.01) {
+          wrap.appendChild(createSummaryRow("Restante no atendimento", formatBRL(advanceSummary.remainingAmount)));
+        }
+      }
 
       return wrap;
     }
@@ -4246,7 +4989,8 @@
     }
 
     function refreshConfirmationCopyForCurrentMode() {
-      const confirmCopy = getConfirmationCopy(profile, isProductOrderMode());
+      const advSummary = computeOrderAdvanceSummary(profile, selectedServices, selectedProducts);
+      const confirmCopy = getConfirmationCopy(profile, isProductOrderMode(), advSummary);
       if (reviewStepHint) reviewStepHint.textContent = confirmCopy.stepHint;
       if (submitBtn && !isSubmittingBooking) submitBtn.textContent = confirmCopy.submitLabel;
       if (detailsContinueBtn) {
@@ -4446,11 +5190,13 @@
         renderTeamShowcase();
         renderFooterAndGallery();
 
-        const confirmCopy = getConfirmationCopy(profile, isProductOrderMode());
+        const confirmCopy = getConfirmationCopy(
+          profile,
+          isProductOrderMode(),
+          computeOrderAdvanceSummary(profile, selectedServices, selectedProducts)
+        );
         if (reviewStepHint) reviewStepHint.textContent = confirmCopy.stepHint;
         if (submitBtn && !isSubmittingBooking) submitBtn.textContent = confirmCopy.submitLabel;
-        if (successTitleEl) successTitleEl.textContent = confirmCopy.successTitle;
-        if (successSubtitleEl) successSubtitleEl.textContent = confirmCopy.successSubtitle;
 
         if (currentStepKey === "review" || currentStepKey === "details") {
           const { totalDuration } = getServiceTotals(selectedServices);
@@ -4680,7 +5426,8 @@
           }
         }
 
-        const confirmCopy = getConfirmationCopy(profile, nowProductOnly);
+        const advanceSummary = computeOrderAdvanceSummary(profile, selectedServices, selectedProducts);
+        const confirmCopy = getConfirmationCopy(profile, nowProductOnly, advanceSummary);
         submitBtn.textContent = confirmCopy.submittingLabel;
 
         const payload = buildBookingRequestPayload({
@@ -4706,7 +5453,7 @@
         );
 
         let finalConfirmCopy = confirmCopy;
-        if (confirmCopy.isAutoConfirm) {
+        if (confirmCopy.isAutoConfirm && !(payload.advanceAmount > 0)) {
           let apiOutcome = resolveAutoConfirmApiOutcome(0, null, nowProductOnly);
           try {
             const apiResponse = await withTimeout(
@@ -4782,9 +5529,19 @@
         if (successTitleEl) successTitleEl.textContent = finalConfirmCopy.successTitle;
         if (successSubtitleEl) successSubtitleEl.textContent = finalConfirmCopy.successSubtitle;
         successSummaryCard.replaceChildren(buildSummaryDom(true));
+
+        await setupSuccessPixSection(payload, requestDocRef.id);
+
         const waHref = buildWhatsappHref(profile.whatsapp || profile.businessWhatsapp);
         if (waHref) {
-          successWhatsappBtn.href = waHref;
+          if (payload.advanceAmount > 0) {
+            const msg = `Olá! Acabei de enviar minha solicitação (${clientName}) e vou enviar o comprovante do sinal PIX de ${formatBRL(payload.advanceAmount)}.`;
+            successWhatsappBtn.href = `${waHref}?text=${encodeURIComponent(msg)}`;
+            successWhatsappBtn.textContent = "Enviar comprovante no WhatsApp";
+          } else {
+            successWhatsappBtn.href = waHref;
+            successWhatsappBtn.textContent = "Enviar mensagem no WhatsApp";
+          }
           successWhatsappBtn.classList.remove("hidden");
         } else {
           successWhatsappBtn.classList.add("hidden");
@@ -4808,11 +5565,202 @@
       } finally {
         isSubmittingBooking = false;
         submitBtn.disabled = false;
-        submitBtn.textContent = getConfirmationCopy(profile, isProductOrderMode()).submitLabel;
+        submitBtn.textContent = getConfirmationCopy(
+          profile,
+          isProductOrderMode(),
+          computeOrderAdvanceSummary(profile, selectedServices, selectedProducts)
+        ).submitLabel;
+      }
+    });
+
+    function stopPixPolling() {
+      if (pixPollTimer) {
+        clearInterval(pixPollTimer);
+        pixPollTimer = null;
+      }
+    }
+
+    function renderQrOnCanvas(canvasEl, text) {
+      if (!canvasEl) return false;
+      const qr = encodeQrMatrix(text);
+      if (!qr) return false;
+      const ctx = canvasEl.getContext("2d");
+      if (!ctx) return false;
+      const quiet = 2;
+      const totalModules = qr.size + quiet * 2;
+      const dim = 220;
+      canvasEl.width = dim;
+      canvasEl.height = dim;
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, dim, dim);
+      const cell = Math.floor(dim / totalModules);
+      const offset = Math.floor((dim - cell * totalModules) / 2);
+      ctx.fillStyle = "#111116";
+      for (let r = 0; r < qr.size; r++) {
+        for (let c = 0; c < qr.size; c++) {
+          if (qr.modules[r][c] === 1) {
+            ctx.fillRect(offset + (c + quiet) * cell, offset + (r + quiet) * cell, cell, cell);
+          }
+        }
+      }
+      return true;
+    }
+
+    function markSuccessPixAsPaid(paidData) {
+      stopPixPolling();
+      pixStatusBadge.className = "pix-status-pill paid";
+      pixStatusBadge.textContent = "PIX pago!";
+      pixCheckStatusBtn.classList.add("hidden");
+      const autoApproved = paidData && paidData.requestStatus === "aprovado";
+      if (successTitleEl) {
+        successTitleEl.textContent = autoApproved
+          ? "PIX confirmado · Agendamento aprovado!"
+          : "Sinal PIX confirmado!";
+      }
+      if (successSubtitleEl) {
+        successSubtitleEl.textContent = autoApproved
+          ? "Pagamento recebido e horário confirmado automaticamente na agenda."
+          : "Pagamento recebido com sucesso! O estabelecimento concluirá a confirmação.";
+      }
+      pixPaymentNote.textContent = "Pagamento PIX identificado e registrado automaticamente.";
+    }
+
+    async function checkPixPaymentStatusNow(requestId) {
+      if (!requestId || !slug) return false;
+      try {
+        const res = await withTimeout(
+          fetch("/api/pix-payment", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "status", slug, requestId })
+          }),
+          10000,
+          "Tempo limite ao verificar PIX."
+        );
+        const data = await res.json().catch(() => null);
+        if (data && data.pixStatus === "paid") {
+          markSuccessPixAsPaid(data);
+          return true;
+        }
+      } catch (_) {
+        // ignore transient polling failure
+      }
+      return false;
+    }
+
+    async function setupSuccessPixSection(payload, requestId) {
+      stopPixPolling();
+      currentPixQrCode = "";
+      currentPixRequestId = requestId || "";
+
+      const advAmount = Number(payload?.advanceAmount || 0);
+      if (!(advAmount > 0)) {
+        pixPaymentSection.classList.add("hidden");
+        return;
+      }
+
+      pixPaymentSection.classList.remove("hidden");
+      pixStatusBadge.className = "pix-status-pill awaiting";
+      pixStatusBadge.textContent = "Aguardando PIX";
+      pixPaymentAmountLine.textContent = `Valor do sinal: ${formatBRL(advAmount)}`;
+      pixCopyBtn.textContent = "Copiar código PIX";
+
+      let resolvedCode = "";
+      let isMpActive = false;
+
+      if (payload.pixMode === "mercadopago" && requestId) {
+        pixPaymentTitle.textContent = "Pague com PIX (Mercado Pago)";
+        pixCodeBox.textContent = "Gerando código PIX...";
+        pixCheckStatusBtn.classList.remove("hidden");
+        try {
+          const mpRes = await withTimeout(
+            fetch("/api/pix-payment", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "create", slug, requestId })
+            }),
+            12000,
+            "Tempo limite ao gerar PIX."
+          );
+          const mpData = await mpRes.json().catch(() => null);
+          if (mpRes.ok && mpData && mpData.pixStatus === "paid") {
+            markSuccessPixAsPaid(mpData);
+            pixQrWrap.classList.add("hidden");
+            return;
+          }
+          if (mpRes.ok && mpData && mpData.qrCode) {
+            resolvedCode = String(mpData.qrCode);
+            isMpActive = true;
+            pixPaymentNote.textContent = "Assim que o PIX for pago no app do seu banco, esta página atualiza automaticamente.";
+            let pollCount = 0;
+            pixPollTimer = setInterval(async () => {
+              pollCount += 1;
+              if (pollCount > 75 || successBox.classList.contains("hidden")) {
+                stopPixPolling();
+                return;
+              }
+              await checkPixPaymentStatusNow(requestId);
+            }, 4000);
+          }
+        } catch (_) {
+          // fallback below if manual key exists
+        }
+      }
+
+      if (!resolvedCode && profile && profile.pixKey) {
+        pixPaymentTitle.textContent = "Pague com PIX (Chave do estabelecimento)";
+        pixCheckStatusBtn.classList.add("hidden");
+        resolvedCode = generatePixBrCode({
+          pixKey: profile.pixKey,
+          merchantName: profile.pixRecipientName || profile.businessName || "MARQEI",
+          merchantCity: profile.pixCity || "SAO PAULO",
+          amount: advAmount,
+          txId: (requestId || "MARQEI").slice(0, 12)
+        });
+        pixPaymentNote.textContent = "Escaneie o QR Code ou copie o código PIX Copia e Cola acima. Depois, envie o comprovante no WhatsApp abaixo.";
+      } else if (!resolvedCode && !isMpActive) {
+        pixPaymentTitle.textContent = "PIX temporariamente indisponível";
+        pixQrWrap.classList.add("hidden");
+        pixCheckStatusBtn.classList.add("hidden");
+        pixCodeBox.textContent = "Não foi possível gerar o código automático agora. Envie mensagem no WhatsApp abaixo para concluir o pagamento do sinal.";
+        pixPaymentNote.textContent = "";
+        return;
+      }
+
+      currentPixQrCode = resolvedCode;
+      pixCodeBox.textContent = resolvedCode;
+      const renderedQr = renderQrOnCanvas(pixQrCanvas, resolvedCode);
+      pixQrWrap.classList.toggle("hidden", !renderedQr);
+    }
+
+    pixCopyBtn.addEventListener("click", async () => {
+      if (!currentPixQrCode) return;
+      try {
+        await navigator.clipboard.writeText(currentPixQrCode);
+        pixCopyBtn.textContent = "Código PIX copiado! ✓";
+        setTimeout(() => {
+          pixCopyBtn.textContent = "Copiar código PIX";
+        }, 2500);
+      } catch (_) {
+        pixPaymentNote.textContent = "Selecione e copie o código PIX na caixa acima.";
+      }
+    });
+
+    pixCheckStatusBtn.addEventListener("click", async () => {
+      if (!currentPixRequestId) return;
+      pixCheckStatusBtn.disabled = true;
+      pixCheckStatusBtn.textContent = "Verificando...";
+      const paid = await checkPixPaymentStatusNow(currentPixRequestId);
+      pixCheckStatusBtn.disabled = false;
+      pixCheckStatusBtn.textContent = "Já paguei, verificar agora";
+      if (!paid) {
+        pixPaymentNote.textContent = "Pagamento ainda não identificado pelo Mercado Pago. Aguarde alguns segundos e tente novamente.";
       }
     });
 
     newRequestBtn.addEventListener("click", () => {
+      stopPixPolling();
+      pixPaymentSection.classList.add("hidden");
       successBox.classList.add("hidden");
       bookingFlow.classList.remove("hidden");
       stepPanelReview.reset();

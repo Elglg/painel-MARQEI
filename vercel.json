@@ -7,6 +7,9 @@
   "functions": {
     "api/auto-confirm.js": {
       "includeFiles": "functions/**"
+    },
+    "api/pix-payment.js": {
+      "includeFiles": "functions/**"
     }
   },
   "rewrites": [

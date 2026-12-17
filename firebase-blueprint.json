@@ -83,7 +83,12 @@
         "durationMinutes": { "type": "integer", "description": "Default duration in minutes" },
         "description": { "type": "string", "description": "Optional public catalog description" },
         "category": { "type": "string", "description": "Optional service category" },
-        "photoBase64": { "type": "string", "description": "Optional compressed thumbnail Base64" }
+        "photoBase64": { "type": "string", "description": "Optional compressed thumbnail Base64" },
+        "promoEnabled": { "type": "boolean", "description": "Whether promotional price is active" },
+        "promoPrice": { "type": "number", "description": "Discounted promotional price in BRL" },
+        "advanceEnabled": { "type": "boolean", "description": "Whether PIX advance deposit is required" },
+        "advanceType": { "type": "string", "enum": ["fixed", "percent"], "description": "Fixed amount or percentage deposit" },
+        "advanceValue": { "type": "number", "description": "Deposit value in BRL or percentage 1-100" }
       },
       "required": ["name", "price"]
     },
@@ -102,6 +107,11 @@
         "description": { "type": "string", "description": "Optional retail product description" },
         "showInBooking": { "type": "boolean", "description": "Whether visible on the public booking storefront when in stock" },
         "photoBase64": { "type": "string", "description": "Optional compressed thumbnail Base64" },
+        "promoEnabled": { "type": "boolean", "description": "Whether promotional price is active" },
+        "promoPrice": { "type": "number", "description": "Discounted promotional price in BRL" },
+        "advanceEnabled": { "type": "boolean", "description": "Whether PIX advance deposit is required" },
+        "advanceType": { "type": "string", "enum": ["fixed", "percent"], "description": "Fixed amount or percentage deposit" },
+        "advanceValue": { "type": "number", "description": "Deposit value in BRL or percentage 1-100" },
         "updatedAt": { "type": "integer", "description": "Last update timestamp ms" },
         "unit": { "type": "string", "description": "Unit of measurement" }
       },
@@ -141,6 +151,13 @@
         "businessWhatsapp": { "type": "string", "description": "Optional public contact WhatsApp" },
         "businessInstagram": { "type": "string", "description": "Optional public Instagram handle or URL" },
         "galleryPhotosJson": { "type": "string", "description": "JSON array of compressed gallery Base64 images (max 4)" },
+        "pixEnabled": { "type": "boolean", "description": "Whether advance PIX payment is enabled on booking page" },
+        "pixMode": { "type": "string", "enum": ["manual", "mercadopago"], "description": "Manual PIX key or automatic Mercado Pago integration" },
+        "pixKeyType": { "type": "string", "description": "Manual PIX key type" },
+        "pixKey": { "type": "string", "description": "Manual PIX key for direct transfer" },
+        "pixRecipientName": { "type": "string", "description": "Manual PIX recipient display name" },
+        "pixCity": { "type": "string", "description": "Manual PIX city for BR Code" },
+        "pixAutoConfigured": { "type": "boolean", "description": "Whether owner has connected Mercado Pago token in private integrations doc" },
         "updatedAt": { "type": "integer", "description": "Last update timestamp ms" }
       },
       "required": ["businessName"]
@@ -253,6 +270,13 @@
         "whatsapp": { "type": "string", "description": "Optional public WhatsApp number" },
         "instagram": { "type": "string", "description": "Optional public Instagram handle or link" },
         "galleryPhotos": { "type": "array", "description": "Optional list of up to 4 space gallery data URLs" },
+        "pixEnabled": { "type": "boolean", "description": "Whether advance PIX payment is active for items configured with deposit" },
+        "pixMode": { "type": "string", "enum": ["manual", "mercadopago"], "description": "Public PIX collection mode" },
+        "pixAutoEnabled": { "type": "boolean", "description": "Whether server-side Mercado Pago payment creation is configured" },
+        "pixKeyType": { "type": "string", "description": "Manual PIX key type" },
+        "pixKey": { "type": "string", "description": "Manual PIX key for BR Code" },
+        "pixRecipientName": { "type": "string", "description": "Manual PIX beneficiary name" },
+        "pixCity": { "type": "string", "description": "Manual PIX city" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update" }
       },
       "required": ["slug", "ownerUid", "enabled", "businessName", "businessSubtitle", "workingDays", "startHour", "endHour", "slotStepMinutes", "minAdvanceHours", "maxDaysAhead", "services", "busySlots", "updatedAt"]
@@ -275,6 +299,12 @@
         "products": { "type": "array", "description": "Optional list of selected retail products (productId, name, unitPrice, qty)" },
         "productsTotal": { "type": "number", "description": "Subtotal of selected retail products in BRL" },
         "stockDeducted": { "type": "boolean", "description": "Whether product stock has been deducted upon confirmation" },
+        "advanceAmount": { "type": "number", "description": "Total advance PIX deposit expected in BRL" },
+        "pixMode": { "type": "string", "description": "PIX payment mode used for the request" },
+        "pixStatus": { "type": "string", "enum": ["", "awaiting_payment", "paid"], "description": "Advance PIX payment status" },
+        "pixPaidAmount": { "type": "number", "description": "Confirmed PIX deposit amount paid in BRL" },
+        "mpPaymentId": { "type": "string", "description": "Mercado Pago payment ID verified server-side" },
+        "pixPaidAt": { "type": "integer", "description": "Epoch timestamp ms when PIX deposit was confirmed" },
         "date": { "type": "string", "description": "Requested date in YYYY-MM-DD (empty for standalone product orders)" },
         "time": { "type": "string", "description": "Requested start time in HH:mm (empty for standalone product orders)" },
         "notes": { "type": "string", "description": "Optional client notes" },
@@ -290,6 +320,17 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last status change" }
       },
       "required": ["slug", "ownerUid", "clientName", "clientPhone", "status", "createdAt"]
+    },
+    "IntegrationSecret": {
+      "title": "IntegrationSecret",
+      "description": "Owner-only payment gateway credentials isolated from staff and public reads",
+      "type": "object",
+      "properties": {
+        "accessToken": { "type": "string", "description": "Mercado Pago Access Token kept strictly owner-only and server-only" },
+        "configured": { "type": "boolean", "description": "Whether token is configured" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
+      },
+      "required": ["configured"]
     }
   },
   "firestore": {
@@ -332,6 +373,10 @@
     "/users/{userId}/professionals/{professionalId}": {
       "schema": "Professional",
       "description": "Team professional records for Plano Business accounts"
+    },
+    "/users/{userId}/integrations/{integrationId}": {
+      "schema": "IntegrationSecret",
+      "description": "Owner-only payment integration credentials"
     },
     "/public_booking/{slug}": {
       "schema": "PublicBookingProfile",

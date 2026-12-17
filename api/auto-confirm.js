@@ -252,6 +252,14 @@ function createAutoConfirmHandler({
         });
       }
 
+      if (result.action === "skipped_awaiting_pix") {
+        return res.status(200).json({
+          ok: true,
+          status: "awaiting_pix",
+          expectedAdvanceAmount: result.expectedAdvanceAmount || 0,
+        });
+      }
+
       if (
         result.action === "skipped_manual_mode" ||
         result.action === "skipped_not_business_plan"

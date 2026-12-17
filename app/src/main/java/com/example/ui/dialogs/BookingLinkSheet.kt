@@ -25,15 +25,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Pix
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,6 +71,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -133,7 +140,29 @@ fun BookingLinkSheet(
         baseUrl: String,
         autoConfirmOnlineBooking: Boolean,
         closeOnSuccess: Boolean
-    ) -> Unit)? = null
+    ) -> Unit)? = null,
+    onSaveConfigWithPix: ((
+        enabled: Boolean,
+        slug: String,
+        workingDays: List<Int>,
+        startHour: String,
+        endHour: String,
+        dayHoursJson: String,
+        slotStepMinutes: Int,
+        minAdvanceHours: Int,
+        maxDaysAhead: Int,
+        baseUrl: String,
+        autoConfirmOnlineBooking: Boolean,
+        pixEnabled: Boolean,
+        pixMode: String,
+        pixKeyType: String,
+        pixKey: String,
+        pixRecipientName: String,
+        pixCity: String,
+        closeOnSuccess: Boolean
+    ) -> Unit)? = null,
+    onSaveMercadoPagoToken: ((accessToken: String, onComplete: (Boolean) -> Unit) -> Unit)? = null,
+    onClearMercadoPagoToken: (((Boolean) -> Unit) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -166,6 +195,24 @@ fun BookingLinkSheet(
     var maxDaysAhead by remember(settings.bookingMaxDaysAhead) { mutableIntStateOf(settings.bookingMaxDaysAhead) }
     var baseUrl by remember(settings.bookingBaseUrl) { mutableStateOf(settings.bookingBaseUrl) }
     var showAdvancedHost by remember { mutableStateOf(settings.bookingBaseUrl.isNotBlank()) }
+    var pixEnabled by remember(settings.pixEnabled) { mutableStateOf(settings.pixEnabled) }
+    var pixMode by remember(settings.pixMode) {
+        mutableStateOf(
+            if (settings.pixMode == AppSettings.PIX_MODE_MERCADOPAGO) {
+                AppSettings.PIX_MODE_MERCADOPAGO
+            } else {
+                AppSettings.PIX_MODE_MANUAL
+            }
+        )
+    }
+    var pixKeyType by remember(settings.pixKeyType) {
+        mutableStateOf(settings.pixKeyType.ifBlank { "cpf" })
+    }
+    var pixKey by remember(settings.pixKey) { mutableStateOf(settings.pixKey) }
+    var pixRecipientName by remember(settings.pixRecipientName) { mutableStateOf(settings.pixRecipientName) }
+    var pixCity by remember(settings.pixCity) { mutableStateOf(settings.pixCity) }
+    var mpTokenInput by remember { mutableStateOf("") }
+    var mpTokenVisible by remember { mutableStateOf(false) }
 
     val sanitizedPreviewSlug = remember(slugText) { BookingLinkUtils.sanitizeSlug(slugText) }
     val slugValid = remember(sanitizedPreviewSlug) { BookingLinkUtils.isValidSlug(sanitizedPreviewSlug) }
@@ -437,6 +484,295 @@ fun BookingLinkSheet(
                     color = TextSoft,
                     lineHeight = 16.sp
                 )
+            }
+
+            // Pagamento Antecipado (PIX) Card
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("booking_pix_card"),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (pixEnabled) GreenSoft.copy(alpha = 0.55f) else Color(0xFFF6F6F8)
+                ),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (pixEnabled) GreenSuccess.copy(alpha = 0.45f) else AppBorder
+                )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Pix,
+                                contentDescription = "Pagamento antecipado via PIX",
+                                tint = if (pixEnabled) GreenSuccess else OrangeDeep,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "Pagamento Antecipado (PIX)",
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (pixEnabled) GreenSuccess else TextPrimary
+                                )
+                                Text(
+                                    text = "Sinal na reserva para reduzir faltas (sem taxa do app)",
+                                    fontSize = 11.5.sp,
+                                    color = TextSoft
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = pixEnabled,
+                            onCheckedChange = { pixEnabled = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = GreenSuccess,
+                                uncheckedThumbColor = Color.White,
+                                uncheckedTrackColor = Color(0xFFB5B5C0)
+                            ),
+                            modifier = Modifier.testTag("booking_pix_enabled_toggle")
+                        )
+                    }
+
+                    if (pixEnabled) {
+                        Text(
+                            text = "Você escolhe se o PIX vai direto para sua chave manual ou via Mercado Pago automático (usando seu próprio token, sem custos extras no app).",
+                            fontSize = 11.5.sp,
+                            color = TextSoft,
+                            lineHeight = 16.sp
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SelectOptionChip(
+                                label = "Manual (Chave PIX)",
+                                selected = pixMode == AppSettings.PIX_MODE_MANUAL,
+                                onClick = { pixMode = AppSettings.PIX_MODE_MANUAL },
+                                testTag = "booking_pix_mode_manual",
+                                modifier = Modifier.weight(1f)
+                            )
+                            SelectOptionChip(
+                                label = "Automático (MP)",
+                                selected = pixMode == AppSettings.PIX_MODE_MERCADOPAGO,
+                                onClick = { pixMode = AppSettings.PIX_MODE_MERCADOPAGO },
+                                testTag = "booking_pix_mode_mp",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        if (pixMode == AppSettings.PIX_MODE_MANUAL) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Tipo da chave PIX",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(
+                                        "cpf" to "CPF/CNPJ",
+                                        "telefone" to "Celular",
+                                        "email" to "E-mail",
+                                        "aleatoria" to "Aleatória"
+                                    ).forEach { (keyTypeVal, keyTypeLabel) ->
+                                        SelectOptionChip(
+                                            label = keyTypeLabel,
+                                            selected = pixKeyType == keyTypeVal,
+                                            onClick = { pixKeyType = keyTypeVal },
+                                            testTag = "booking_pix_key_type_$keyTypeVal"
+                                        )
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = pixKey,
+                                    onValueChange = { pixKey = it.take(120) },
+                                    label = { Text("Sua chave PIX") },
+                                    placeholder = { Text("Ex: 000.000.000-00 ou e-mail") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = when (pixKeyType) {
+                                            "telefone" -> KeyboardType.Phone
+                                            "email" -> KeyboardType.Email
+                                            else -> KeyboardType.Text
+                                        }
+                                    ),
+                                    colors = fieldColors,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("booking_pix_key_input")
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = pixRecipientName,
+                                        onValueChange = { pixRecipientName = it.take(40) },
+                                        label = { Text("Nome recebedor") },
+                                        placeholder = { Text(settings.businessName.take(25)) },
+                                        singleLine = true,
+                                        colors = fieldColors,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("booking_pix_recipient_input")
+                                    )
+                                    OutlinedTextField(
+                                        value = pixCity,
+                                        onValueChange = { pixCity = it.take(30) },
+                                        label = { Text("Cidade") },
+                                        placeholder = { Text("São Paulo") },
+                                        singleLine = true,
+                                        colors = fieldColors,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("booking_pix_city_input")
+                                    )
+                                }
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Cole seu Access Token de produção do Mercado Pago. O valor cai direto na sua conta e o agendamento é confirmado automaticamente após o pagamento.",
+                                    fontSize = 11.5.sp,
+                                    color = TextSoft,
+                                    lineHeight = 16.sp
+                                )
+                                if (settings.pixAutoConfigured) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color.White)
+                                            .border(1.dp, GreenSuccess.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                                            .testTag("booking_mp_connected_badge"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Mercado Pago conectado",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = GreenSuccess
+                                        )
+                                        if (onClearMercadoPagoToken != null) {
+                                            TextButton(
+                                                onClick = { onClearMercadoPagoToken {} },
+                                                enabled = !isSaving,
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("booking_mp_clear_button")
+                                            ) {
+                                                Text(
+                                                    text = "Desconectar",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFFC62828)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = mpTokenInput,
+                                    onValueChange = { mpTokenInput = it.trim().take(240) },
+                                    label = {
+                                        Text(
+                                            if (settings.pixAutoConfigured) {
+                                                "Substituir Access Token (opcional)"
+                                            } else {
+                                                "Access Token do Mercado Pago"
+                                            }
+                                        )
+                                    },
+                                    placeholder = { Text("APP_USR-...") },
+                                    singleLine = true,
+                                    visualTransformation = if (mpTokenVisible) {
+                                        VisualTransformation.None
+                                    } else {
+                                        PasswordVisualTransformation()
+                                    },
+                                    trailingIcon = {
+                                        IconButton(
+                                            onClick = { mpTokenVisible = !mpTokenVisible },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (mpTokenVisible) {
+                                                    Icons.Default.VisibilityOff
+                                                } else {
+                                                    Icons.Default.Visibility
+                                                },
+                                                contentDescription = if (mpTokenVisible) "Ocultar token" else "Mostrar token",
+                                                tint = TextSoft
+                                            )
+                                        }
+                                    },
+                                    colors = fieldColors,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("booking_mp_token_input")
+                                )
+
+                                if (onSaveMercadoPagoToken != null) {
+                                    Button(
+                                        onClick = {
+                                            val cleanToken = mpTokenInput.trim()
+                                            if (cleanToken.isBlank()) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Cole o Access Token do Mercado Pago primeiro",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                                return@Button
+                                            }
+                                            onSaveMercadoPagoToken(cleanToken) { ok ->
+                                                if (ok) {
+                                                    mpTokenInput = ""
+                                                }
+                                            }
+                                        },
+                                        enabled = !isSaving && mpTokenInput.isNotBlank(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("booking_mp_connect_button"),
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = GreenSuccess)
+                                    ) {
+                                        Text(
+                                            text = if (settings.pixAutoConfigured) "Atualizar token" else "Conectar Mercado Pago",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             if (onCustomizeStorefront != null) {
@@ -1076,6 +1412,14 @@ fun BookingLinkSheet(
 
             Button(
                 onClick = {
+                    if (pixEnabled && pixMode == AppSettings.PIX_MODE_MANUAL && pixKey.trim().isEmpty()) {
+                        Toast.makeText(
+                            context,
+                            "Informe sua chave PIX para ativar o pagamento antecipado manual.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@Button
+                    }
                     val customObj = org.json.JSONObject()
                     workingDays.filter { it in 1..7 }.sorted().forEach { dayNum ->
                         val pair = dayDrafts[dayNum]
@@ -1088,7 +1432,28 @@ fun BookingLinkSheet(
                         }
                     }
                     val encodedCustomDayHours = if (customObj.length() > 0) customObj.toString() else ""
-                    if (onSaveConfigFull != null) {
+                    if (onSaveConfigWithPix != null) {
+                        onSaveConfigWithPix(
+                            enabled,
+                            slugText,
+                            workingDays,
+                            startHour,
+                            endHour,
+                            encodedCustomDayHours,
+                            slotStepMinutes,
+                            minAdvanceHours,
+                            maxDaysAhead,
+                            baseUrl,
+                            autoConfirmOnlineBooking,
+                            pixEnabled,
+                            pixMode,
+                            pixKeyType,
+                            pixKey.trim(),
+                            pixRecipientName.trim(),
+                            pixCity.trim(),
+                            true
+                        )
+                    } else if (onSaveConfigFull != null) {
                         onSaveConfigFull(
                             enabled,
                             slugText,

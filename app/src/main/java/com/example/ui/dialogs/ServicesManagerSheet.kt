@@ -40,18 +40,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.ServiceItem
+import com.example.ui.components.AdvanceDepositPill
+import com.example.ui.components.PromoBadgePill
 import com.example.ui.screens.EmptyBox
 import com.example.ui.screens.formatMoney
 import com.example.ui.theme.AppBorder
+import com.example.ui.theme.GreenSuccess
 import com.example.ui.theme.OrangeDeep
 import com.example.ui.theme.OrangePrimary
 import com.example.ui.theme.OrangeSoft
 import com.example.ui.theme.RedDanger
-import com.example.ui.theme.RedSoft
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSoft
 
@@ -157,15 +160,27 @@ fun ServicesManagerSheet(
 
                                 Spacer(modifier = Modifier.width(12.dp))
 
-                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text(
-                                        text = service.name,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        color = TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                Column(
+                                    modifier = Modifier.weight(1f).padding(end = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = service.name,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (service.hasActivePromo()) {
+                                            PromoBadgePill()
+                                        }
+                                    }
                                     val durationLabel = if (service.durationMinutes >= 60) {
                                         val h = service.durationMinutes / 60
                                         val m = service.durationMinutes % 60
@@ -173,20 +188,37 @@ fun ServicesManagerSheet(
                                     } else {
                                         "${service.durationMinutes} min"
                                     }
-                                    Text(
-                                        text = "${formatMoney(service.price)} · $durationLabel",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = OrangeDeep,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (service.hasActivePromo()) {
+                                            Text(
+                                                text = formatMoney(service.price),
+                                                fontSize = 11.5.sp,
+                                                color = TextSoft,
+                                                textDecoration = TextDecoration.LineThrough
+                                            )
+                                        }
+                                        Text(
+                                            text = "${formatMoney(service.effectivePrice())} · $durationLabel",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (service.hasActivePromo()) GreenSuccess else OrangeDeep,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    val advLabel = service.formatAdvanceLabel()
+                                    if (advLabel.isNotBlank()) {
+                                        AdvanceDepositPill(label = advLabel)
+                                    }
                                 }
 
                                 // Edit button
                                 IconButton(
                                     onClick = { onEditService(service) },
-                                    modifier = Modifier.size(34.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Edit,
@@ -199,7 +231,7 @@ fun ServicesManagerSheet(
                                 // Delete button
                                 IconButton(
                                     onClick = { onDeleteService(service.id) },
-                                    modifier = Modifier.size(34.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Delete,

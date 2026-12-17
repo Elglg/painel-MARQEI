@@ -14,7 +14,7 @@ const endIdx = htmlContent.indexOf(endMarker);
 assert.ok(startIdx !== -1 && endIdx > startIdx, "PURE_BOOKING_CORE markers must exist in index.html");
 
 const coreSource = htmlContent.slice(startIdx, endIdx + endMarker.length);
-const context = { setTimeout, clearTimeout };
+const context = { setTimeout, clearTimeout, TextEncoder };
 vm.createContext(context);
 vm.runInContext(
   `${coreSource}
@@ -55,7 +55,17 @@ vm.runInContext(
     buildBookingRequestPayload,
     getConfirmationCopy,
     resolveAutoConfirmApiOutcome,
-    withTimeout
+    withTimeout,
+    hasItemActivePromo,
+    getItemRegularPrice,
+    getItemEffectivePrice,
+    computeItemDeposit,
+    formatItemAdvanceTag,
+    isProfilePixEnabled,
+    resolveProfilePixMode,
+    computeOrderAdvanceSummary,
+    generatePixBrCode,
+    encodeQrMatrix
   };`,
   context
 );
@@ -515,5 +525,230 @@ test("Standalone product_order skips professional and datetime steps, builds val
   }, true);
   assert.equal(stockConflict.outcome, "stock_conflict");
   assert.equal(stockConflict.message, "Estoque insuficiente para Óleo de Cutícula");
+});
+
+test("Promo pricing supports Firestore published fields and raw fields, ignores invalid promo, and updates totals", () => {
+  const publishedPromoSvc = {
+    id: "s1",
+    name: "Progressiva",
+    price: 120,
+    promoEnabled: true,
+    promoPrice: 120,
+    originalPrice: 180,
+    durationMinutes: 90
+  };
+  assert.equal(core.hasItemActivePromo(publishedPromoSvc), true);
+  assert.equal(core.getItemRegularPrice(publishedPromoSvc), 180);
+  assert.equal(core.getItemEffectivePrice(publishedPromoSvc), 120);
+
+  const rawPromoProd = {
+    id: "p1",
+    name: "Sérum Capilar",
+    price: 90,
+    promoEnabled: true,
+    promoPrice: 65,
+    qty: 5
+  };
+  assert.equal(core.hasItemActivePromo(rawPromoProd), true);
+  assert.equal(core.getItemRegularPrice(rawPromoProd), 90);
+  assert.equal(core.getItemEffectivePrice(rawPromoProd), 65);
+
+  const invalidPromo = { id: "s2", name: "Corte", price: 60, promoEnabled: true, promoPrice: 75, durationMinutes: 30 };
+  assert.equal(core.hasItemActivePromo(invalidPromo), false);
+  assert.equal(core.getItemEffectivePrice(invalidPromo), 60);
+
+  const disabledPromo = { id: "s3", name: "Escova", price: 50, promoEnabled: false, promoPrice: 30, durationMinutes: 30 };
+  assert.equal(core.hasItemActivePromo(disabledPromo), false);
+  assert.equal(core.getItemEffectivePrice(disabledPromo), 50);
+
+  const svcTotals = core.getServiceTotals([publishedPromoSvc, invalidPromo]);
+  assert.equal(svcTotals.totalPrice, 180);
+
+  const onlineProducts = core.getOnlineProducts({ products: [rawPromoProd] });
+  assert.equal(onlineProducts.length, 1);
+  const cartTotals = core.getProductCartTotals([
+    { productId: "p1", name: rawPromoProd.name, unitPrice: core.getItemEffectivePrice(rawPromoProd), qty: 2 }
+  ]);
+  assert.equal(cartTotals.totalPrice, 130);
+});
+
+test("Advance PIX deposit calculates fixed and percent across services and products, caps at grandTotal, and respects pixEnabled", () => {
+  const svcPercent = {
+    id: "s1",
+    name: "Combo Unhas",
+    price: 80,
+    promoEnabled: true,
+    promoPrice: 80,
+    originalPrice: 100,
+    durationMinutes: 60,
+    advanceEnabled: true,
+    advanceType: "percent",
+    advanceValue: 30
+  };
+  const prodFixed = {
+    id: "p1",
+    name: "Kit Cutícula",
+    price: 40,
+    qty: 3,
+    advanceEnabled: true,
+    advanceType: "fixed",
+    advanceValue: 15
+  };
+
+  assert.equal(core.computeItemDeposit(svcPercent), 24);
+  assert.equal(core.computeItemDeposit(prodFixed), 15);
+  assert.ok(core.formatItemAdvanceTag(svcPercent).includes("30%"));
+
+  const manualProfile = {
+    ownerUid: "u1",
+    pixEnabled: true,
+    pixMode: "manual",
+    pixKey: "contato@studio.com.br",
+    products: [prodFixed]
+  };
+  const summary = core.computeOrderAdvanceSummary(
+    manualProfile,
+    [svcPercent],
+    [{ productId: "p1", name: "Kit Cutícula", unitPrice: 40, qty: 2 }]
+  );
+  // 24 (service) + 15*2 (2 products) = 54 out of 160 total
+  assert.equal(summary.pixEnabled, true);
+  assert.equal(summary.pixMode, "manual");
+  assert.equal(summary.grandTotal, 160);
+  assert.equal(summary.advanceAmount, 54);
+  assert.equal(summary.remainingAmount, 106);
+
+  // Capped at grandTotal when fixed deposit exceeds price
+  const overCapSvc = { id: "s2", name: "Sobrancelha", price: 35, durationMinutes: 20, advanceEnabled: true, advanceType: "fixed", advanceValue: 80 };
+  const capSummary = core.computeOrderAdvanceSummary(manualProfile, [overCapSvc], []);
+  assert.equal(capSummary.advanceAmount, 35);
+  assert.equal(capSummary.remainingAmount, 0);
+
+  // Disabled when pixEnabled is false or pixKey empty in manual mode
+  assert.equal(core.computeOrderAdvanceSummary({ ...manualProfile, pixEnabled: false }, [svcPercent], []).advanceAmount, 0);
+  assert.equal(core.computeOrderAdvanceSummary({ ...manualProfile, pixKey: "   " }, [svcPercent], []).advanceAmount, 0);
+
+  // Mercado Pago mode active only when pixAutoEnabled is true
+  const mpProfile = { ownerUid: "u1", pixEnabled: true, pixMode: "mercadopago", pixAutoEnabled: true, products: [prodFixed] };
+  assert.equal(core.resolveProfilePixMode(mpProfile), "mercadopago");
+  assert.equal(core.computeOrderAdvanceSummary(mpProfile, [svcPercent], []).pixMode, "mercadopago");
+  assert.equal(core.isProfilePixEnabled({ pixEnabled: true, pixMode: "mercadopago", pixAutoEnabled: false, pixKey: "" }), false);
+});
+
+test("buildBookingRequestPayload attaches advanceAmount, pixMode, and pixStatus only when deposit > 0", () => {
+  const manualProfile = {
+    ownerUid: "uid_pix",
+    pixEnabled: true,
+    pixMode: "manual",
+    pixKey: "11999887766",
+    autoConfirmOnlineBooking: true,
+    products: [{ id: "p1", name: "Creme", price: 50, qty: 4, advanceEnabled: true, advanceType: "percent", advanceValue: 50 }]
+  };
+
+  const svcWithDeposit = {
+    id: "s1",
+    name: "Design",
+    price: 70,
+    promoEnabled: true,
+    promoPrice: 50,
+    originalPrice: 70,
+    durationMinutes: 40,
+    advanceEnabled: true,
+    advanceType: "fixed",
+    advanceValue: 20
+  };
+
+  const svcBooking = core.buildBookingRequestPayload({
+    slug: "studio-pix",
+    profile: manualProfile,
+    selectedServices: [svcWithDeposit],
+    selectedProfessional: null,
+    selectedDate: "2026-12-22",
+    selectedTime: "10:00",
+    clientName: "Mariana",
+    clientPhone: "(11) 99988-7766",
+    notes: "",
+    createdAtValue: "SERVER_TS",
+    updatedAtValue: "SERVER_TS"
+  });
+  assert.equal(svcBooking.servicePrice, 50);
+  assert.equal(svcBooking.advanceAmount, 20);
+  assert.equal(svcBooking.pixMode, "manual");
+  assert.equal(svcBooking.pixStatus, "awaiting_payment");
+
+  const prodOrder = core.buildBookingRequestPayload({
+    slug: "studio-pix",
+    profile: manualProfile,
+    selectedServices: [],
+    selectedProducts: [{ productId: "p1", name: "Creme", unitPrice: 50, qty: 1 }],
+    clientName: "Mariana",
+    clientPhone: "(11) 99988-7766",
+    notes: "",
+    createdAtValue: "SERVER_TS",
+    updatedAtValue: "SERVER_TS"
+  });
+  assert.equal(prodOrder.requestType, "product_order");
+  assert.equal(prodOrder.advanceAmount, 25);
+  assert.equal(prodOrder.pixStatus, "awaiting_payment");
+
+  // Confirmation copy forces requiresAdvancePix & does not claim autoConfirm before payment
+  const advSummary = core.computeOrderAdvanceSummary(manualProfile, [svcWithDeposit], []);
+  const copyWithAdv = core.getConfirmationCopy(manualProfile, false, advSummary);
+  assert.equal(copyWithAdv.requiresAdvancePix, true);
+  assert.equal(copyWithAdv.isAutoConfirm, false);
+
+  // Without deposit fields stay omitted
+  const noDepBooking = core.buildBookingRequestPayload({
+    slug: "studio-pix",
+    profile: manualProfile,
+    selectedServices: [{ id: "s2", name: "Corte", price: 60, durationMinutes: 30, advanceEnabled: false }],
+    selectedDate: "2026-12-22",
+    selectedTime: "11:00",
+    clientName: "Mariana",
+    clientPhone: "(11) 99988-7766",
+    createdAtValue: "SERVER_TS",
+    updatedAtValue: "SERVER_TS"
+  });
+  assert.equal("advanceAmount" in noDepBooking, false);
+  assert.equal("pixStatus" in noDepBooking, false);
+});
+
+test("generatePixBrCode and encodeQrMatrix generate valid EMVCo PIX BR Code and intact QR finder patterns", () => {
+  const brCode = core.generatePixBrCode({
+    pixKey: "contato@studiomarqei.com.br",
+    merchantName: "Studio Marqei Beleza",
+    merchantCity: "São Paulo",
+    amount: 45.5,
+    txId: "REQ123"
+  });
+  assert.ok(brCode.startsWith("000201"), "BR Code must start with payload format indicator");
+  assert.ok(brCode.includes("br.gov.bcb.pix"), "BR Code must identify Brazilian PIX GUI");
+  assert.ok(brCode.includes("540545.50"), "BR Code must encode formatted BRL amount");
+  assert.match(brCode, /6304[0-9A-F]{4}$/, "BR Code must end with CRC16 checksum");
+
+  const checkFinder = (qr) => {
+    const n = qr.size;
+    const mat = qr.modules;
+    assert.equal(mat.length, n);
+    for (const [r0, c0] of [[0, 0], [0, n - 7], [n - 7, 0]]) {
+      for (let dr = 0; dr < 7; dr++) {
+        for (let dc = 0; dc < 7; dc++) {
+          const expected = (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4)) ? 1 : 0;
+          assert.equal(mat[r0 + dr][c0 + dc], expected, `Finder mismatch at (${r0 + dr},${c0 + dc})`);
+        }
+      }
+    }
+  };
+
+  const qrShort = core.encodeQrMatrix(brCode);
+  assert.ok(qrShort && qrShort.size >= 21);
+  assert.equal(qrShort.modules.length, qrShort.modules[0].length);
+  checkFinder(qrShort);
+
+  const longMpPayload = "00020101021226890014br.gov.bcb.pix2567pix-qr.mercadopago.com/instore/o/v2/abcdef0123456789abcdef0123456789520400005303986540550.005802BR5915STUDIO MARQEI6009SAO PAULO62070503***6304ABCD";
+  const qrLong = core.encodeQrMatrix(longMpPayload);
+  assert.ok(qrLong && qrLong.size >= 45);
+  assert.equal(qrLong.modules.length, qrLong.modules[0].length);
+  checkFinder(qrLong);
 });
 

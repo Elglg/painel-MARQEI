@@ -1,10 +1,13 @@
 package com.example.util
 
 import android.net.Uri
+import com.example.data.model.AppSettings
 import com.example.data.model.Appointment
 import com.example.data.model.BlockedTime
 import com.example.data.model.OnlineBookingRequest
+import com.example.data.model.Product
 import com.example.data.model.Professional
+import com.example.data.model.ServiceItem
 import java.text.Normalizer
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -489,6 +492,38 @@ object BookingLinkUtils {
         }
     }
 
+    fun calculateTotalAdvanceDeposit(
+        services: List<ServiceItem> = emptyList(),
+        products: List<Pair<Product, Int>> = emptyList()
+    ): Double {
+        val serviceDeposits = services.sumOf { it.computeAdvanceDeposit() }
+        val productDeposits = products.sumOf { (prod, qty) ->
+            val safeQty = qty.coerceAtLeast(0)
+            if (safeQty <= 0) 0.0 else prod.computeAdvanceDeposit() * safeQty
+        }
+        val grandTotal = services.sumOf { it.effectivePrice() } +
+            products.sumOf { (prod, qty) -> prod.effectivePrice() * qty.coerceAtLeast(0) }
+        val clamped = (serviceDeposits + productDeposits).coerceIn(0.0, grandTotal.coerceAtLeast(0.0))
+        return kotlin.math.round(clamped * 100.0) / 100.0
+    }
+
+    fun generateAdvancePixBrCode(
+        pixKey: String,
+        recipientName: String,
+        city: String,
+        amount: Double,
+        txId: String = "MARQEI"
+    ): String {
+        if (pixKey.isBlank() || !amount.isFinite() || amount <= 0.0) return ""
+        return PixPayloadGenerator.generatePixPayload(
+            key = pixKey,
+            name = recipientName,
+            city = city,
+            amount = amount,
+            txId = txId
+        )
+    }
+
     /**
      * Ensures the public_booking/{slug} payload safely stays below Firestore's 1 MiB (1,048,576 B) limit
      * by progressively trimming optional heavy media fields while always preserving core schedule,
@@ -581,7 +616,14 @@ object BookingLinkUtils {
         galleryPhotos: List<String>,
         updatedAtValue: Any,
         autoConfirmOnlineBooking: Boolean = false,
-        products: List<Map<String, Any>> = emptyList()
+        products: List<Map<String, Any>> = emptyList(),
+        pixEnabled: Boolean = false,
+        pixMode: String = AppSettings.PIX_MODE_MANUAL,
+        pixAutoEnabled: Boolean = false,
+        pixKeyType: String = "cpf",
+        pixKey: String = "",
+        pixRecipientName: String = "",
+        pixCity: String = ""
     ): List<PublicBookingLayerCandidate> {
         val cleanLogo = if (enabled) logoDataUrl.trim() else ""
         val cleanCompactLogo = if (enabled) compactLogoDataUrl.trim() else ""
@@ -635,6 +677,12 @@ object BookingLinkUtils {
             "updatedAt" to updatedAtValue
         )
 
+        val safePixMode = if (pixMode.equals(AppSettings.PIX_MODE_MERCADOPAGO, ignoreCase = true)) {
+            AppSettings.PIX_MODE_MERCADOPAGO
+        } else {
+            AppSettings.PIX_MODE_MANUAL
+        }
+
         fun applyStorefrontThemeAndContacts(target: MutableMap<String, Any>) {
             target["primaryColorHex"] = primaryColorHex
             target["secondaryColorHex"] = secondaryColorHex
@@ -643,6 +691,13 @@ object BookingLinkUtils {
             target["whatsapp"] = whatsapp
             target["instagram"] = instagram
             target["autoConfirmOnlineBooking"] = (enabled && autoConfirmOnlineBooking)
+            target["pixEnabled"] = (enabled && pixEnabled)
+            target["pixMode"] = safePixMode
+            target["pixAutoEnabled"] = (enabled && pixEnabled && safePixMode == AppSettings.PIX_MODE_MERCADOPAGO && pixAutoEnabled)
+            target["pixKeyType"] = pixKeyType.trim().ifBlank { "cpf" }.take(20)
+            target["pixKey"] = if (enabled) pixKey.trim().take(120) else ""
+            target["pixRecipientName"] = if (enabled) pixRecipientName.trim().take(60) else ""
+            target["pixCity"] = if (enabled) pixCity.trim().take(40) else ""
         }
 
         fun applyOptionalMedia(

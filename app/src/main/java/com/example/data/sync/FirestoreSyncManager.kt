@@ -357,6 +357,11 @@ class FirestoreSyncManager(
                                     val description = doc.getString("description") ?: ""
                                     val category = doc.getString("category") ?: ""
                                     val photoBase64 = doc.getString("photoBase64") ?: ""
+                                    val promoEnabled = doc.getBoolean("promoEnabled") ?: false
+                                    val promoPrice = doc.getDouble("promoPrice") ?: 0.0
+                                    val advanceEnabled = doc.getBoolean("advanceEnabled") ?: false
+                                    val advanceType = doc.getString("advanceType") ?: ServiceItem.ADVANCE_TYPE_FIXED
+                                    val advanceValue = doc.getDouble("advanceValue") ?: 0.0
                                     val updatedAt = doc.getLong("updatedAt") ?: 0L
 
                                     val local = dao.getServiceById(id, userId)
@@ -370,7 +375,12 @@ class FirestoreSyncManager(
                                                 ownerUid = userId,
                                                 description = description,
                                                 category = category,
-                                                photoBase64 = photoBase64
+                                                photoBase64 = photoBase64,
+                                                promoEnabled = promoEnabled,
+                                                promoPrice = promoPrice,
+                                                advanceEnabled = advanceEnabled,
+                                                advanceType = advanceType,
+                                                advanceValue = advanceValue
                                             )
                                         )
                                     }
@@ -693,6 +703,11 @@ class FirestoreSyncManager(
                                     val showInBooking = doc.getBoolean("showInBooking") ?: true
                                     val photoBase64 = doc.getString("photoBase64") ?: ""
                                     val updatedAt = doc.getLong("updatedAt") ?: 0L
+                                    val promoEnabled = doc.getBoolean("promoEnabled") ?: false
+                                    val promoPrice = doc.getDouble("promoPrice") ?: 0.0
+                                    val advanceEnabled = doc.getBoolean("advanceEnabled") ?: false
+                                    val advanceType = doc.getString("advanceType") ?: Product.ADVANCE_TYPE_FIXED
+                                    val advanceValue = doc.getDouble("advanceValue") ?: 0.0
 
                                     val local = dao.getProductById(id, userId)
                                     if (local == null || updatedAt >= local.updatedAt) {
@@ -710,7 +725,12 @@ class FirestoreSyncManager(
                                                 description = description,
                                                 showInBooking = showInBooking,
                                                 photoBase64 = photoBase64,
-                                                updatedAt = updatedAt
+                                                updatedAt = updatedAt,
+                                                promoEnabled = promoEnabled,
+                                                promoPrice = promoPrice,
+                                                advanceEnabled = advanceEnabled,
+                                                advanceType = advanceType,
+                                                advanceValue = advanceValue
                                             )
                                         )
                                     }
@@ -965,7 +985,12 @@ class FirestoreSyncManager(
                     ownerUid = userId,
                     description = doc.getString("description") ?: "",
                     category = doc.getString("category") ?: "",
-                    photoBase64 = doc.getString("photoBase64") ?: ""
+                    photoBase64 = doc.getString("photoBase64") ?: "",
+                    promoEnabled = doc.getBoolean("promoEnabled") ?: false,
+                    promoPrice = doc.getDouble("promoPrice") ?: 0.0,
+                    advanceEnabled = doc.getBoolean("advanceEnabled") ?: false,
+                    advanceType = doc.getString("advanceType") ?: ServiceItem.ADVANCE_TYPE_FIXED,
+                    advanceValue = doc.getDouble("advanceValue") ?: 0.0
                 )
                 remoteServiceMap[id] = s
             }
@@ -1177,7 +1202,12 @@ class FirestoreSyncManager(
                     description = doc.getString("description") ?: "",
                     showInBooking = doc.getBoolean("showInBooking") ?: true,
                     photoBase64 = doc.getString("photoBase64") ?: "",
-                    updatedAt = doc.getLong("updatedAt") ?: 0L
+                    updatedAt = doc.getLong("updatedAt") ?: 0L,
+                    promoEnabled = doc.getBoolean("promoEnabled") ?: false,
+                    promoPrice = doc.getDouble("promoPrice") ?: 0.0,
+                    advanceEnabled = doc.getBoolean("advanceEnabled") ?: false,
+                    advanceType = doc.getString("advanceType") ?: Product.ADVANCE_TYPE_FIXED,
+                    advanceValue = doc.getDouble("advanceValue") ?: 0.0
                 )
                 remoteProdMap[id] = p
             }
@@ -1734,7 +1764,11 @@ class FirestoreSyncManager(
             snapshot.contains("businessWhatsapp") ||
             snapshot.contains("businessInstagram") ||
             snapshot.contains("galleryPhotosJson") ||
-            snapshot.contains("autoConfirmOnlineBooking")
+            snapshot.contains("autoConfirmOnlineBooking") ||
+            snapshot.contains("pixEnabled") ||
+            snapshot.contains("pixMode") ||
+            snapshot.contains("pixKey") ||
+            snapshot.contains("pixAutoConfigured")
     }
 
     private fun mergeSettingsFromSnapshot(
@@ -1787,6 +1821,13 @@ class FirestoreSyncManager(
             businessInstagram = snapshot.getString("businessInstagram") ?: base.businessInstagram,
             galleryPhotosJson = snapshot.getString("galleryPhotosJson") ?: base.galleryPhotosJson,
             autoConfirmOnlineBooking = snapshot.getBoolean("autoConfirmOnlineBooking") ?: base.autoConfirmOnlineBooking,
+            pixEnabled = snapshot.getBoolean("pixEnabled") ?: base.pixEnabled,
+            pixMode = snapshot.getString("pixMode")?.takeIf { it.isNotBlank() } ?: base.pixMode,
+            pixKeyType = snapshot.getString("pixKeyType")?.takeIf { it.isNotBlank() } ?: base.pixKeyType,
+            pixKey = snapshot.getString("pixKey") ?: base.pixKey,
+            pixRecipientName = snapshot.getString("pixRecipientName") ?: base.pixRecipientName,
+            pixCity = snapshot.getString("pixCity") ?: base.pixCity,
+            pixAutoConfigured = snapshot.getBoolean("pixAutoConfigured") ?: base.pixAutoConfigured,
             updatedAt = updatedAt,
             ownerUid = userId
         )
@@ -1806,6 +1847,9 @@ class FirestoreSyncManager(
             settings.galleryPhotosJson.isNotBlank() ||
             settings.onlineBookingEnabled ||
             settings.autoConfirmOnlineBooking ||
+            settings.pixEnabled ||
+            settings.pixKey.isNotBlank() ||
+            settings.pixAutoConfigured ||
             settings.bookingSlug.isNotBlank() ||
             settings.bookingDayHoursJson.isNotBlank() ||
             settings.bookingBaseUrl.isNotBlank() ||
@@ -2246,7 +2290,13 @@ class FirestoreSyncManager(
             requestType = requestType,
             productsJson = resolvedProductsJson,
             productsTotal = productsTotal,
-            stockDeducted = stockDeducted
+            stockDeducted = stockDeducted,
+            advanceAmount = doc.getDouble("advanceAmount") ?: 0.0,
+            pixMode = doc.getString("pixMode") ?: "",
+            pixStatus = doc.getString("pixStatus") ?: "",
+            pixPaidAmount = doc.getDouble("pixPaidAmount") ?: 0.0,
+            mpPaymentId = doc.getString("mpPaymentId"),
+            pixPaidAt = doc.getLong("pixPaidAt")
         )
     }
 
@@ -2290,11 +2340,31 @@ class FirestoreSyncManager(
                 val activeProfessionals = dao.getAllProfessionalsSync(userId).filter { it.active }
                 val servicesPayload = if (enabled) {
                     dao.getAllServicesSync(userId).take(50).map { service ->
+                        val effectivePrice = service.effectivePrice()
+                        val hasPromo = service.hasActivePromo()
+                        val advanceDeposit = service.computeAdvanceDeposit(effectivePrice)
                         buildMap<String, Any> {
                             put("id", service.id)
                             put("name", service.name.trim().take(80))
-                            put("price", service.price)
+                            put("price", effectivePrice)
                             put("durationMinutes", service.durationMinutes.coerceIn(5, 720))
+                            if (hasPromo) {
+                                put("promoEnabled", true)
+                                put("promoPrice", service.promoPrice)
+                                put("originalPrice", service.price)
+                            }
+                            if (advanceDeposit > 0.0) {
+                                put("advanceEnabled", true)
+                                put(
+                                    "advanceType",
+                                    if (service.advanceType.equals(ServiceItem.ADVANCE_TYPE_PERCENT, ignoreCase = true)) {
+                                        ServiceItem.ADVANCE_TYPE_PERCENT
+                                    } else {
+                                        ServiceItem.ADVANCE_TYPE_FIXED
+                                    }
+                                )
+                                put("advanceValue", service.advanceValue)
+                            }
                             val desc = service.description.trim().take(240)
                             if (desc.isNotEmpty()) put("description", desc)
                             val cat = service.category.trim().take(40)
@@ -2412,14 +2482,34 @@ class FirestoreSyncManager(
 
                 val productsPayload = if (enabled) {
                     dao.getAllProductsSync(userId)
-                        .filter { it.forSale && it.showInBooking && it.price > 0.0 && it.qty > 0 }
+                        .filter { it.forSale && it.showInBooking && it.effectivePrice() > 0.0 && it.qty > 0 }
                         .take(80)
                         .map { prod ->
+                            val effectivePrice = prod.effectivePrice()
+                            val hasPromo = prod.hasActivePromo()
+                            val advanceDeposit = prod.computeAdvanceDeposit(effectivePrice)
                             buildMap<String, Any> {
                                 put("id", prod.id)
                                 put("name", prod.name.trim().take(80))
-                                put("price", prod.price)
+                                put("price", effectivePrice)
                                 put("qty", prod.qty)
+                                if (hasPromo) {
+                                    put("promoEnabled", true)
+                                    put("promoPrice", prod.promoPrice)
+                                    put("originalPrice", prod.price)
+                                }
+                                if (advanceDeposit > 0.0) {
+                                    put("advanceEnabled", true)
+                                    put(
+                                        "advanceType",
+                                        if (prod.advanceType.equals(Product.ADVANCE_TYPE_PERCENT, ignoreCase = true)) {
+                                            Product.ADVANCE_TYPE_PERCENT
+                                        } else {
+                                            Product.ADVANCE_TYPE_FIXED
+                                        }
+                                    )
+                                    put("advanceValue", prod.advanceValue)
+                                }
                                 val desc = prod.description.trim().take(240)
                                 if (desc.isNotEmpty()) put("description", desc)
                                 val cat = prod.category.trim().take(40)
@@ -2464,7 +2554,14 @@ class FirestoreSyncManager(
                     galleryPhotos = galleryDataUrls,
                     updatedAtValue = FieldValue.serverTimestamp(),
                     autoConfirmOnlineBooking = settings.autoConfirmOnlineBooking,
-                    products = productsPayload
+                    products = productsPayload,
+                    pixEnabled = settings.pixEnabled,
+                    pixMode = settings.pixMode,
+                    pixAutoEnabled = settings.pixAutoConfigured,
+                    pixKeyType = settings.pixKeyType,
+                    pixKey = settings.pixKey,
+                    pixRecipientName = settings.pixRecipientName.ifBlank { settings.businessName },
+                    pixCity = settings.pixCity
                 )
 
                 var lastFallbackError: Throwable? = null
@@ -2593,6 +2690,13 @@ class FirestoreSyncManager(
                 request.rejectionReason?.takeIf { it.isNotBlank() }?.let {
                     updates["rejectionReason"] = it.take(240)
                 }
+                if (request.pixStatus.isNotBlank()) {
+                    updates["pixStatus"] = request.pixStatus
+                }
+                if (request.pixPaidAmount > 0.0) {
+                    updates["pixPaidAmount"] = request.pixPaidAmount
+                }
+                request.pixPaidAt?.let { updates["pixPaidAt"] = it }
 
                 firestore.collection("public_booking")
                     .document(request.slug)
@@ -2652,6 +2756,74 @@ class FirestoreSyncManager(
         }
     }
 
+    suspend fun saveMercadoPagoAccessToken(userId: String, accessToken: String): Result<Unit> {
+        if (!isSessionActive(userId)) {
+            return Result.failure(IllegalStateException("Sessão inativa. Faça login novamente."))
+        }
+        val cleanToken = accessToken.trim()
+        if (cleanToken.length < 16 || cleanToken.length > 512) {
+            return Result.failure(IllegalArgumentException("Informe um Access Token válido do Mercado Pago."))
+        }
+        val firestore = db
+            ?: return Result.failure(IllegalStateException("Serviço de nuvem indisponível no momento."))
+        return try {
+            withTimeout(12_000L) {
+                firestore.collection("users").document(userId)
+                    .collection("integrations").document("mercadopago")
+                    .set(
+                        mapOf(
+                            "accessToken" to cleanToken,
+                            "configured" to true,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    .await()
+            }
+            Result.success(Unit)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Throwable) {
+            Result.failure(IllegalStateException(friendlyFirestorePublishError(e), e))
+        }
+    }
+
+    suspend fun clearMercadoPagoAccessToken(userId: String): Result<Unit> {
+        if (!isSessionActive(userId)) {
+            return Result.failure(IllegalStateException("Sessão inativa. Faça login novamente."))
+        }
+        val firestore = db
+            ?: return Result.failure(IllegalStateException("Serviço de nuvem indisponível no momento."))
+        return try {
+            withTimeout(10_000L) {
+                firestore.collection("users").document(userId)
+                    .collection("integrations").document("mercadopago")
+                    .delete()
+                    .await()
+            }
+            Result.success(Unit)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Throwable) {
+            Result.failure(IllegalStateException(friendlyFirestorePublishError(e), e))
+        }
+    }
+
+    suspend fun hasMercadoPagoAccessToken(userId: String): Boolean {
+        if (!isSessionActive(userId)) return false
+        val firestore = db ?: return false
+        return try {
+            val doc = withTimeout(8_000L) {
+                firestore.collection("users").document(userId)
+                    .collection("integrations").document("mercadopago")
+                    .get()
+                    .await()
+            }
+            doc.exists() && !doc.getString("accessToken").isNullOrBlank()
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     suspend fun wipeCloudData(userId: String) {
         if (userId.isBlank() || !isSessionActive(userId)) return
         val firestore = db ?: return
@@ -2659,7 +2831,7 @@ class FirestoreSyncManager(
             _isSyncing.value = true
             val userDoc = firestore.collection("users").document(userId)
 
-            val collections = listOf("clients", "services", "appointments", "blocked_times", "settings", "tombstones", "transactions", "products", "professionals", "staff_members")
+            val collections = listOf("clients", "services", "appointments", "blocked_times", "settings", "tombstones", "transactions", "products", "professionals", "staff_members", "integrations")
             for (col in collections) {
                 val docs = userDoc.collection(col).get().await()
                 for (d in docs.documents) {

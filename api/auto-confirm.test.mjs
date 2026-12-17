@@ -327,3 +327,61 @@ test("auto-confirm handler confirms standalone product_order and returns 409 rej
   assert.equal(resStockOut.body.status, "rejected_stock");
 });
 
+test("auto-confirm handler returns 200 awaiting_pix when advance deposit is required and unpaid", async () => {
+  const db = createInMemoryFirestore({
+    "subscriptions/owner_1": { status: "active", planType: "business_mensal", validUntil: 0 },
+    "users/owner_1/settings/1": { autoConfirmOnlineBooking: true, pixEnabled: true, pixMode: "mercadopago" },
+    "users/owner_1/services/srv_1": {
+      id: "srv_1",
+      name: "Mechas",
+      price: 300,
+      advanceEnabled: true,
+      advanceType: "fixed",
+      advanceValue: 50,
+      durationMinutes: 120,
+    },
+    "public_booking/studio-a": {
+      slug: "studio-a",
+      ownerUid: "owner_1",
+      enabled: true,
+      autoConfirmOnlineBooking: true,
+      pixEnabled: true,
+      busySlots: [],
+    },
+    "public_booking/studio-a/requests/req_pix_wait": {
+      slug: "studio-a",
+      ownerUid: "owner_1",
+      requestType: "service_booking",
+      clientName: "Larissa",
+      clientPhone: "11999990000",
+      serviceId: "srv_1",
+      serviceName: "Mechas",
+      servicePrice: 300,
+      durationMinutes: 120,
+      advanceAmount: 50,
+      pixStatus: "awaiting_payment",
+      date: "2026-12-29",
+      time: "09:00",
+      status: "pendente",
+    },
+  });
+
+  const handler = createAutoConfirmHandler({
+    getFirebaseContext: () => ({ db, auth: null, serverTimestamp: () => "TS" }),
+    nowProvider: () => 1_700_000_000_000,
+    rateLimiter: () => false,
+  });
+
+  const resWait = createMockRes();
+  await handler(
+    { method: "POST", headers: {}, body: { slug: "studio-a", requestId: "req_pix_wait" } },
+    resWait
+  );
+  assert.equal(resWait.statusCode, 200);
+  assert.equal(resWait.body.ok, true);
+  assert.equal(resWait.body.status, "awaiting_pix");
+  assert.equal(resWait.body.expectedAdvanceAmount, 50);
+  assert.equal(db.store.get("users/owner_1/appointments/auto_req_pix_wait"), undefined);
+});
+
+

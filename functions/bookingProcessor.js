@@ -4,14 +4,18 @@ const {
   AUTO_APPOINTMENT_PREFIX,
   AUTO_CLIENT_PREFIX,
   AUTO_ORDER_TX_PREFIX,
+  AUTO_ADVANCE_PIX_TX_PREFIX,
+  nonNegativeNumber,
   hasActiveBusinessPlan,
   resolveRequestServices,
   resolveRequestProducts,
+  resolveExpectedRequestAdvance,
   hasScheduleConflict,
   pickClientMatch,
   buildAutoClientDoc,
   buildAutoAppointmentDoc,
   buildAutoProductOrderTransactionDoc,
+  buildAutoAdvancePixTransactionDoc,
   appendBusySlot,
 } = require("./autoConfirmCore");
 
@@ -22,6 +26,9 @@ async function processBookingRequestCreated({
   nowMs = Date.now(),
   serverTimestamp,
   getOwnerEmail = null,
+  verifiedPixPaid = false,
+  paidAmount = 0,
+  mpPaymentId = null,
 }) {
   if (!db || !slug || !requestId) {
     return { action: "invalid_args" };
@@ -152,6 +159,7 @@ async function processBookingRequestCreated({
     let resolvedProfId = null;
     let resolvedProfName = "";
     let commissionPercent = null;
+    let conflictResult = { hasConflict: false, reason: null };
 
     if (!isProductOrder) {
       const ownerServices = servicesSnap.docs.map((d) => ({ id: d.id, ...(d.data() || {}) }));
@@ -174,7 +182,7 @@ async function processBookingRequestCreated({
       commissionPercent =
         typeof activeProf?.commissionPercent === "number" ? activeProf.commissionPercent : null;
 
-      const conflict = hasScheduleConflict({
+      conflictResult = hasScheduleConflict({
         date: reqDate,
         startTime: reqTime,
         durationMinutes: resolvedServices.resolvedDuration,
@@ -184,9 +192,9 @@ async function processBookingRequestCreated({
         clientsById,
       });
 
-      if (conflict.hasConflict) {
-        const rejectionReason = conflict.reason
-          ? `Horário ocupado automaticamente: ${conflict.reason}`.slice(0, 240)
+      if (conflictResult.hasConflict) {
+        const rejectionReason = conflictResult.reason
+          ? `Horário ocupado automaticamente: ${conflictResult.reason}`.slice(0, 240)
           : "Este horário acabou de ser ocupado na agenda.";
         tx.update(requestRef, {
           status: "recusado",
@@ -196,6 +204,40 @@ async function processBookingRequestCreated({
         return { action: "rejected_conflict", reason: rejectionReason };
       }
     }
+
+    const expectedAdvanceAmount = resolveExpectedRequestAdvance({
+      settings,
+      profile,
+      req,
+      resolvedServices,
+      resolvedProducts,
+    });
+    const isPixPaid = Boolean(verifiedPixPaid) || req.pixStatus === "paid";
+
+    if (expectedAdvanceAmount > 0 && !isPixPaid) {
+      return {
+        action: "skipped_awaiting_pix",
+        expectedAdvanceAmount,
+      };
+    }
+
+    const grandTotal = Number(
+      (
+        nonNegativeNumber(resolvedServices?.resolvedPrice, 0) +
+        nonNegativeNumber(resolvedProducts?.productsTotal, 0)
+      ).toFixed(2)
+    );
+    const rawSettledDeposit = isPixPaid
+      ? Math.max(
+          nonNegativeNumber(paidAmount, 0),
+          nonNegativeNumber(req.pixPaidAmount, 0),
+          expectedAdvanceAmount
+        )
+      : 0;
+    const settledDeposit = Number(
+      (grandTotal > 0 ? Math.min(grandTotal, rawSettledDeposit) : rawSettledDeposit).toFixed(2)
+    );
+    const effectiveMpPaymentId = mpPaymentId || req.mpPaymentId || null;
 
     const matchedClient = pickClientMatch(existingClients, req.clientName, req.clientPhone);
     let clientId;
@@ -252,20 +294,42 @@ async function processBookingRequestCreated({
 
     if (isProductOrder) {
       const transactionId = `${AUTO_ORDER_TX_PREFIX}${requestId}`;
-      if (resolvedProducts.productsTotal > 0) {
+      const advPixTxId = `${AUTO_ADVANCE_PIX_TX_PREFIX}${requestId}`;
+      const orderTotal = resolvedProducts.productsTotal;
+
+      if (settledDeposit > 0) {
+        const advTxDoc = buildAutoAdvancePixTransactionDoc({
+          transactionId: advPixTxId,
+          clientId,
+          clientName: clientNameSnapshot,
+          descLabel: resolvedProducts.productsLabel || "Pedido de produtos",
+          amount: settledDeposit,
+          appointmentId: transactionId,
+          ownerUid,
+          nowMs,
+        });
+        tx.set(userRef.collection("transactions").doc(advPixTxId), advTxDoc);
+      }
+
+      const remainingOrder = Number(Math.max(0, orderTotal - settledDeposit).toFixed(2));
+      if (remainingOrder > 0.01) {
         const txDoc = buildAutoProductOrderTransactionDoc({
           transactionId,
           clientId,
           clientName: clientNameSnapshot,
           productsLabel: resolvedProducts.productsLabel,
-          productsTotal: resolvedProducts.productsTotal,
+          productsTotal: remainingOrder,
+          paymentMethod: settledDeposit > 0 ? "Online / Retirada" : "Online / Retirada",
+          descOverride: settledDeposit > 0
+            ? `Saldo pedido online (${clientNameSnapshot}) — ${resolvedProducts.productsLabel}`
+            : "",
           ownerUid,
           nowMs,
         });
         tx.set(userRef.collection("transactions").doc(transactionId), txDoc);
       }
 
-      tx.update(requestRef, {
+      const orderReqPatch = {
         status: "aprovado",
         autoConfirmed: true,
         clientId,
@@ -273,7 +337,16 @@ async function processBookingRequestCreated({
         productsTotal: resolvedProducts.productsTotal,
         stockDeducted: true,
         updatedAt: serverTimestamp,
-      });
+      };
+      if (settledDeposit > 0) {
+        orderReqPatch.pixStatus = "paid";
+        orderReqPatch.pixPaidAmount = settledDeposit;
+        orderReqPatch.pixPaidAt = req.pixPaidAt || nowMs;
+      }
+      if (effectiveMpPaymentId) {
+        orderReqPatch.mpPaymentId = String(effectiveMpPaymentId);
+      }
+      tx.update(requestRef, orderReqPatch);
 
       const profilePatch = {
         updatedAt: serverTimestamp,
@@ -288,8 +361,9 @@ async function processBookingRequestCreated({
         action: "confirmed",
         requestType: "product_order",
         clientId,
-        transactionId,
+        transactionId: remainingOrder > 0.01 ? transactionId : advPixTxId,
         createdNewClient,
+        pixPaidAmount: settledDeposit,
       };
     }
 
@@ -298,6 +372,14 @@ async function processBookingRequestCreated({
     const totalAppointmentValue = Number(
       (resolvedServices.resolvedPrice + resolvedProducts.productsTotal).toFixed(2)
     );
+    const apptPaymentStatus =
+      settledDeposit <= 0
+        ? "pendente"
+        : settledDeposit >= totalAppointmentValue - 0.01
+          ? "pago"
+          : "parcial";
+    const apptPaidAt = settledDeposit > 0 ? (req.pixPaidAt || nowMs) : null;
+
     const apptDoc = buildAutoAppointmentDoc({
       appointmentId,
       clientId,
@@ -313,6 +395,9 @@ async function processBookingRequestCreated({
       time: reqTime,
       duration: resolvedServices.resolvedDuration,
       value: totalAppointmentValue,
+      paidValue: settledDeposit,
+      paymentStatus: apptPaymentStatus,
+      paidAt: apptPaidAt,
       notes: req.notes || "",
       professionalId: resolvedProfId,
       professionalNameSnapshot: resolvedProfName,
@@ -322,6 +407,21 @@ async function processBookingRequestCreated({
     });
 
     tx.set(userRef.collection("appointments").doc(appointmentId), apptDoc);
+
+    if (settledDeposit > 0) {
+      const advPixTxId = `${AUTO_ADVANCE_PIX_TX_PREFIX}${requestId}`;
+      const advTxDoc = buildAutoAdvancePixTransactionDoc({
+        transactionId: advPixTxId,
+        clientId,
+        clientName: clientNameSnapshot,
+        descLabel: resolvedServices.resolvedServiceName,
+        amount: settledDeposit,
+        appointmentId,
+        ownerUid,
+        nowMs,
+      });
+      tx.set(userRef.collection("transactions").doc(advPixTxId), advTxDoc);
+    }
 
     const requestPatch = {
       status: "aprovado",
@@ -334,6 +434,14 @@ async function processBookingRequestCreated({
       requestPatch.products = resolvedProducts.entries;
       requestPatch.productsTotal = resolvedProducts.productsTotal;
       requestPatch.stockDeducted = true;
+    }
+    if (settledDeposit > 0) {
+      requestPatch.pixStatus = "paid";
+      requestPatch.pixPaidAmount = settledDeposit;
+      requestPatch.pixPaidAt = req.pixPaidAt || nowMs;
+    }
+    if (effectiveMpPaymentId) {
+      requestPatch.mpPaymentId = String(effectiveMpPaymentId);
     }
     tx.update(requestRef, requestPatch);
 
@@ -359,6 +467,7 @@ async function processBookingRequestCreated({
       appointmentId,
       clientId,
       createdNewClient,
+      pixPaidAmount: settledDeposit,
     };
   });
 }

@@ -30,7 +30,7 @@ import com.example.data.model.Transaction
         OnlineBookingRequest::class,
         Professional::class
     ],
-    version = 16,
+    version = 17,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -428,6 +428,37 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `services` ADD COLUMN `promoEnabled` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `services` ADD COLUMN `promoPrice` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `services` ADD COLUMN `advanceEnabled` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `services` ADD COLUMN `advanceType` TEXT NOT NULL DEFAULT 'fixed'")
+                db.execSQL("ALTER TABLE `services` ADD COLUMN `advanceValue` REAL NOT NULL DEFAULT 0.0")
+
+                db.execSQL("ALTER TABLE `products` ADD COLUMN `promoEnabled` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `products` ADD COLUMN `promoPrice` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `products` ADD COLUMN `advanceEnabled` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `products` ADD COLUMN `advanceType` TEXT NOT NULL DEFAULT 'fixed'")
+                db.execSQL("ALTER TABLE `products` ADD COLUMN `advanceValue` REAL NOT NULL DEFAULT 0.0")
+
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `pixEnabled` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `pixMode` TEXT NOT NULL DEFAULT 'manual'")
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `pixKeyType` TEXT NOT NULL DEFAULT 'cpf'")
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `pixKey` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `pixRecipientName` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `pixCity` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `app_settings` ADD COLUMN `pixAutoConfigured` INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE `online_booking_requests` ADD COLUMN `advanceAmount` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `online_booking_requests` ADD COLUMN `pixMode` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `online_booking_requests` ADD COLUMN `pixStatus` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `online_booking_requests` ADD COLUMN `pixPaidAmount` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `online_booking_requests` ADD COLUMN `mpPaymentId` TEXT")
+                db.execSQL("ALTER TABLE `online_booking_requests` ADD COLUMN `pixPaidAt` INTEGER")
+            }
+        }
+
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -443,7 +474,8 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_12_13,
             MIGRATION_13_14,
             MIGRATION_14_15,
-            MIGRATION_15_16
+            MIGRATION_15_16,
+            MIGRATION_16_17
         )
 
         fun getDatabase(context: Context): AppDatabase {

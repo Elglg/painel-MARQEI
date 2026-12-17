@@ -1727,13 +1727,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         durationMinutes: Int = 30,
         description: String = "",
         category: String = "",
-        photoBase64: String = ""
+        photoBase64: String = "",
+        promoEnabled: Boolean = false,
+        promoPrice: Double = 0.0,
+        advanceEnabled: Boolean = false,
+        advanceType: String = ServiceItem.ADVANCE_TYPE_FIXED,
+        advanceValue: Double = 0.0
     ) {
         if (name.isBlank()) {
             showToast("Digite o nome do serviço")
             return
         }
         val safePrice = if (price.isFinite()) price.coerceAtLeast(0.0) else 0.0
+        val safePromoPrice = if (promoPrice.isFinite()) promoPrice.coerceAtLeast(0.0) else 0.0
+        if (promoEnabled && (safePromoPrice <= 0.0 || safePromoPrice >= safePrice)) {
+            showToast("O preço promocional deve ser menor que o valor normal")
+            return
+        }
+        val safeAdvanceType = if (advanceType.equals(ServiceItem.ADVANCE_TYPE_PERCENT, ignoreCase = true)) {
+            ServiceItem.ADVANCE_TYPE_PERCENT
+        } else {
+            ServiceItem.ADVANCE_TYPE_FIXED
+        }
+        val effectivePrice = if (promoEnabled) safePromoPrice else safePrice
+        val safeAdvanceValue = if (advanceValue.isFinite()) advanceValue.coerceAtLeast(0.0) else 0.0
+        if (advanceEnabled) {
+            if (safeAdvanceType == ServiceItem.ADVANCE_TYPE_PERCENT) {
+                if (safeAdvanceValue <= 0.0 || safeAdvanceValue > 100.0) {
+                    showToast("Informe uma porcentagem de sinal entre 1% e 100%")
+                    return
+                }
+            } else {
+                if (safeAdvanceValue <= 0.0 || (effectivePrice > 0.0 && safeAdvanceValue > effectivePrice)) {
+                    showToast("O valor do sinal deve ser maior que zero e até o preço do serviço")
+                    return
+                }
+            }
+        }
         val safeDuration = durationMinutes.coerceIn(5, 720)
         safeLaunch {
             val resolvedDesc = description.trim().take(240)
@@ -1746,7 +1776,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 durationMinutes = safeDuration,
                 description = resolvedDesc,
                 category = resolvedCat,
-                photoBase64 = resolvedPhoto
+                photoBase64 = resolvedPhoto,
+                promoEnabled = promoEnabled,
+                promoPrice = if (promoEnabled) safePromoPrice else 0.0,
+                advanceEnabled = advanceEnabled,
+                advanceType = safeAdvanceType,
+                advanceValue = if (advanceEnabled) safeAdvanceValue else 0.0
             )
             repository.insertService(item)
             showServiceDialog.value = false
@@ -1808,7 +1843,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             description = existing?.description.orEmpty(),
             category = existing?.category.orEmpty(),
             photoBase64 = existing?.photoBase64.orEmpty(),
-            showInBooking = existing?.showInBooking ?: true
+            showInBooking = existing?.showInBooking ?: true,
+            promoEnabled = existing?.promoEnabled ?: false,
+            promoPrice = existing?.promoPrice ?: 0.0,
+            advanceEnabled = existing?.advanceEnabled ?: false,
+            advanceType = existing?.advanceType ?: Product.ADVANCE_TYPE_FIXED,
+            advanceValue = existing?.advanceValue ?: 0.0
         )
     }
 
@@ -1823,7 +1863,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         description: String,
         category: String,
         photoBase64: String,
-        showInBooking: Boolean
+        showInBooking: Boolean,
+        promoEnabled: Boolean = false,
+        promoPrice: Double = 0.0,
+        advanceEnabled: Boolean = false,
+        advanceType: String = Product.ADVANCE_TYPE_FIXED,
+        advanceValue: Double = 0.0
     ) {
         if (name.isBlank()) {
             showToast("Informe o nome do produto")
@@ -1834,6 +1879,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (forSale && safePrice <= 0.0) {
             showToast("Informe um preço de venda válido")
             return
+        }
+        val safePromoPrice = if (promoPrice.isFinite()) promoPrice.coerceAtLeast(0.0) else 0.0
+        if (forSale && promoEnabled && (safePromoPrice <= 0.0 || safePromoPrice >= safePrice)) {
+            showToast("O preço promocional deve ser menor que o valor normal")
+            return
+        }
+        val safeAdvanceType = if (advanceType.equals(Product.ADVANCE_TYPE_PERCENT, ignoreCase = true)) {
+            Product.ADVANCE_TYPE_PERCENT
+        } else {
+            Product.ADVANCE_TYPE_FIXED
+        }
+        val effectivePrice = if (forSale && promoEnabled) safePromoPrice else safePrice
+        val safeAdvanceValue = if (advanceValue.isFinite()) advanceValue.coerceAtLeast(0.0) else 0.0
+        if (forSale && advanceEnabled) {
+            if (safeAdvanceType == Product.ADVANCE_TYPE_PERCENT) {
+                if (safeAdvanceValue <= 0.0 || safeAdvanceValue > 100.0) {
+                    showToast("Informe uma porcentagem de sinal entre 1% e 100%")
+                    return
+                }
+            } else {
+                if (safeAdvanceValue <= 0.0 || (effectivePrice > 0.0 && safeAdvanceValue > effectivePrice)) {
+                    showToast("O valor do sinal deve ser maior que zero e até o preço do produto")
+                    return
+                }
+            }
         }
         safeLaunch {
             val prod = Product(
@@ -1848,7 +1918,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 description = description.trim().take(240),
                 showInBooking = showInBooking,
                 photoBase64 = photoBase64.trim(),
-                updatedAt = System.currentTimeMillis()
+                updatedAt = System.currentTimeMillis(),
+                promoEnabled = forSale && promoEnabled,
+                promoPrice = if (forSale && promoEnabled) safePromoPrice else 0.0,
+                advanceEnabled = forSale && advanceEnabled,
+                advanceType = safeAdvanceType,
+                advanceValue = if (forSale && advanceEnabled) safeAdvanceValue else 0.0
             )
             repository.insertProduct(prod)
             showProductDialog.value = false
@@ -1934,7 +2009,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         baseUrl: String,
         closeSheetOnSuccess: Boolean = false,
         dayHoursJson: String = settings.value.bookingDayHoursJson,
-        autoConfirmOnlineBooking: Boolean = settings.value.autoConfirmOnlineBooking
+        autoConfirmOnlineBooking: Boolean = settings.value.autoConfirmOnlineBooking,
+        pixEnabled: Boolean = settings.value.pixEnabled,
+        pixMode: String = settings.value.pixMode,
+        pixKeyType: String = settings.value.pixKeyType,
+        pixKey: String = settings.value.pixKey,
+        pixRecipientName: String = settings.value.pixRecipientName,
+        pixCity: String = settings.value.pixCity
     ) {
         if (!hasBusinessAccess.value) {
             triggerBusinessUpgrade("Agendamento por Link")
@@ -1960,7 +2041,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     maxDaysAhead = maxDaysAhead,
                     baseUrl = baseUrl,
                     dayHoursJson = dayHoursJson,
-                    autoConfirmOnlineBooking = autoConfirmOnlineBooking
+                    autoConfirmOnlineBooking = autoConfirmOnlineBooking,
+                    pixEnabled = pixEnabled,
+                    pixMode = pixMode,
+                    pixKeyType = pixKeyType,
+                    pixKey = pixKey,
+                    pixRecipientName = pixRecipientName,
+                    pixCity = pixCity
                 )
                 result.onSuccess { saved ->
                     val warning = syncManager.lastPublishOutcome.value?.warningMessage
@@ -1984,6 +2071,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }.onFailure { err ->
                     showToast(err.message ?: "Não foi possível publicar o link de agendamento.")
+                }
+            } finally {
+                isSavingBookingLink.value = false
+            }
+        }
+    }
+
+    fun saveMercadoPagoAccessToken(
+        accessToken: String,
+        onComplete: ((Boolean) -> Unit)? = null
+    ) {
+        if (!hasBusinessAccess.value) {
+            triggerBusinessUpgrade("Agendamento por Link")
+            onComplete?.invoke(false)
+            return
+        }
+        if (isSavingBookingLink.value) return
+        safeLaunch {
+            isSavingBookingLink.value = true
+            try {
+                val res = repository.saveMercadoPagoAccessToken(accessToken)
+                res.onSuccess {
+                    showToast("Mercado Pago conectado com segurança!")
+                    onComplete?.invoke(true)
+                }.onFailure { err ->
+                    showToast(err.message ?: "Não foi possível salvar o token do Mercado Pago.")
+                    onComplete?.invoke(false)
+                }
+            } finally {
+                isSavingBookingLink.value = false
+            }
+        }
+    }
+
+    fun clearMercadoPagoAccessToken(onComplete: ((Boolean) -> Unit)? = null) {
+        if (!hasBusinessAccess.value) {
+            onComplete?.invoke(false)
+            return
+        }
+        if (isSavingBookingLink.value) return
+        safeLaunch {
+            isSavingBookingLink.value = true
+            try {
+                val res = repository.clearMercadoPagoAccessToken()
+                res.onSuccess {
+                    showToast("Token do Mercado Pago removido.")
+                    onComplete?.invoke(true)
+                }.onFailure { err ->
+                    showToast(err.message ?: "Não foi possível remover o token.")
+                    onComplete?.invoke(false)
                 }
             } finally {
                 isSavingBookingLink.value = false
@@ -2021,6 +2158,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun approveBookingRequest(
         requestId: String,
+        markAdvanceAsPaid: Boolean = true,
         onApproved: ((OnlineBookingRequest) -> Unit)? = null
     ) {
         if (!hasBusinessAccess.value) {
@@ -2028,7 +2166,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         safeLaunch {
-            val result = repository.approveBookingRequest(requestId)
+            val result = repository.approveBookingRequest(
+                requestId = requestId,
+                markAdvanceAsPaid = markAdvanceAsPaid
+            )
             if (result.success) {
                 val createdAppt = result.appointment
                 val activeUid = _currentUser.value?.uid

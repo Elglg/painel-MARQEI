@@ -71,12 +71,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.AppointmentProductEntry
 import com.example.data.model.Client
 import com.example.data.model.Product
+import com.example.ui.components.AdvanceDepositPill
+import com.example.ui.components.PromoAndAdvanceSection
+import com.example.ui.components.PromoBadgePill
 import com.example.ui.screens.EmptyBox
 import com.example.ui.screens.formatMoney
 import com.example.ui.theme.AppBorder
@@ -291,7 +295,10 @@ fun InventorySheet(
 
                                     Spacer(modifier = Modifier.width(12.dp))
 
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -305,7 +312,10 @@ fun InventorySheet(
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f, fill = false)
                                             )
-                                            if (product.showInBooking && product.qty > 0 && product.price > 0.0) {
+                                            if (product.hasActivePromo()) {
+                                                PromoBadgePill()
+                                            }
+                                            if (product.showInBooking && product.qty > 0 && product.effectivePrice() > 0.0) {
                                                 Box(
                                                     modifier = Modifier
                                                         .clip(RoundedCornerShape(6.dp))
@@ -322,14 +332,31 @@ fun InventorySheet(
                                             }
                                         }
                                         val catPrefix = product.category.trim().takeIf { it.isNotEmpty() }?.let { "$it · " }.orEmpty()
-                                        Text(
-                                            text = "$catPrefix${formatMoney(product.price)} · ${product.qty} un",
-                                            fontSize = 12.sp,
-                                            color = OrangeDeep,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            if (product.hasActivePromo()) {
+                                                Text(
+                                                    text = formatMoney(product.price),
+                                                    fontSize = 11.sp,
+                                                    color = TextSoft,
+                                                    textDecoration = TextDecoration.LineThrough
+                                                )
+                                            }
+                                            Text(
+                                                text = "$catPrefix${formatMoney(product.effectivePrice())} · ${product.qty} un",
+                                                fontSize = 12.sp,
+                                                color = if (product.hasActivePromo()) GreenSuccess else OrangeDeep,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        val advLabel = product.formatAdvanceLabel()
+                                        if (advLabel.isNotBlank()) {
+                                            AdvanceDepositPill(label = advLabel)
+                                        }
                                     }
 
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -522,6 +549,24 @@ fun ProductDialog(
         category: String,
         photoBase64: String,
         showInBooking: Boolean
+    ) -> Unit)? = null,
+    onSaveWithPromoAndAdvance: ((
+        id: String?,
+        name: String,
+        qty: Int,
+        minQty: Int,
+        cost: Double,
+        forSale: Boolean,
+        price: Double,
+        description: String,
+        category: String,
+        photoBase64: String,
+        showInBooking: Boolean,
+        promoEnabled: Boolean,
+        promoPrice: Double,
+        advanceEnabled: Boolean,
+        advanceType: String,
+        advanceValue: Double
     ) -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -540,6 +585,25 @@ fun ProductDialog(
     var priceStr by remember(product?.id) {
         mutableStateOf(
             if (product != null && product.price > 0.0) String.format(Locale.US, "%.2f", product.price) else ""
+        )
+    }
+    var promoEnabled by remember(product?.id) { mutableStateOf(product?.promoEnabled ?: false) }
+    var promoPriceStr by remember(product?.id) {
+        mutableStateOf(
+            if (product != null && product.promoPrice > 0.0) String.format(Locale.US, "%.2f", product.promoPrice) else ""
+        )
+    }
+    var advanceEnabled by remember(product?.id) { mutableStateOf(product?.advanceEnabled ?: false) }
+    var advanceType by remember(product?.id) { mutableStateOf(product?.advanceType ?: Product.ADVANCE_TYPE_FIXED) }
+    var advanceValueStr by remember(product?.id) {
+        mutableStateOf(
+            if (product != null && product.advanceValue > 0.0) {
+                if (product.advanceType == Product.ADVANCE_TYPE_PERCENT && product.advanceValue % 1.0 == 0.0) {
+                    product.advanceValue.toInt().toString()
+                } else {
+                    String.format(Locale.US, "%.2f", product.advanceValue)
+                }
+            } else ""
         )
     }
     var category by remember(product?.id) { mutableStateOf(product?.category ?: "") }
@@ -895,6 +959,25 @@ fun ProductDialog(
                         modifier = Modifier.testTag("product_show_in_booking_switch")
                     )
                 }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                val parsedRegularProdPrice = priceStr.parseFiniteDoubleOrDefault(0.0).coerceAtLeast(0.0)
+                PromoAndAdvanceSection(
+                    tagPrefix = "product",
+                    regularPrice = parsedRegularProdPrice,
+                    promoEnabled = promoEnabled,
+                    onPromoEnabledChange = { promoEnabled = it },
+                    promoPriceText = promoPriceStr,
+                    onPromoPriceTextChange = { promoPriceStr = it },
+                    advanceEnabled = advanceEnabled,
+                    onAdvanceEnabledChange = { advanceEnabled = it },
+                    advanceType = advanceType,
+                    onAdvanceTypeChange = { advanceType = it },
+                    advanceValueText = advanceValueStr,
+                    onAdvanceValueTextChange = { advanceValueStr = it },
+                    itemKindLabel = "produto"
+                )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -957,25 +1040,65 @@ fun ProductDialog(
                     val qty = (qtyStr.toIntOrNull() ?: 0).coerceAtLeast(0)
                     val min = (minQtyStr.toIntOrNull() ?: 1).coerceAtLeast(0)
                     val cost = costStr.parseFiniteDoubleOrDefault(0.0).coerceAtLeast(0.0)
-                    if (onSaveFull != null) {
+                    if (onSaveWithPromoAndAdvance != null || onSaveFull != null) {
                         val salePrice = priceStr.parseFiniteDoubleOrDefault(-1.0)
                         if (forSale && (!salePrice.isFinite() || salePrice <= 0.0)) {
                             Toast.makeText(context, "Informe um preço de venda válido", Toast.LENGTH_SHORT).show()
                             return@Button
                         }
-                        onSaveFull(
-                            product?.id,
-                            trimmedName,
-                            qty,
-                            min,
-                            cost,
-                            forSale,
-                            if (forSale) salePrice.coerceAtLeast(0.0) else (salePrice.takeIf { it.isFinite() && it >= 0.0 } ?: (product?.price ?: 0.0)),
-                            description.trim(),
-                            category.trim(),
-                            photoBase64,
-                            showInBooking
-                        )
+                        val resolvedSalePrice = if (forSale) salePrice.coerceAtLeast(0.0) else (salePrice.takeIf { it.isFinite() && it >= 0.0 } ?: (product?.price ?: 0.0))
+                        val parsedPromo = promoPriceStr.parseFiniteDoubleOrDefault(0.0).coerceAtLeast(0.0)
+                        val parsedAdv = advanceValueStr.parseFiniteDoubleOrDefault(0.0).coerceAtLeast(0.0)
+                        if (forSale && promoEnabled && (parsedPromo <= 0.0 || parsedPromo >= resolvedSalePrice)) {
+                            Toast.makeText(context, "O preço promocional deve ser menor que o valor normal", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        val effPrice = if (forSale && promoEnabled) parsedPromo else resolvedSalePrice
+                        if (forSale && advanceEnabled) {
+                            val isPct = advanceType.equals(Product.ADVANCE_TYPE_PERCENT, ignoreCase = true)
+                            if (isPct && (parsedAdv <= 0.0 || parsedAdv > 100.0)) {
+                                Toast.makeText(context, "Informe uma porcentagem de sinal entre 1% e 100%", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            if (!isPct && (parsedAdv <= 0.0 || (effPrice > 0.0 && parsedAdv > effPrice))) {
+                                Toast.makeText(context, "O valor do sinal deve ser maior que zero e até o preço do produto", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                        }
+                        if (onSaveWithPromoAndAdvance != null) {
+                            onSaveWithPromoAndAdvance(
+                                product?.id,
+                                trimmedName,
+                                qty,
+                                min,
+                                cost,
+                                forSale,
+                                resolvedSalePrice,
+                                description.trim(),
+                                category.trim(),
+                                photoBase64,
+                                showInBooking,
+                                forSale && promoEnabled,
+                                if (forSale && promoEnabled) parsedPromo else 0.0,
+                                forSale && advanceEnabled,
+                                advanceType,
+                                if (forSale && advanceEnabled) parsedAdv else 0.0
+                            )
+                        } else {
+                            onSaveFull?.invoke(
+                                product?.id,
+                                trimmedName,
+                                qty,
+                                min,
+                                cost,
+                                forSale,
+                                resolvedSalePrice,
+                                description.trim(),
+                                category.trim(),
+                                photoBase64,
+                                showInBooking
+                            )
+                        }
                     } else {
                         onSave(product?.id, trimmedName, qty, min, cost)
                     }

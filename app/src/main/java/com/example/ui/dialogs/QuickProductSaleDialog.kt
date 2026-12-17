@@ -57,15 +57,18 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.AppointmentProductEntry
 import com.example.data.model.Client
 import com.example.data.model.Product
+import com.example.ui.components.PromoBadgePill
 import com.example.ui.screens.EmptyBox
 import com.example.ui.screens.formatMoney
 import com.example.ui.theme.AppBorder
+import com.example.ui.theme.GreenSuccess
 import com.example.ui.theme.OrangeDeep
 import com.example.ui.theme.OrangePrimary
 import com.example.ui.theme.OrangeSoft
@@ -110,7 +113,7 @@ fun QuickProductSaleDialog(
             AppointmentProductEntry(
                 productId = prod.id,
                 name = prod.name.trim(),
-                unitPrice = prod.price.coerceAtLeast(0.0),
+                unitPrice = prod.effectivePrice(),
                 qty = q
             )
         } else {
@@ -240,21 +243,43 @@ fun QuickProductSaleDialog(
 
                                 Spacer(modifier = Modifier.width(10.dp))
 
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = product.name,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        color = TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${formatMoney(product.price)} · ${if (outOfStock) "Esgotado" else "${product.qty} disp."}",
-                                        fontSize = 12.sp,
-                                        color = if (outOfStock) RedDanger else TextSoft,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = product.name,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (product.hasActivePromo()) {
+                                            PromoBadgePill()
+                                        }
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        if (product.hasActivePromo()) {
+                                            Text(
+                                                text = formatMoney(product.price),
+                                                fontSize = 11.sp,
+                                                color = TextSoft,
+                                                textDecoration = TextDecoration.LineThrough
+                                            )
+                                        }
+                                        Text(
+                                            text = "${formatMoney(product.effectivePrice())} · ${if (outOfStock) "Esgotado" else "${product.qty} disp."}",
+                                            fontSize = 12.sp,
+                                            color = if (outOfStock) RedDanger else if (product.hasActivePromo()) GreenSuccess else TextSoft,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
                                 }
 
                                 if (outOfStock) {

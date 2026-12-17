@@ -2,6 +2,7 @@ package com.example.ui.dialogs
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -68,11 +69,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.ServiceItem
+import com.example.ui.components.PromoAndAdvanceSection
+import com.example.ui.components.PromoBadgePill
 import com.example.ui.theme.AppBorder
+import com.example.ui.theme.GreenSuccess
 import com.example.ui.theme.OrangeDeep
 import com.example.ui.theme.OrangePrimary
 import com.example.ui.theme.OrangeSoft
@@ -100,6 +105,20 @@ fun ServiceDialog(
         description: String,
         category: String,
         photoBase64: String
+    ) -> Unit)? = null,
+    onSaveFull: ((
+        id: String?,
+        name: String,
+        price: Double,
+        durationMinutes: Int,
+        description: String,
+        category: String,
+        photoBase64: String,
+        promoEnabled: Boolean,
+        promoPrice: Double,
+        advanceEnabled: Boolean,
+        advanceType: String,
+        advanceValue: Double
     ) -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -110,6 +129,25 @@ fun ServiceDialog(
     var priceText by remember(service) {
         mutableStateOf(
             if (service != null && service.price > 0.0) String.format(java.util.Locale.US, "%.2f", service.price) else ""
+        )
+    }
+    var promoEnabled by remember(service) { mutableStateOf(service?.promoEnabled ?: false) }
+    var promoPriceText by remember(service) {
+        mutableStateOf(
+            if (service != null && service.promoPrice > 0.0) String.format(java.util.Locale.US, "%.2f", service.promoPrice) else ""
+        )
+    }
+    var advanceEnabled by remember(service) { mutableStateOf(service?.advanceEnabled ?: false) }
+    var advanceType by remember(service) { mutableStateOf(service?.advanceType ?: ServiceItem.ADVANCE_TYPE_FIXED) }
+    var advanceValueText by remember(service) {
+        mutableStateOf(
+            if (service != null && service.advanceValue > 0.0) {
+                if (service.advanceType == ServiceItem.ADVANCE_TYPE_PERCENT && service.advanceValue % 1.0 == 0.0) {
+                    service.advanceValue.toInt().toString()
+                } else {
+                    String.format(java.util.Locale.US, "%.2f", service.advanceValue)
+                }
+            } else ""
         )
     }
     var description by remember(service) { mutableStateOf(service?.description.orEmpty()) }
@@ -356,6 +394,25 @@ fun ServiceDialog(
 
             Spacer(modifier = Modifier.height(14.dp))
 
+            val parsedRegularPrice = priceText.parseFiniteDoubleOrDefault(0.0).coerceAtLeast(0.0)
+            PromoAndAdvanceSection(
+                tagPrefix = "service",
+                regularPrice = parsedRegularPrice,
+                promoEnabled = promoEnabled,
+                onPromoEnabledChange = { promoEnabled = it },
+                promoPriceText = promoPriceText,
+                onPromoPriceTextChange = { promoPriceText = it },
+                advanceEnabled = advanceEnabled,
+                onAdvanceEnabledChange = { advanceEnabled = it },
+                advanceType = advanceType,
+                onAdvanceTypeChange = { advanceType = it },
+                advanceValueText = advanceValueText,
+                onAdvanceValueTextChange = { advanceValueText = it },
+                itemKindLabel = "serviço"
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
             OutlinedTextField(
                 value = category,
                 onValueChange = { category = it.take(40) },
@@ -523,8 +580,15 @@ fun ServiceDialog(
                     }
 
                     if (photoPreview != null) {
-                        val previewPrice = priceText.parseFiniteDoubleOrDefault(0.0).coerceAtLeast(0.0)
-                        val formattedPreviewPrice = String.format(java.util.Locale("pt", "BR"), "R$ %.2f", previewPrice)
+                        val previewRegular = priceText.parseFiniteDoubleOrDefault(0.0).coerceAtLeast(0.0)
+                        val previewPromo = promoPriceText.parseFiniteDoubleOrDefault(0.0).coerceAtLeast(0.0)
+                        val previewHasPromo = promoEnabled && previewRegular > 0.0 && previewPromo > 0.0 && previewPromo < previewRegular
+                        val formattedRegular = String.format(java.util.Locale("pt", "BR"), "R$ %.2f", previewRegular)
+                        val formattedEffective = String.format(
+                            java.util.Locale("pt", "BR"),
+                            "R$ %.2f",
+                            if (previewHasPromo) previewPromo else previewRegular
+                        )
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -536,19 +600,25 @@ fun ServiceDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (category.isNotBlank()) {
-                                    Text(
-                                        text = category.trim(),
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = OrangeDeep,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(OrangeSoft)
-                                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                } else {
-                                    Spacer(modifier = Modifier.width(1.dp))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (category.isNotBlank()) {
+                                        Text(
+                                            text = category.trim(),
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = OrangeDeep,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(OrangeSoft)
+                                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    if (previewHasPromo) {
+                                        PromoBadgePill()
+                                    }
                                 }
                                 Text(
                                     text = "$clampedTotalMinutes min",
@@ -579,12 +649,25 @@ fun ServiceDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = formattedPreviewPrice,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = OrangeDeep
-                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (previewHasPromo) {
+                                        Text(
+                                            text = formattedRegular,
+                                            fontSize = 11.5.sp,
+                                            color = TextSoft,
+                                            textDecoration = TextDecoration.LineThrough
+                                        )
+                                    }
+                                    Text(
+                                        text = formattedEffective,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (previewHasPromo) GreenSuccess else OrangeDeep
+                                    )
+                                }
                                 Text(
                                     text = "Selecionar",
                                     fontSize = 11.sp,
@@ -680,8 +763,41 @@ fun ServiceDialog(
             Button(
                 onClick = {
                     val price = priceText.parseFiniteDoubleOrDefault(0.0).coerceAtLeast(0.0)
+                    val parsedPromo = promoPriceText.parseFiniteDoubleOrDefault(0.0).coerceAtLeast(0.0)
+                    val parsedAdv = advanceValueText.parseFiniteDoubleOrDefault(0.0).coerceAtLeast(0.0)
+                    if (promoEnabled && (parsedPromo <= 0.0 || parsedPromo >= price)) {
+                        Toast.makeText(context, "O preço promocional deve ser menor que o valor normal", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    val effPrice = if (promoEnabled) parsedPromo else price
+                    if (advanceEnabled) {
+                        val isPct = advanceType.equals(ServiceItem.ADVANCE_TYPE_PERCENT, ignoreCase = true)
+                        if (isPct && (parsedAdv <= 0.0 || parsedAdv > 100.0)) {
+                            Toast.makeText(context, "Informe uma porcentagem de sinal entre 1% e 100%", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        if (!isPct && (parsedAdv <= 0.0 || (effPrice > 0.0 && parsedAdv > effPrice))) {
+                            Toast.makeText(context, "O valor do sinal deve ser maior que zero e até o preço do serviço", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                    }
                     if (name.isNotBlank() && rawTotalMinutes >= 5) {
-                        if (onSaveWithDetails != null) {
+                        if (onSaveFull != null) {
+                            onSaveFull(
+                                service?.id,
+                                name.trim(),
+                                price,
+                                clampedTotalMinutes,
+                                description.trim(),
+                                category.trim(),
+                                photoBase64,
+                                promoEnabled,
+                                if (promoEnabled) parsedPromo else 0.0,
+                                advanceEnabled,
+                                advanceType,
+                                if (advanceEnabled) parsedAdv else 0.0
+                            )
+                        } else if (onSaveWithDetails != null) {
                             onSaveWithDetails(
                                 service?.id,
                                 name.trim(),

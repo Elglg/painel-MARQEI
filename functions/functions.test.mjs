@@ -573,3 +573,224 @@ test("processBookingRequestCreated attaches add-on products to service_booking a
   assert.equal(aggCheck.productsTotal, 30);
 });
 
+test("resolveEffectivePrice, computeItemAdvanceDeposit, and catalog resolution handle promo and fixed/percent deposits", () => {
+  const {
+    resolveEffectivePrice,
+    computeItemAdvanceDeposit,
+    resolveExpectedRequestAdvance,
+  } = core;
+
+  assert.equal(resolveEffectivePrice({ price: 100, promoEnabled: true, promoPrice: 75 }), 75);
+  assert.equal(resolveEffectivePrice({ price: 100, promoEnabled: false, promoPrice: 75 }), 100);
+  assert.equal(resolveEffectivePrice({ price: 100, promoEnabled: true, promoPrice: 120 }), 100);
+
+  // Fixed deposit uses promo effective price and caps at effective price
+  assert.equal(
+    computeItemAdvanceDeposit({ price: 100, promoEnabled: true, promoPrice: 40, advanceEnabled: true, advanceType: "fixed", advanceValue: 50 }),
+    40
+  );
+  // Percent deposit calculates % over effective price
+  assert.equal(
+    computeItemAdvanceDeposit({ price: 100, promoEnabled: true, promoPrice: 80, advanceEnabled: true, advanceType: "percent", advanceValue: 25 }),
+    20
+  );
+
+  const resolvedSvc = resolveRequestServices(
+    { services: [{ serviceId: "s1", name: "Design", price: 999, durationMinutes: 40 }] },
+    [{ id: "s1", name: "Design", price: 120, promoEnabled: true, promoPrice: 90, advanceEnabled: true, advanceType: "percent", advanceValue: 30, durationMinutes: 45 }]
+  );
+  assert.equal(resolvedSvc.resolvedPrice, 90);
+  assert.equal(resolvedSvc.expectedAdvanceAmount, 27);
+
+  const resolvedProd = resolveRequestProducts(
+    { products: [{ productId: "p1", name: "Óleo", unitPrice: 999, qty: 2 }] },
+    [{ id: "p1", name: "Óleo", price: 50, promoEnabled: true, promoPrice: 40, qty: 5, forSale: true, advanceEnabled: true, advanceType: "fixed", advanceValue: 10 }],
+    { strictCatalog: true }
+  );
+  assert.equal(resolvedProd.productsTotal, 80);
+  assert.equal(resolvedProd.expectedAdvanceAmount, 20);
+
+  assert.equal(
+    resolveExpectedRequestAdvance({
+      settings: { pixEnabled: true },
+      resolvedServices: resolvedSvc,
+      resolvedProducts: resolvedProd,
+    }),
+    47
+  );
+  assert.equal(
+    resolveExpectedRequestAdvance({
+      settings: { pixEnabled: false },
+      resolvedServices: resolvedSvc,
+      resolvedProducts: resolvedProd,
+    }),
+    0
+  );
+});
+
+test("processBookingRequestCreated pauses for advance PIX until verifiedPixPaid and settles partial payment + advpix tx", async () => {
+  const nowMs = 1_700_000_500_000;
+  const db = createInMemoryFirestore({
+    "subscriptions/owner_1": { status: "active", planType: "business_mensal", validUntil: 0 },
+    "users/owner_1/settings/1": { autoConfirmOnlineBooking: true, onlineBookingEnabled: true, pixEnabled: true, pixMode: "mercadopago" },
+    "users/owner_1/services/srv_1": {
+      id: "srv_1",
+      name: "Progressiva",
+      price: 200,
+      promoEnabled: true,
+      promoPrice: 150,
+      advanceEnabled: true,
+      advanceType: "percent",
+      advanceValue: 30,
+      durationMinutes: 90,
+    },
+    "users/owner_1/products/prod_1": {
+      id: "prod_1",
+      name: "Máscara",
+      price: 60,
+      promoEnabled: true,
+      promoPrice: 50,
+      advanceEnabled: true,
+      advanceType: "fixed",
+      advanceValue: 15,
+      qty: 4,
+      forSale: true,
+    },
+    "public_booking/studio-a": {
+      slug: "studio-a",
+      ownerUid: "owner_1",
+      enabled: true,
+      autoConfirmOnlineBooking: true,
+      pixEnabled: true,
+      busySlots: [],
+      products: [{ id: "prod_1", name: "Máscara", price: 50, qty: 4 }],
+    },
+    "public_booking/studio-a/requests/req_pix_1": {
+      slug: "studio-a",
+      ownerUid: "owner_1",
+      requestType: "service_booking",
+      clientName: "Juliana",
+      clientPhone: "11988880000",
+      serviceId: "srv_1",
+      serviceName: "Progressiva",
+      servicePrice: 150,
+      durationMinutes: 90,
+      products: [{ productId: "prod_1", name: "Máscara", unitPrice: 50, qty: 1 }],
+      productsTotal: 50,
+      advanceAmount: 60,
+      pixMode: "mercadopago",
+      pixStatus: "awaiting_payment",
+      date: "2026-12-28",
+      time: "14:00",
+      status: "pendente",
+    },
+  });
+
+  // Without verifiedPixPaid -> skipped_awaiting_pix (expected 30% of 150 + 15 = 60)
+  const paused = await processBookingRequestCreated({
+    db,
+    slug: "studio-a",
+    requestId: "req_pix_1",
+    nowMs,
+    serverTimestamp: "TS",
+  });
+  assert.equal(paused.action, "skipped_awaiting_pix");
+  assert.equal(paused.expectedAdvanceAmount, 60);
+  assert.equal(db.store.get("users/owner_1/appointments/auto_req_pix_1"), undefined);
+
+  // With verifiedPixPaid -> confirms appointment (total 200, paidValue 60, status parcial) and creates advpix_ transaction
+  const paidRes = await processBookingRequestCreated({
+    db,
+    slug: "studio-a",
+    requestId: "req_pix_1",
+    nowMs,
+    serverTimestamp: "TS",
+    verifiedPixPaid: true,
+    paidAmount: 60,
+    mpPaymentId: "mp_999",
+  });
+  assert.equal(paidRes.action, "confirmed");
+  assert.equal(paidRes.pixPaidAmount, 60);
+
+  const appt = db.store.get("users/owner_1/appointments/auto_req_pix_1");
+  assert.equal(appt.value, 200);
+  assert.equal(appt.paidValue, 60);
+  assert.equal(appt.paymentStatus, "parcial");
+
+  const tx = db.store.get("users/owner_1/transactions/advpix_req_pix_1");
+  assert.equal(tx.type, "entrada");
+  assert.equal(tx.value, 60);
+  assert.equal(tx.paymentMethod, "Pix");
+  assert.equal(tx.appointmentId, "auto_req_pix_1");
+
+  const req = db.store.get("public_booking/studio-a/requests/req_pix_1");
+  assert.equal(req.status, "aprovado");
+  assert.equal(req.pixStatus, "paid");
+  assert.equal(req.mpPaymentId, "mp_999");
+  assert.equal(db.store.get("users/owner_1/products/prod_1").qty, 3);
+});
+
+test("processBookingRequestCreated splits product_order PIX deposit and remaining balance transactions cleanly", async () => {
+  const nowMs = 1_700_000_600_000;
+  const db = createInMemoryFirestore({
+    "subscriptions/owner_1": { status: "active", planType: "business_mensal", validUntil: 0 },
+    "users/owner_1/settings/1": { autoConfirmOnlineBooking: true, onlineBookingEnabled: true, pixEnabled: true },
+    "users/owner_1/products/prod_1": {
+      id: "prod_1",
+      name: "Kit Escova",
+      price: 120,
+      promoEnabled: true,
+      promoPrice: 100,
+      advanceEnabled: true,
+      advanceType: "percent",
+      advanceValue: 40,
+      qty: 5,
+      forSale: true,
+    },
+    "public_booking/studio-a": {
+      slug: "studio-a",
+      ownerUid: "owner_1",
+      enabled: true,
+      autoConfirmOnlineBooking: true,
+      pixEnabled: true,
+      products: [{ id: "prod_1", name: "Kit Escova", price: 100, qty: 5 }],
+      busySlots: [],
+    },
+    "public_booking/studio-a/requests/req_ord_pix": {
+      slug: "studio-a",
+      ownerUid: "owner_1",
+      requestType: "product_order",
+      clientName: "Bianca",
+      clientPhone: "11933332222",
+      products: [{ productId: "prod_1", name: "Kit Escova", unitPrice: 100, qty: 1 }],
+      productsTotal: 100,
+      advanceAmount: 40,
+      pixStatus: "awaiting_payment",
+      date: "",
+      time: "",
+      status: "pendente",
+    },
+  });
+
+  const confirmed = await processBookingRequestCreated({
+    db,
+    slug: "studio-a",
+    requestId: "req_ord_pix",
+    nowMs,
+    serverTimestamp: "TS",
+    verifiedPixPaid: true,
+    paidAmount: 40,
+    mpPaymentId: "mp_ord_1",
+  });
+  assert.equal(confirmed.action, "confirmed");
+  assert.equal(confirmed.requestType, "product_order");
+
+  const advTx = db.store.get("users/owner_1/transactions/advpix_req_ord_pix");
+  const remTx = db.store.get("users/owner_1/transactions/order_req_ord_pix");
+  assert.equal(advTx.value, 40);
+  assert.equal(advTx.paymentMethod, "Pix");
+  assert.equal(remTx.value, 60);
+  assert.match(remTx.desc, /Saldo pedido online/);
+});
+
+

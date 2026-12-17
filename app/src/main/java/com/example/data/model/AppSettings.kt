@@ -50,7 +50,15 @@ data class AppSettings(
     val businessWhatsapp: String = "",
     val businessInstagram: String = "",
     val galleryPhotosJson: String = "",
-    val autoConfirmOnlineBooking: Boolean = false
+    val autoConfirmOnlineBooking: Boolean = false,
+    // Pagamento antecipado via PIX (Manual ou Automático Mercado Pago)
+    val pixEnabled: Boolean = false,
+    val pixMode: String = PIX_MODE_MANUAL,
+    val pixKeyType: String = "cpf",
+    val pixKey: String = "",
+    val pixRecipientName: String = "",
+    val pixCity: String = "",
+    val pixAutoConfigured: Boolean = false
 ) {
     val companyName: String get() = businessName
     val subtitle: String get() = businessSubtitle
@@ -69,5 +77,8 @@ data class AppSettings(
         const val TOUR_IN_PROGRESS = "in_progress"
         const val TOUR_SKIPPED = "skipped"
         const val TOUR_COMPLETED = "completed"
+
+        const val PIX_MODE_MANUAL = "manual"
+        const val PIX_MODE_MERCADOPAGO = "mercadopago"
     }
 }

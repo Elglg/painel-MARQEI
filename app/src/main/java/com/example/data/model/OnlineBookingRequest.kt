@@ -33,7 +33,13 @@ data class OnlineBookingRequest(
     val requestType: String = TYPE_SERVICE_BOOKING, // "service_booking" | "product_order"
     val productsJson: String = "",
     val productsTotal: Double = 0.0,
-    val stockDeducted: Boolean = false
+    val stockDeducted: Boolean = false,
+    val advanceAmount: Double = 0.0,
+    val pixMode: String = "",
+    val pixStatus: String = "",
+    val pixPaidAmount: Double = 0.0,
+    val mpPaymentId: String? = null,
+    val pixPaidAt: Long? = null
 ) {
     val isPending: Boolean
         get() = status.equals(STATUS_PENDING, ignoreCase = true)
@@ -46,6 +52,16 @@ data class OnlineBookingRequest(
 
     val isProductOrder: Boolean
         get() = requestType.equals(TYPE_PRODUCT_ORDER, ignoreCase = true)
+
+    val hasAdvanceDeposit: Boolean
+        get() = advanceAmount.isFinite() && advanceAmount > 0.0
+
+    val isPixPaid: Boolean
+        get() = pixStatus.equals(PIX_STATUS_PAID, ignoreCase = true)
+
+    val isAwaitingPix: Boolean
+        get() = hasAdvanceDeposit && !isPixPaid &&
+            (pixStatus.isBlank() || pixStatus.equals(PIX_STATUS_AWAITING, ignoreCase = true))
 
     fun resolvedServices(): List<AppointmentServiceEntry> {
         if (isProductOrder) return emptyList()
@@ -90,6 +106,10 @@ data class OnlineBookingRequest(
         const val SOURCE_WEB_LINK = "web_link"
         const val TYPE_SERVICE_BOOKING = "service_booking"
         const val TYPE_PRODUCT_ORDER = "product_order"
+        const val PIX_STATUS_AWAITING = "awaiting_payment"
+        const val PIX_STATUS_PAID = "paid"
+        const val PIX_MODE_MANUAL = "manual"
+        const val PIX_MODE_MERCADOPAGO = "mercadopago"
     }
 }
 
