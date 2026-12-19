@@ -2879,7 +2879,16 @@ class FirestoreSyncManager(
         if (!isSessionActive(userId)) {
             return Result.failure(IllegalStateException("Sessão inativa. Faça login novamente."))
         }
-        val cleanToken = accessToken.trim()
+        var cleanToken = accessToken.trim()
+        if ((cleanToken.startsWith("\"") && cleanToken.endsWith("\"")) || (cleanToken.startsWith("'") && cleanToken.endsWith("'"))) {
+            cleanToken = cleanToken.substring(1, cleanToken.length - 1).trim()
+        }
+        cleanToken = cleanToken.replaceFirst(Regex("^bearer\\s+", RegexOption.IGNORE_CASE), "").trim()
+        if (cleanToken.startsWith("TEST-", ignoreCase = true)) {
+            return Result.failure(
+                IllegalArgumentException("Use o Access Token de produção (começa com APP_USR-). O token de teste (TEST-) não gera PIX real.")
+            )
+        }
         if (cleanToken.length < 16 || cleanToken.length > 512) {
             return Result.failure(IllegalArgumentException("Informe um Access Token válido do Mercado Pago."))
         }

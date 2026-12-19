@@ -117,6 +117,58 @@ function setSecurityHeaders(res) {
   res.setHeader("X-Content-Type-Options", "nosniff");
 }
 
+function normalizeAccessToken(raw) {
+  let clean = String(raw || "").trim();
+  if ((clean.startsWith('"') && clean.endsWith('"')) || (clean.startsWith("'") && clean.endsWith("'"))) {
+    clean = clean.slice(1, -1).trim();
+  }
+  clean = clean.replace(/^bearer\s+/i, "").trim();
+  return clean;
+}
+
+function mapMercadoPagoCreateError(httpStatus, errBody) {
+  const rawMsg = String(errBody?.message || "").trim();
+  const causeList = Array.isArray(errBody?.cause) ? errBody.cause : [];
+  const causeText = causeList
+    .map((c) => `${c?.code || ""} ${c?.description || ""}`.trim())
+    .join(" | ");
+  const combined = `${rawMsg} ${causeText}`.toLowerCase();
+
+  if (httpStatus === 401 || httpStatus === 403) {
+    return {
+      httpStatus: 400,
+      status: "invalid_mercadopago_token",
+      message: "Token do Mercado Pago inválido ou expirado. Confira se copiou o Access Token de produção (APP_USR-...) no app.",
+    };
+  }
+  if (combined.includes("without key") || combined.includes("qr render") || combined.includes("financial identity") || combined.includes("key enabled")) {
+    return {
+      httpStatus: 400,
+      status: "mercadopago_missing_pix_key",
+      message: "A conta do Mercado Pago ainda não tem uma chave PIX cadastrada para gerar QR Code. Cadastre uma chave PIX no app do Mercado Pago e tente novamente.",
+    };
+  }
+  if (combined.includes("collector") && combined.includes("payer")) {
+    return {
+      httpStatus: 400,
+      status: "mercadopago_same_account",
+      message: "Não é possível gerar cobrança PIX para a própria conta vendedora.",
+    };
+  }
+  if (combined.includes("test") && combined.includes("credential")) {
+    return {
+      httpStatus: 400,
+      status: "invalid_mercadopago_token",
+      message: "Use o Access Token de produção do Mercado Pago (começa com APP_USR-), não o token de teste.",
+    };
+  }
+  return {
+    httpStatus: 502,
+    status: "mercadopago_error",
+    message: "O Mercado Pago recusou a geração do PIX agora. Verifique se a conta está verificada e com chave PIX ativa.",
+  };
+}
+
 function computeAuthoritativeAdvance({
   settings,
   profile,
@@ -365,7 +417,7 @@ function createPixPaymentHandler({
       });
 
       const accessToken = mpDocSnap.exists
-        ? String(mpDocSnap.data()?.accessToken || "").trim()
+        ? normalizeAccessToken(mpDocSnap.data()?.accessToken)
         : "";
 
       if (action === "create") {
@@ -445,17 +497,19 @@ function createPixPaymentHandler({
         });
 
         if (!mpCreateRes.ok) {
-          if (mpCreateRes.status === 401 || mpCreateRes.status === 403) {
-            return res.status(400).json({
-              ok: false,
-              status: "invalid_mercadopago_token",
-              message: "Token do Mercado Pago inválido ou expirado. Atualize no aplicativo.",
-            });
-          }
-          return res.status(502).json({
+          const mpErrBody = await mpCreateRes.json().catch(() => null);
+          const mapped = mapMercadoPagoCreateError(mpCreateRes.status, mpErrBody);
+          console.error("mercadopago create payment failed", {
+            slug,
+            requestId,
+            mpStatus: mpCreateRes.status,
+            mappedStatus: mapped.status,
+            mpMessage: String(mpErrBody?.message || "").slice(0, 160),
+          });
+          return res.status(mapped.httpStatus).json({
             ok: false,
-            status: "mercadopago_error",
-            message: "Não foi possível gerar o PIX agora. Tente novamente em instantes.",
+            status: mapped.status,
+            message: mapped.message,
           });
         }
 

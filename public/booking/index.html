@@ -5697,6 +5697,7 @@
 
       let resolvedCode = "";
       let isMpActive = false;
+      let mpErrorMessage = "";
 
       if (payload.pixMode === "mercadopago" && requestId) {
         pixPaymentTitle.textContent = "Pague com PIX (Mercado Pago)";
@@ -5731,6 +5732,12 @@
               }
               await checkPixPaymentStatusNow(requestId);
             }, 4000);
+          } else if (mpData && typeof mpData.message === "string" && mpData.message.trim()) {
+            mpErrorMessage = mpData.message.trim();
+          } else if (mpRes.status === 404) {
+            mpErrorMessage = "O endpoint automático (/api/pix-payment) não está publicado neste servidor.";
+          } else if (mpRes.status === 503) {
+            mpErrorMessage = "O servidor ainda não está configurado com as credenciais do Firebase para gerar PIX automático.";
           }
         } catch (_) {
           // fallback below if manual key exists
@@ -5753,8 +5760,10 @@
         pixPaymentTitle.textContent = "PIX temporariamente indisponível";
         pixQrWrap.classList.add("hidden");
         pixCheckStatusBtn.classList.add("hidden");
-        pixCodeBox.textContent = "Não foi possível gerar o código automático agora. Envie mensagem no WhatsApp abaixo para concluir o pagamento do sinal.";
-        pixPaymentNote.textContent = "";
+        pixCodeBox.textContent = mpErrorMessage || "Não foi possível gerar o código automático agora. Envie mensagem no WhatsApp abaixo para concluir o pagamento do sinal.";
+        pixPaymentNote.textContent = mpErrorMessage
+          ? "Se preferir, envie mensagem no WhatsApp abaixo para concluir o pagamento do sinal."
+          : "";
         return;
       }
 
