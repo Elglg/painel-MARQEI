@@ -64,7 +64,9 @@ vm.runInContext(
     isProfilePixEnabled,
     resolveProfilePixMode,
     computeOrderAdvanceSummary,
+    normalizePixKey,
     generatePixBrCode,
+    qrFormatBits,
     encodeQrMatrix
   };`,
   context
@@ -740,15 +742,56 @@ test("generatePixBrCode and encodeQrMatrix generate valid EMVCo PIX BR Code and 
     }
   };
 
+  const checkFormatAndDarkModule = (qr) => {
+    const n = qr.size;
+    const mat = qr.modules;
+    const expectedFormat = core.qrFormatBits(qr.mask);
+    assert.equal(mat[n - 8][8], 1, "Mandatory dark module (size-8, 8) must always be 1");
+    const tl = [];
+    for (let i = 0; i <= 5; i++) tl.push(mat[8][i]);
+    tl.push(mat[8][7], mat[8][8], mat[7][8]);
+    for (let i = 9; i < 15; i++) tl.push(mat[14 - i][8]);
+    const copy2 = [];
+    for (let i = 0; i < 7; i++) copy2.push(mat[n - 1 - i][8]);
+    for (let i = 7; i < 15; i++) copy2.push(mat[8][n - 15 + i]);
+    const expectedStr = expectedFormat.toString(2).padStart(15, "0");
+    assert.equal(tl.join(""), expectedStr, "Top-left format info mismatch");
+    assert.equal(copy2.join(""), expectedStr, "Bottom-left/top-right format info mismatch");
+  };
+
   const qrShort = core.encodeQrMatrix(brCode);
   assert.ok(qrShort && qrShort.size >= 21);
   assert.equal(qrShort.modules.length, qrShort.modules[0].length);
   checkFinder(qrShort);
+  checkFormatAndDarkModule(qrShort);
 
   const longMpPayload = "00020101021226890014br.gov.bcb.pix2567pix-qr.mercadopago.com/instore/o/v2/abcdef0123456789abcdef0123456789520400005303986540550.005802BR5915STUDIO MARQEI6009SAO PAULO62070503***6304ABCD";
   const qrLong = core.encodeQrMatrix(longMpPayload);
   assert.ok(qrLong && qrLong.size >= 45);
   assert.equal(qrLong.modules.length, qrLong.modules[0].length);
   checkFinder(qrLong);
+  checkFormatAndDarkModule(qrLong);
+
+  // Verify BCB PIX key normalization for CPF, CNPJ, phone, email, and random key
+  assert.equal(core.normalizePixKey("123.456.789-01", "cpf"), "12345678901");
+  assert.equal(core.normalizePixKey("12.345.678/0001-90", "cnpj"), "12345678000190");
+  assert.equal(core.normalizePixKey("(11) 99988-7766", "telefone"), "+5511999887766");
+  assert.equal(core.normalizePixKey("Contato@Studio.COM", "email"), "contato@studio.com");
+  assert.equal(
+    core.normalizePixKey("123E4567-E89B-12D3-A456-426614174000", "aleatoria"),
+    "123e4567-e89b-12d3-a456-426614174000"
+  );
+  const cpfBr = core.generatePixBrCode({
+    pixKey: "123.456.789-01",
+    pixKeyType: "cpf",
+    merchantName: "Conta 2",
+    merchantCity: "SAO PAULO",
+    amount: 5,
+    txId: "REQ123"
+  });
+  assert.ok(cpfBr.includes("011112345678901"), "Formatted CPF must be encoded as 11 digits");
+  const qrCpf = core.encodeQrMatrix(cpfBr);
+  checkFinder(qrCpf);
+  checkFormatAndDarkModule(qrCpf);
 });
 

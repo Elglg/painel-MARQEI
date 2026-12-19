@@ -1623,8 +1623,10 @@
     }
 
     .pix-qr-canvas {
-      width: 200px;
-      height: 200px;
+      width: 220px;
+      height: 220px;
+      max-width: 100%;
+      image-rendering: crisp-edges;
       image-rendering: pixelated;
     }
 
@@ -3218,8 +3220,35 @@
       return crc.toString(16).toUpperCase().padStart(4, "0");
     }
 
-    function generatePixBrCode({ pixKey, merchantName = "", merchantCity = "", amount = 0, txId = "***" }) {
-      const cleanKey = String(pixKey || "").trim();
+    function normalizePixKey(pixKey, pixKeyType = "") {
+      const raw = String(pixKey || "").trim();
+      if (!raw) return "";
+      const type = String(pixKeyType || "").trim().toLowerCase();
+      const digits = raw.replace(/\D/g, "");
+      if (type === "email" || raw.includes("@")) {
+        return raw.toLowerCase();
+      }
+      if (type === "aleatoria" || type === "evp" || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw)) {
+        return raw.toLowerCase();
+      }
+      if (type === "telefone" || type === "phone" || type === "celular" || raw.startsWith("+")) {
+        if (!digits) return raw;
+        if (digits.length === 10 || digits.length === 11) {
+          return `+55${digits}`;
+        }
+        return `+${digits}`;
+      }
+      if (type === "cpf" || type === "cnpj") {
+        return digits || raw;
+      }
+      if ((digits.length === 11 || digits.length === 14) && /^[0-9.\-/\s]+$/.test(raw)) {
+        return digits;
+      }
+      return raw;
+    }
+
+    function generatePixBrCode({ pixKey, pixKeyType = "", merchantName = "", merchantCity = "", amount = 0, txId = "***" }) {
+      const cleanKey = normalizePixKey(pixKey, pixKeyType);
       if (!cleanKey) return "";
       const cleanName = sanitizePixAscii(merchantName, 25) || "RECEBEDOR";
       const cleanCity = sanitizePixAscii(merchantCity, 15) || "SAO PAULO";
@@ -3514,8 +3543,9 @@
         trial[8][8] = (fBits >> 7) & 1;
         trial[7][8] = (fBits >> 6) & 1;
         for (let i = 9; i < 15; i++) trial[14 - i][8] = (fBits >> (14 - i)) & 1;
-        for (let i = 0; i < 8; i++) trial[size - 1 - i][8] = (fBits >> (14 - i)) & 1;
-        for (let i = 8; i < 15; i++) trial[8][size - 15 + i] = (fBits >> (14 - i)) & 1;
+        for (let i = 0; i < 7; i++) trial[size - 1 - i][8] = (fBits >> (14 - i)) & 1;
+        trial[size - 8][8] = 1; // Mandatory ISO/IEC 18004 dark module (4 * version + 9, 8)
+        for (let i = 7; i < 15; i++) trial[8][size - 15 + i] = (fBits >> (14 - i)) & 1;
 
         let penalty = 0;
         for (let r = 0; r < size; r++) {
@@ -5586,20 +5616,20 @@
       if (!qr) return false;
       const ctx = canvasEl.getContext("2d");
       if (!ctx) return false;
-      const quiet = 2;
+      const quiet = 4; // ISO/IEC 18004 required 4-module quiet zone
       const totalModules = qr.size + quiet * 2;
-      const dim = 220;
+      const cell = Math.max(4, Math.floor(264 / totalModules));
+      const dim = cell * totalModules;
       canvasEl.width = dim;
       canvasEl.height = dim;
+      ctx.imageSmoothingEnabled = false;
       ctx.fillStyle = "#FFFFFF";
       ctx.fillRect(0, 0, dim, dim);
-      const cell = Math.floor(dim / totalModules);
-      const offset = Math.floor((dim - cell * totalModules) / 2);
-      ctx.fillStyle = "#111116";
+      ctx.fillStyle = "#000000";
       for (let r = 0; r < qr.size; r++) {
         for (let c = 0; c < qr.size; c++) {
           if (qr.modules[r][c] === 1) {
-            ctx.fillRect(offset + (c + quiet) * cell, offset + (r + quiet) * cell, cell, cell);
+            ctx.fillRect((c + quiet) * cell, (r + quiet) * cell, cell, cell);
           }
         }
       }
@@ -5712,6 +5742,7 @@
         pixCheckStatusBtn.classList.add("hidden");
         resolvedCode = generatePixBrCode({
           pixKey: profile.pixKey,
+          pixKeyType: profile.pixKeyType || "",
           merchantName: profile.pixRecipientName || profile.businessName || "MARQEI",
           merchantCity: profile.pixCity || "SAO PAULO",
           amount: advAmount,
