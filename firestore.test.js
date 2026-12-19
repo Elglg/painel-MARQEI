@@ -1357,4 +1357,100 @@ test("Advance PIX & Mercado Pago secret isolation: owner-only token doc, visitor
   );
 });
 
+test("Full storefront stress test: 7-day dayHours + 4 galleryPhotos + logo + cover + colors + products + promo + PIX passes create and update under 1000 expressions", async () => {
+  await grantBusinessSubscription(ALICE_UID);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const validJpegData = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD=";
+
+  const fullPayload = {
+    slug: "conta-2-studio",
+    ownerUid: ALICE_UID,
+    enabled: true,
+    businessName: "Conta 2",
+    businessSubtitle: "Barbearia e estética completa com agendamento online.",
+    workingDays: [1, 2, 3, 4, 5, 6, 7],
+    startHour: "08:00",
+    endHour: "19:00",
+    dayHours: {
+      "1": { startHour: "08:00", endHour: "19:00" },
+      "2": { startHour: "08:00", endHour: "19:00" },
+      "3": { startHour: "08:00", endHour: "19:00" },
+      "4": { startHour: "08:00", endHour: "19:00" },
+      "5": { startHour: "08:00", endHour: "20:00" },
+      "6": { startHour: "08:00", endHour: "18:00" },
+      "7": { startHour: "09:00", endHour: "14:00" }
+    },
+    slotStepMinutes: 30,
+    minAdvanceHours: 2,
+    maxDaysAhead: 30,
+    services: [
+      { id: "srv_1", name: "Corte", price: 35, originalPrice: 50, promoEnabled: true, promoPrice: 35, durationMinutes: 50, advanceEnabled: true, advanceType: "percent", advanceValue: 30 },
+      { id: "srv_2", name: "Barba", price: 25, durationMinutes: 30 }
+    ],
+    products: [
+      { id: "prod_1", name: "Pomada Modeladora", price: 45, originalPrice: 60, promoEnabled: true, promoPrice: 45, qty: 10, category: "Finalizadores", advanceEnabled: true, advanceType: "fixed", advanceValue: 20 }
+    ],
+    busySlots: [
+      { date: "2026-12-20", startTime: "10:00", durationMinutes: 50, professionalId: "prof_1" }
+    ],
+    professionals: [
+      { id: "prof_1", name: "Ana Paula", specialty: "Cabeleireira", colorHex: "#D91B5C", photoDataUrl: validJpegData },
+      { id: "prof_2", name: "Daniela", specialty: "Barbeiro", colorHex: "#7C3AED", photoDataUrl: validJpegData }
+    ],
+    primaryColorHex: "#0F766E",
+    secondaryColorHex: "#18181D",
+    backgroundColorHex: "#121218",
+    logoDataUrl: validJpegData,
+    coverPhotoDataUrl: validJpegData,
+    galleryPhotos: [validJpegData, validJpegData, validJpegData, validJpegData],
+    address: "Rua das Palmeiras, 410 - Centro",
+    whatsapp: "(11) 98888-7766",
+    instagram: "@conta2_studio",
+    autoConfirmOnlineBooking: true,
+    pixEnabled: true,
+    pixMode: "mercadopago",
+    pixAutoEnabled: true,
+    pixKeyType: "cpf",
+    pixKey: "12345678900",
+    pixRecipientName: "Conta 2",
+    pixCity: "SAO PAULO",
+    updatedAt: safeTimestamp()
+  };
+
+  // Both initial create and subsequent full update must succeed well under the 1000-expression limit
+  await assertSucceeds(
+    aliceDb.collection("public_booking").doc("conta-2-studio").set(fullPayload)
+  );
+  await assertSucceeds(
+    aliceDb.collection("public_booking").doc("conta-2-studio").set({
+      ...fullPayload,
+      businessName: "Conta 2 Premium",
+      updatedAt: safeTimestamp()
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("public_booking").doc("conta-2-studio").set({
+      ...fullPayload,
+      dayHours: {
+        "0": { start: "09:00", end: "14:00" },
+        "1": { start: "08:00", end: "19:00" },
+        "2": { start: "08:00", end: "19:00" },
+        "3": { start: "08:00", end: "19:00" },
+        "4": { start: "08:00", end: "19:00" },
+        "5": { start: "08:00", end: "20:00" },
+        "6": { start: "08:00", end: "18:00" }
+      },
+      businessAddress: "Rua das Palmeiras, 410",
+      bookingBaseUrl: "https://marqeiagendamento.vercel.app",
+      updatedAtMs: Date.now(),
+      updatedAt: Date.now()
+    })
+  );
+  await assertSucceeds(
+    unauthDb.collection("public_booking").doc("conta-2-studio").get()
+  );
+});
+
+
 

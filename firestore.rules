@@ -65,10 +65,10 @@ service cloud.firestore {
     }
 
     function hasActiveBusinessPlan(userId) {
-      return (request.auth != null && request.auth.uid == userId && isAdmin()) || (
+      return (
         exists(/databases/$(database)/documents/subscriptions/$(userId)) &&
         hasActiveBusinessSubData(get(/databases/$(database)/documents/subscriptions/$(userId)).data)
-      );
+      ) || (request.auth != null && request.auth.uid == userId && isAdmin());
     }
 
     function isActiveStaffMember(userId) {
@@ -128,35 +128,22 @@ service cloud.firestore {
     }
 
     function isValidOptionalHexColor(val) {
-      return val == null || val == '' || (val is string && val.matches('^\\s*#[0-9a-fA-F]{6}\\s*$'));
+      return val == null || val.matches('^(\\s*#[0-9a-fA-F]{6}\\s*)?$');
     }
 
-    function isValidOptionalImageDataOrUrl(val, maxLen) {
-      return val == null || val == '' || (
-        val is string && val.size() <= maxLen &&
-        val.matches('^(data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\\s]+|https://.*)$')
-      );
-    }
-
-    function isValidHourMinuteStr(val) {
-      return val is string && val.matches('^\\s*([01][0-9]|2[0-3]):[0-5][0-9]\\s*$');
+    function isValidOptionalImageDataOrUrl(val) {
+      return val == null || val.matches('^($|data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\\s]+|https://.*)$');
     }
 
     function isValidDayHourWindow(win) {
-      return win is map && win.size() == 2 && (
-        ('startHour' in win && 'endHour' in win &&
-          isValidHourMinuteStr(win.startHour) && isValidHourMinuteStr(win.endHour) &&
-          win.endHour.trim() > win.startHour.trim()) ||
-        ('start' in win && 'end' in win &&
-          isValidHourMinuteStr(win.start) && isValidHourMinuteStr(win.end) &&
-          win.end.trim() > win.start.trim())
-      );
+      return ('startHour' in win && win.endHour > win.startHour &&
+          (win.startHour + '-' + win.endHour).matches('^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$')) ||
+        ('start' in win && win.end > win.start &&
+          (win.start + '-' + win.end).matches('^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$'));
     }
 
     function isValidDayHoursMap(dh) {
       return dh == null || (
-        dh is map &&
-        dh.size() <= 7 &&
         dh.keys().hasOnly(['0', '1', '2', '3', '4', '5', '6', '7']) &&
         (!('0' in dh) || isValidDayHourWindow(dh['0'])) &&
         (!('1' in dh) || isValidDayHourWindow(dh['1'])) &&
@@ -169,12 +156,26 @@ service cloud.firestore {
       );
     }
 
-    function isValidPublicBookingCore(data, slug) {
-      return data.keys().hasAll([
-        'slug', 'ownerUid', 'enabled', 'businessName',
-        'workingDays', 'startHour', 'endHour', 'slotStepMinutes', 'services', 'updatedAt'
-      ]) &&
-      data.keys().hasOnly([
+    function isValidGalleryItem(val) {
+      return val.matches('^($|data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\\s]+|https://.*)$');
+    }
+
+    function isValidGalleryPhotos(gp) {
+      return gp == null || (
+        gp is list && gp.size() <= 4 &&
+        (gp.size() < 1 || isValidGalleryItem(gp[0])) &&
+        (gp.size() < 2 || isValidGalleryItem(gp[1])) &&
+        (gp.size() < 3 || isValidGalleryItem(gp[2])) &&
+        (gp.size() < 4 || isValidGalleryItem(gp[3]))
+      );
+    }
+
+    function isValidPublicMapList(val) {
+      return val == null || (val is list && (val.size() == 0 || val[0] is map));
+    }
+
+    function isValidPublicBookingProfile(data, slug) {
+      return data.keys().hasOnly([
         'slug', 'ownerUid', 'enabled', 'businessName', 'businessSubtitle',
         'workingDays', 'startHour', 'endHour', 'dayHours', 'slotStepMinutes',
         'minAdvanceHours', 'maxDaysAhead', 'services', 'products', 'busySlots',
@@ -188,86 +189,30 @@ service cloud.firestore {
         'pixKey', 'pixRecipientName', 'pixCity'
       ]) &&
       data.slug == slug &&
-      data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
       data.enabled is bool &&
-      data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 80 &&
-      (!('businessSubtitle' in data) || isValidOptStrVal(data.businessSubtitle, 500)) &&
+      data.businessName is string && data.businessName.size() >= 1 &&
       data.workingDays is list && data.workingDays.size() <= 7 &&
       (data.workingDays.size() == 0 || data.workingDays[0] is int) &&
-      isValidHourMinuteStr(data.startHour) &&
-      isValidHourMinuteStr(data.endHour) &&
+      (data.startHour + '-' + data.endHour).matches('^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$') &&
       data.slotStepMinutes is int && data.slotStepMinutes >= 15 && data.slotStepMinutes <= 120 &&
       data.services is list && data.services.size() <= 50 &&
       (data.services.size() == 0 || data.services[0] is map) &&
       (
         (data.updatedAt is timestamp && data.updatedAt <= request.time + duration.value(10, 'm')) ||
         (data.updatedAt is int && data.updatedAt >= 0)
-      );
-    }
-
-    function isValidGalleryPhotos(gp) {
-      return gp == null || (
-        gp is list && gp.size() <= 4 &&
-        (gp.size() < 1 || isValidOptionalImageDataOrUrl(gp[0], 200000)) &&
-        (gp.size() < 2 || isValidOptionalImageDataOrUrl(gp[1], 200000)) &&
-        (gp.size() < 3 || isValidOptionalImageDataOrUrl(gp[2], 200000)) &&
-        (gp.size() < 4 || isValidOptionalImageDataOrUrl(gp[3], 200000))
-      );
-    }
-
-    function isValidPixPublicFields(data) {
-      return !data.keys().hasAny([
-          'pixEnabled', 'pixMode', 'pixAutoEnabled', 'pixKeyType',
-          'pixKey', 'pixRecipientName', 'pixCity'
-        ]) || (
-          (!('pixEnabled' in data) || data.pixEnabled == null || data.pixEnabled is bool) &&
-          (!('pixMode' in data) || data.pixMode in [null, 'manual', 'mercadopago']) &&
-          (!('pixAutoEnabled' in data) || data.pixAutoEnabled == null || data.pixAutoEnabled is bool) &&
-          (!('pixKeyType' in data) || isValidOptStrVal(data.pixKeyType, 20)) &&
-          (!('pixKey' in data) || isValidOptStrVal(data.pixKey, 120)) &&
-          (!('pixRecipientName' in data) || isValidOptStrVal(data.pixRecipientName, 60)) &&
-          (!('pixCity' in data) || isValidOptStrVal(data.pixCity, 40))
-        );
-    }
-
-    function isValidPublicAliases(data) {
-      return !data.keys().hasAny([
-          'businessAddress', 'businessWhatsapp', 'businessInstagram',
-          'bookingBaseUrl', 'bookingUrl', 'baseUrl'
-        ]) || (
-          (!('businessAddress' in data) || isValidOptStrVal(data.businessAddress, 160)) &&
-          (!('businessWhatsapp' in data) || isValidOptStrVal(data.businessWhatsapp, 32)) &&
-          (!('businessInstagram' in data) || isValidOptStrVal(data.businessInstagram, 80)) &&
-          (!('bookingBaseUrl' in data) || isValidOptStrVal(data.bookingBaseUrl, 200)) &&
-          (!('bookingUrl' in data) || isValidOptStrVal(data.bookingUrl, 240)) &&
-          (!('baseUrl' in data) || isValidOptStrVal(data.baseUrl, 200))
-        );
-    }
-
-    function isValidPublicBookingOptional(data) {
-      return (!('autoConfirmOnlineBooking' in data) || data.autoConfirmOnlineBooking == null || data.autoConfirmOnlineBooking is bool) &&
-        (!('dayHours' in data) || isValidDayHoursMap(data.dayHours)) &&
-        (!('minAdvanceHours' in data) || data.minAdvanceHours == null || (data.minAdvanceHours is int && data.minAdvanceHours >= 0 && data.minAdvanceHours <= 168)) &&
-        (!('maxDaysAhead' in data) || data.maxDaysAhead == null || (data.maxDaysAhead is int && data.maxDaysAhead >= 1 && data.maxDaysAhead <= 90)) &&
-        (!('products' in data) || data.products == null || (data.products is list && data.products.size() <= 80 && (data.products.size() == 0 || data.products[0] is map))) &&
-        (!('busySlots' in data) || data.busySlots == null || (data.busySlots is list && data.busySlots.size() <= 400 && (data.busySlots.size() == 0 || data.busySlots[0] is map))) &&
-        (!('professionals' in data) || data.professionals == null || (data.professionals is list && data.professionals.size() <= 50 && (data.professionals.size() == 0 || data.professionals[0] is map))) &&
-        (!('primaryColorHex' in data) || isValidOptionalHexColor(data.primaryColorHex)) &&
-        (!('secondaryColorHex' in data) || isValidOptionalHexColor(data.secondaryColorHex)) &&
-        (!('backgroundColorHex' in data) || isValidOptionalHexColor(data.backgroundColorHex)) &&
-        (!('logoDataUrl' in data) || isValidOptionalImageDataOrUrl(data.logoDataUrl, 300000)) &&
-        (!('coverPhotoDataUrl' in data) || isValidOptionalImageDataOrUrl(data.coverPhotoDataUrl, 300000)) &&
-        (!('address' in data) || isValidOptStrVal(data.address, 160)) &&
-        (!('whatsapp' in data) || isValidOptStrVal(data.whatsapp, 32)) &&
-        (!('instagram' in data) || isValidOptStrVal(data.instagram, 80)) &&
-        isValidPublicAliases(data) &&
-        isValidPixPublicFields(data) &&
-        (!('updatedAtMs' in data) || data.updatedAtMs == null || (data.updatedAtMs is int && data.updatedAtMs >= 0)) &&
-        (!('galleryPhotos' in data) || isValidGalleryPhotos(data.galleryPhotos));
-    }
-
-    function isValidPublicBookingProfile(data, slug) {
-      return isValidPublicBookingCore(data, slug) && isValidPublicBookingOptional(data);
+      ) &&
+      (!('autoConfirmOnlineBooking' in data) || data.autoConfirmOnlineBooking == null || data.autoConfirmOnlineBooking is bool) &&
+      (!('dayHours' in data) || isValidDayHoursMap(data.dayHours)) &&
+      (!('products' in data) || isValidPublicMapList(data.products)) &&
+      (!('busySlots' in data) || isValidPublicMapList(data.busySlots)) &&
+      (!('professionals' in data) || isValidPublicMapList(data.professionals)) &&
+      (!('primaryColorHex' in data) || isValidOptionalHexColor(data.primaryColorHex)) &&
+      (!('secondaryColorHex' in data) || isValidOptionalHexColor(data.secondaryColorHex)) &&
+      (!('backgroundColorHex' in data) || isValidOptionalHexColor(data.backgroundColorHex)) &&
+      (!('logoDataUrl' in data) || isValidOptionalImageDataOrUrl(data.logoDataUrl)) &&
+      (!('coverPhotoDataUrl' in data) || isValidOptionalImageDataOrUrl(data.coverPhotoDataUrl)) &&
+      (!('pixMode' in data) || data.pixMode == null || data.pixMode == 'manual' || data.pixMode == 'mercadopago') &&
+      (!('galleryPhotos' in data) || isValidGalleryPhotos(data.galleryPhotos));
     }
 
     function isValidBookingRequestCreate(data, slug) {
@@ -396,9 +341,8 @@ service cloud.firestore {
       allow update: if request.auth != null &&
         isValidSlug(slug) &&
         resource.data.ownerUid == request.auth.uid &&
-        request.resource.data.ownerUid == resource.data.ownerUid &&
-        request.resource.data.slug == resource.data.slug &&
-        hasActiveBusinessPlan(resource.data.ownerUid) &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        hasActiveBusinessPlan(request.auth.uid) &&
         isValidPublicBookingProfile(request.resource.data, slug);
       allow delete: if request.auth != null &&
         isValidSlug(slug) &&

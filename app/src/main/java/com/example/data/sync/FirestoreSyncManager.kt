@@ -21,6 +21,7 @@ import com.example.notifications.NotificationHelper
 import com.example.util.BookingLinkUtils
 import com.example.util.BusinessLogoUtils
 import com.example.util.ClientVisitUtils
+import com.example.util.PublicBookingPublishLayer
 import com.example.util.PublicBookingSyncOutcome
 import com.example.data.model.UserSubscription
 import com.google.firebase.auth.FirebaseAuth
@@ -110,7 +111,18 @@ class FirestoreSyncManager(
     @Volatile
     private var pendingMirrorSyncUserId: String? = null
     private val pendingRequestDecisionIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val writeTokenGen = java.util.concurrent.atomic.AtomicLong(0L)
+    private val inFlightServiceWriteTokens = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val inFlightProductWriteTokens = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val mirrorSyncMutex = Mutex()
+
+    private fun readDoubleField(doc: com.google.firebase.firestore.DocumentSnapshot, field: String): Double {
+        return when (val raw = doc.get(field)) {
+            is Number -> raw.toDouble().takeIf { it.isFinite() } ?: 0.0
+            is String -> raw.replace(",", ".").trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0
+            else -> 0.0
+        }
+    }
 
     fun setBusinessPlanAccess(userId: String, allowed: Boolean) {
         if (userId.isBlank() || activeUserId != userId || !isSessionActive(userId)) return
@@ -351,20 +363,27 @@ class FirestoreSyncManager(
                                         try { doc.reference.delete() } catch (_: Throwable) {}
                                         continue
                                     }
+                                    val writeKey = "$userId:$id"
+                                    val local = dao.getServiceById(id, userId)
+                                    if (inFlightServiceWriteTokens.containsKey(writeKey)) {
+                                        continue
+                                    }
+                                    if (local != null && doc.metadata.isFromCache && !doc.metadata.hasPendingWrites()) {
+                                        continue
+                                    }
                                     val name = doc.getString("name") ?: ""
-                                    val duration = doc.getLong("durationMinutes")?.toInt() ?: 30
-                                    val price = doc.getDouble("price") ?: 0.0
+                                    val duration = (doc.get("durationMinutes") as? Number)?.toInt() ?: 30
+                                    val price = readDoubleField(doc, "price")
                                     val description = doc.getString("description") ?: ""
                                     val category = doc.getString("category") ?: ""
                                     val photoBase64 = doc.getString("photoBase64") ?: ""
                                     val promoEnabled = doc.getBoolean("promoEnabled") ?: false
-                                    val promoPrice = doc.getDouble("promoPrice") ?: 0.0
+                                    val promoPrice = readDoubleField(doc, "promoPrice")
                                     val advanceEnabled = doc.getBoolean("advanceEnabled") ?: false
                                     val advanceType = doc.getString("advanceType") ?: ServiceItem.ADVANCE_TYPE_FIXED
-                                    val advanceValue = doc.getDouble("advanceValue") ?: 0.0
-                                    val updatedAt = doc.getLong("updatedAt") ?: 0L
+                                    val advanceValue = readDoubleField(doc, "advanceValue")
+                                    val updatedAt = (doc.get("updatedAt") as? Number)?.toLong() ?: 0L
 
-                                    val local = dao.getServiceById(id, userId)
                                     if (local == null || updatedAt >= local.updatedAt) {
                                         dao.insertService(
                                             ServiceItem(
@@ -692,24 +711,31 @@ class FirestoreSyncManager(
                                         try { doc.reference.delete() } catch (_: Throwable) {}
                                         continue
                                     }
+                                    val writeKey = "$userId:$id"
+                                    val local = dao.getProductById(id, userId)
+                                    if (inFlightProductWriteTokens.containsKey(writeKey)) {
+                                        continue
+                                    }
+                                    if (local != null && doc.metadata.isFromCache && !doc.metadata.hasPendingWrites()) {
+                                        continue
+                                    }
                                     val name = doc.getString("name") ?: ""
-                                    val qty = (doc.getLong("qty") ?: 0L).toInt()
-                                    val minQty = (doc.getLong("minQty") ?: 1L).toInt()
-                                    val cost = doc.getDouble("cost") ?: 0.0
-                                    val price = doc.getDouble("price") ?: 0.0
+                                    val qty = (doc.get("qty") as? Number)?.toInt() ?: 0
+                                    val minQty = (doc.get("minQty") as? Number)?.toInt() ?: 1
+                                    val cost = readDoubleField(doc, "cost")
+                                    val price = readDoubleField(doc, "price")
                                     val forSale = doc.getBoolean("forSale") ?: false
                                     val category = doc.getString("category") ?: ""
                                     val description = doc.getString("description") ?: ""
                                     val showInBooking = doc.getBoolean("showInBooking") ?: true
                                     val photoBase64 = doc.getString("photoBase64") ?: ""
-                                    val updatedAt = doc.getLong("updatedAt") ?: 0L
+                                    val updatedAt = (doc.get("updatedAt") as? Number)?.toLong() ?: 0L
                                     val promoEnabled = doc.getBoolean("promoEnabled") ?: false
-                                    val promoPrice = doc.getDouble("promoPrice") ?: 0.0
+                                    val promoPrice = readDoubleField(doc, "promoPrice")
                                     val advanceEnabled = doc.getBoolean("advanceEnabled") ?: false
                                     val advanceType = doc.getString("advanceType") ?: Product.ADVANCE_TYPE_FIXED
-                                    val advanceValue = doc.getDouble("advanceValue") ?: 0.0
+                                    val advanceValue = readDoubleField(doc, "advanceValue")
 
-                                    val local = dao.getProductById(id, userId)
                                     if (local == null || updatedAt >= local.updatedAt) {
                                         dao.insertProduct(
                                             Product(
@@ -977,20 +1003,23 @@ class FirestoreSyncManager(
                     try { doc.reference.delete().await() } catch (_: Throwable) {}
                     continue
                 }
+                if (inFlightServiceWriteTokens.containsKey("$userId:$id")) {
+                    continue
+                }
                 val s = ServiceItem(
                     id = id,
                     name = doc.getString("name") ?: "",
-                    durationMinutes = doc.getLong("durationMinutes")?.toInt() ?: 30,
-                    price = doc.getDouble("price") ?: 0.0,
+                    durationMinutes = (doc.get("durationMinutes") as? Number)?.toInt() ?: 30,
+                    price = readDoubleField(doc, "price"),
                     ownerUid = userId,
                     description = doc.getString("description") ?: "",
                     category = doc.getString("category") ?: "",
                     photoBase64 = doc.getString("photoBase64") ?: "",
                     promoEnabled = doc.getBoolean("promoEnabled") ?: false,
-                    promoPrice = doc.getDouble("promoPrice") ?: 0.0,
+                    promoPrice = readDoubleField(doc, "promoPrice"),
                     advanceEnabled = doc.getBoolean("advanceEnabled") ?: false,
                     advanceType = doc.getString("advanceType") ?: ServiceItem.ADVANCE_TYPE_FIXED,
-                    advanceValue = doc.getDouble("advanceValue") ?: 0.0
+                    advanceValue = readDoubleField(doc, "advanceValue")
                 )
                 remoteServiceMap[id] = s
             }
@@ -1000,6 +1029,7 @@ class FirestoreSyncManager(
 
             for ((id, remote) in remoteServiceMap) {
                 if (!isSessionActive(userId)) return
+                if (inFlightServiceWriteTokens.containsKey("$userId:$id")) continue
                 val local = localServiceMap[id]
                 if (local == null || remote.updatedAt > local.updatedAt) {
                     dao.insertService(remote)
@@ -1189,25 +1219,28 @@ class FirestoreSyncManager(
                     try { doc.reference.delete().await() } catch (_: Throwable) {}
                     continue
                 }
+                if (inFlightProductWriteTokens.containsKey("$userId:$id")) {
+                    continue
+                }
                 val p = Product(
                     id = id,
                     name = doc.getString("name") ?: "",
-                    qty = (doc.getLong("qty") ?: 0L).toInt(),
-                    minQty = (doc.getLong("minQty") ?: 1L).toInt(),
-                    cost = doc.getDouble("cost") ?: 0.0,
-                    price = doc.getDouble("price") ?: 0.0,
+                    qty = (doc.get("qty") as? Number)?.toInt() ?: 0,
+                    minQty = (doc.get("minQty") as? Number)?.toInt() ?: 1,
+                    cost = readDoubleField(doc, "cost"),
+                    price = readDoubleField(doc, "price"),
                     ownerUid = userId,
                     forSale = doc.getBoolean("forSale") ?: false,
                     category = doc.getString("category") ?: "",
                     description = doc.getString("description") ?: "",
                     showInBooking = doc.getBoolean("showInBooking") ?: true,
                     photoBase64 = doc.getString("photoBase64") ?: "",
-                    updatedAt = doc.getLong("updatedAt") ?: 0L,
+                    updatedAt = (doc.get("updatedAt") as? Number)?.toLong() ?: 0L,
                     promoEnabled = doc.getBoolean("promoEnabled") ?: false,
-                    promoPrice = doc.getDouble("promoPrice") ?: 0.0,
+                    promoPrice = readDoubleField(doc, "promoPrice"),
                     advanceEnabled = doc.getBoolean("advanceEnabled") ?: false,
                     advanceType = doc.getString("advanceType") ?: Product.ADVANCE_TYPE_FIXED,
-                    advanceValue = doc.getDouble("advanceValue") ?: 0.0
+                    advanceValue = readDoubleField(doc, "advanceValue")
                 )
                 remoteProdMap[id] = p
             }
@@ -1217,6 +1250,7 @@ class FirestoreSyncManager(
 
             for ((id, remote) in remoteProdMap) {
                 if (!isSessionActive(userId)) return
+                if (inFlightProductWriteTokens.containsKey("$userId:$id")) continue
                 val local = localProdMap[id]
                 if (local == null || remote.updatedAt > local.updatedAt) {
                     dao.insertProduct(remote)
@@ -1386,21 +1420,48 @@ class FirestoreSyncManager(
         if (service.ownerUid.isNotBlank() && service.ownerUid != uid) return
         val firestore = db ?: return
         val stamped = service.copy(ownerUid = uid)
+        val writeKey = "$uid:${stamped.id}"
+        val token = writeTokenGen.incrementAndGet()
+        inFlightServiceWriteTokens[writeKey] = token
+        val safeAdvanceType = if (stamped.advanceType.equals(ServiceItem.ADVANCE_TYPE_PERCENT, ignoreCase = true)) {
+            ServiceItem.ADVANCE_TYPE_PERCENT
+        } else {
+            ServiceItem.ADVANCE_TYPE_FIXED
+        }
+        val payload = hashMapOf<String, Any>(
+            "id" to stamped.id,
+            "name" to stamped.name,
+            "price" to stamped.price,
+            "durationMinutes" to stamped.durationMinutes,
+            "ownerUid" to uid,
+            "description" to stamped.description,
+            "category" to stamped.category,
+            "photoBase64" to stamped.photoBase64,
+            "promoEnabled" to stamped.promoEnabled,
+            "promoPrice" to if (stamped.promoEnabled) stamped.promoPrice else 0.0,
+            "advanceEnabled" to stamped.advanceEnabled,
+            "advanceType" to safeAdvanceType,
+            "advanceValue" to if (stamped.advanceEnabled) stamped.advanceValue else 0.0,
+            "updatedAt" to System.currentTimeMillis()
+        )
         scope?.launch {
-            if (!isSessionActive(uid)) return@launch
             try {
+                if (!isSessionActive(uid)) return@launch
                 if (dao.isDeleted(stamped.id, uid)) return@launch
                 firestore.collection("users").document(uid)
                     .collection("services").document(stamped.id)
-                    .set(stamped, SetOptions.merge())
+                    .set(payload, SetOptions.merge())
                     .await()
                 firestore.collection("users").document(uid)
                     .collection("tombstones").document(stamped.id)
                     .delete()
                     .await()
+                inFlightServiceWriteTokens.remove(writeKey, token)
                 syncPublicBookingMirror(uid)
             } catch (e: Throwable) {
                 Log.e(TAG, "Error pushing service ${stamped.id}", e)
+            } finally {
+                inFlightServiceWriteTokens.remove(writeKey, token)
             }
         }
     }
@@ -1485,21 +1546,52 @@ class FirestoreSyncManager(
         if (product.ownerUid.isNotBlank() && product.ownerUid != uid) return
         val firestore = db ?: return
         val stamped = product.copy(ownerUid = uid)
+        val writeKey = "$uid:${stamped.id}"
+        val token = writeTokenGen.incrementAndGet()
+        inFlightProductWriteTokens[writeKey] = token
+        val safeAdvanceType = if (stamped.advanceType.equals(Product.ADVANCE_TYPE_PERCENT, ignoreCase = true)) {
+            Product.ADVANCE_TYPE_PERCENT
+        } else {
+            Product.ADVANCE_TYPE_FIXED
+        }
+        val payload = hashMapOf<String, Any>(
+            "id" to stamped.id,
+            "name" to stamped.name,
+            "qty" to stamped.qty,
+            "minQty" to stamped.minQty,
+            "cost" to stamped.cost,
+            "price" to stamped.price,
+            "ownerUid" to uid,
+            "forSale" to stamped.forSale,
+            "category" to stamped.category,
+            "description" to stamped.description,
+            "showInBooking" to stamped.showInBooking,
+            "photoBase64" to stamped.photoBase64,
+            "updatedAt" to stamped.updatedAt,
+            "promoEnabled" to stamped.promoEnabled,
+            "promoPrice" to if (stamped.promoEnabled) stamped.promoPrice else 0.0,
+            "advanceEnabled" to stamped.advanceEnabled,
+            "advanceType" to safeAdvanceType,
+            "advanceValue" to if (stamped.advanceEnabled) stamped.advanceValue else 0.0
+        )
         scope?.launch {
-            if (!isSessionActive(uid)) return@launch
             try {
+                if (!isSessionActive(uid)) return@launch
                 if (dao.isDeleted(stamped.id, uid)) return@launch
                 firestore.collection("users").document(uid)
                     .collection("products").document(stamped.id)
-                    .set(stamped, SetOptions.merge())
+                    .set(payload, SetOptions.merge())
                     .await()
                 firestore.collection("users").document(uid)
                     .collection("tombstones").document(stamped.id)
                     .delete()
                     .await()
+                inFlightProductWriteTokens.remove(writeKey, token)
                 syncPublicBookingMirror(uid)
             } catch (e: Throwable) {
                 Log.e(TAG, "Error pushing product ${stamped.id}", e)
+            } finally {
+                inFlightProductWriteTokens.remove(writeKey, token)
             }
         }
     }
@@ -2564,8 +2656,35 @@ class FirestoreSyncManager(
                     pixCity = settings.pixCity
                 )
 
+                val hasStorefrontCustomizations = settings.primaryColorHex.isNotBlank() ||
+                    settings.secondaryColorHex.isNotBlank() ||
+                    settings.backgroundColorHex.isNotBlank() ||
+                    logoDataUrl.isNotEmpty() ||
+                    coverPhotoDataUrl.isNotEmpty() ||
+                    galleryDataUrls.isNotEmpty() ||
+                    productsPayload.isNotEmpty() ||
+                    servicesPayload.any { it.containsKey("promoEnabled") || it.containsKey("advanceEnabled") } ||
+                    settings.pixEnabled ||
+                    settings.businessAddress.isNotBlank() ||
+                    settings.businessWhatsapp.isNotBlank() ||
+                    settings.businessInstagram.isNotBlank()
+
                 var lastFallbackError: Throwable? = null
                 for ((index, candidate) in candidates.withIndex()) {
+                    if (candidate.layer == PublicBookingPublishLayer.MINIMAL_LEGACY && hasStorefrontCustomizations) {
+                        val existingLiveDoc = runCatching {
+                            withTimeout(5_000L) {
+                                firestore.collection("public_booking").document(slug).get().await().exists()
+                            }
+                        }.getOrDefault(false)
+                        if (existingLiveDoc) {
+                            Log.w(
+                                TAG,
+                                "Skipping MINIMAL_LEGACY overwrite for customized storefront $slug to preserve existing theme/media"
+                            )
+                            break
+                        }
+                    }
                     try {
                         withTimeout(15_000L) {
                             firestore.collection("public_booking").document(slug).set(candidate.payload).await()

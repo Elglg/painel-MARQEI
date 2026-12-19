@@ -33,6 +33,7 @@ import com.example.ui.dialogs.ProductDialog
 import com.example.ui.dialogs.ServiceDialog
 import com.example.ui.theme.MyApplicationTheme
 import com.example.util.BookingLinkUtils
+import com.example.util.PublicBookingPublishLayer
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -688,5 +689,200 @@ class PromoAndPixDepositTest {
 
         assertEquals("req_pix_1", approvedId)
         assertTrue(markPaidResult)
+    }
+
+    @Test
+    fun ui_serviceDialog_reopenPromoAndEnableAdvance_preservesBoth(): Unit {
+        var savedPromo = false
+        var savedPromoPrice = 0.0
+        var savedAdv = false
+        var savedAdvType = ""
+        var savedAdvVal = 0.0
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                ServiceDialog(
+                    service = ServiceItem(
+                        id = "s_edit",
+                        name = "Corte",
+                        price = 19.98,
+                        durationMinutes = 50,
+                        promoEnabled = true,
+                        promoPrice = 15.0
+                    ),
+                    onDismiss = {},
+                    onSave = { _, _, _, _ -> },
+                    onSaveFull = { _, _, _, _, _, _, _, promoEnabled, promoPrice, advEnabled, advType, advVal ->
+                        savedPromo = promoEnabled
+                        savedPromoPrice = promoPrice
+                        savedAdv = advEnabled
+                        savedAdvType = advType
+                        savedAdvVal = advVal
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("service_advance_switch").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("service_advance_value_input").performScrollTo().performTextInput("5")
+        composeRule.onNodeWithTag("save_service_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(savedPromo)
+        assertEquals(15.0, savedPromoPrice, 0.01)
+        assertTrue(savedAdv)
+        assertEquals(ServiceItem.ADVANCE_TYPE_FIXED, savedAdvType)
+        assertEquals(5.0, savedAdvVal, 0.01)
+    }
+
+    @Test
+    fun ui_productDialog_reopenPromoAndEnableAdvance_preservesBoth(): Unit {
+        var savedPromo = false
+        var savedPromoPrice = 0.0
+        var savedAdv = false
+        var savedAdvType = ""
+        var savedAdvVal = 0.0
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                ProductDialog(
+                    product = Product(
+                        id = "p_edit",
+                        name = "Sérum",
+                        qty = 5,
+                        price = 50.0,
+                        forSale = true,
+                        promoEnabled = true,
+                        promoPrice = 39.90
+                    ),
+                    onDismiss = {},
+                    onSave = { _, _, _, _, _ -> },
+                    onDelete = {},
+                    initialForSale = true,
+                    onSaveWithPromoAndAdvance = { _, _, _, _, _, _, _, _, _, _, _, promoEn, promoP, advEn, advType, advV ->
+                        savedPromo = promoEn
+                        savedPromoPrice = promoP
+                        savedAdv = advEn
+                        savedAdvType = advType
+                        savedAdvVal = advV
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("product_advance_switch").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("product_advance_type_percent").performScrollTo().performClick()
+        composeRule.onNodeWithTag("product_advance_value_input").performScrollTo().performTextInput("20")
+        composeRule.onNodeWithTag("save_product_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(savedPromo)
+        assertEquals(39.90, savedPromoPrice, 0.01)
+        assertTrue(savedAdv)
+        assertEquals(Product.ADVANCE_TYPE_PERCENT, savedAdvType)
+        assertEquals(20.0, savedAdvVal, 0.01)
+    }
+
+    @Test
+    fun publicBookingLayers_preservePromoAndAdvanceAcrossLayers1To4(): Unit {
+        val serviceMap = mapOf<String, Any>(
+            "id" to "s_promo_adv",
+            "name" to "Corte",
+            "price" to 15.0,
+            "originalPrice" to 19.98,
+            "promoEnabled" to true,
+            "promoPrice" to 15.0,
+            "advanceEnabled" to true,
+            "advanceType" to ServiceItem.ADVANCE_TYPE_FIXED,
+            "advanceValue" to 5.0,
+            "durationMinutes" to 50,
+            "photoDataUrl" to "data:image/jpeg;base64,/9j/4AAQ"
+        )
+        val productMap = mapOf<String, Any>(
+            "id" to "p_promo_adv",
+            "name" to "Sérum",
+            "price" to 39.90,
+            "originalPrice" to 50.0,
+            "promoEnabled" to true,
+            "promoPrice" to 39.90,
+            "advanceEnabled" to true,
+            "advanceType" to Product.ADVANCE_TYPE_PERCENT,
+            "advanceValue" to 20.0,
+            "qty" to 5,
+            "photoDataUrl" to "data:image/jpeg;base64,/9j/4AAQ"
+        )
+        val candidates = BookingLinkUtils.buildPublicBookingLayerCandidates(
+            slug = "studio-promo-adv",
+            ownerUid = uidOwner,
+            enabled = true,
+            businessName = "Studio Teste",
+            businessSubtitle = "Beleza",
+            workingDays = listOf(1, 2, 3, 4, 5),
+            startHour = "08:00",
+            endHour = "19:00",
+            dayHours = mapOf("1" to mapOf("startHour" to "08:00", "endHour" to "18:00")),
+            slotStepMinutes = 30,
+            minAdvanceHours = 1,
+            maxDaysAhead = 30,
+            services = listOf(serviceMap),
+            busySlots = emptyList(),
+            professionals = emptyList(),
+            primaryColorHex = "#123456",
+            secondaryColorHex = "#654321",
+            backgroundColorHex = "#FFFFFF",
+            logoDataUrl = "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+            compactLogoDataUrl = "data:image/jpeg;base64,/9j/4AAQ",
+            coverPhotoDataUrl = "data:image/jpeg;base64,/9j/4AAQSkZJRgAB",
+            address = "Rua A, 123",
+            whatsapp = "11999990000",
+            instagram = "@studio",
+            galleryPhotos = listOf("data:image/jpeg;base64,/9j/4AAQ"),
+            updatedAtValue = 1L,
+            products = listOf(productMap),
+            pixEnabled = true,
+            pixMode = AppSettings.PIX_MODE_MANUAL,
+            pixAutoEnabled = false,
+            pixKeyType = "cpf",
+            pixKey = "12345678901",
+            pixRecipientName = "Studio Teste",
+            pixCity = "São Paulo"
+        )
+
+        val expectedLayers = listOf(
+            PublicBookingPublishLayer.FULL,
+            PublicBookingPublishLayer.WITHOUT_DAY_HOURS,
+            PublicBookingPublishLayer.COMPACT_STOREFRONT,
+            PublicBookingPublishLayer.NO_IMAGES
+        )
+        expectedLayers.forEach { layer ->
+            val candidate = candidates.firstOrNull { it.layer == layer }
+            assertNotNull("Expected layer $layer", candidate)
+            val payload = candidate!!.payload
+            assertEquals(true, payload["pixEnabled"])
+            @Suppress("UNCHECKED_CAST")
+            val svc = (payload["services"] as List<Map<String, Any>>).single()
+            assertEquals(true, svc["promoEnabled"])
+            assertEquals(15.0, svc["promoPrice"])
+            assertEquals(19.98, svc["originalPrice"])
+            assertEquals(true, svc["advanceEnabled"])
+            assertEquals(ServiceItem.ADVANCE_TYPE_FIXED, svc["advanceType"])
+            assertEquals(5.0, svc["advanceValue"])
+            @Suppress("UNCHECKED_CAST")
+            val prod = (payload["products"] as List<Map<String, Any>>).single()
+            assertEquals(true, prod["promoEnabled"])
+            assertEquals(39.90, prod["promoPrice"])
+            assertEquals(50.0, prod["originalPrice"])
+            assertEquals(true, prod["advanceEnabled"])
+            assertEquals(Product.ADVANCE_TYPE_PERCENT, prod["advanceType"])
+            assertEquals(20.0, prod["advanceValue"])
+        }
+
+        val minimal = candidates.firstOrNull { it.layer == PublicBookingPublishLayer.MINIMAL_LEGACY }
+        assertNotNull("Expected MINIMAL_LEGACY layer", minimal)
+        @Suppress("UNCHECKED_CAST")
+        val minSvc = (minimal!!.payload["services"] as List<Map<String, Any>>).single()
+        assertEquals(15.0, minSvc["price"])
     }
 }
